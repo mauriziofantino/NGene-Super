@@ -257,6 +257,38 @@ static void Fixture(unsigned mask, int rollover)
     CHECK(fabs(solution.velocity[0] - 12) < 1e-5 && fabs(solution.velocity[1] + 3) < 1e-5 &&
           fabs(solution.velocity[2] - 1) < 1e-5);
     CHECK(fabs(solution.clockDrift - 0.7) < 1e-5);
+    if (mask == 1u) {
+        TNgPvtSnapshot preferred;
+        for (unsigned index = 0; index < 10; ++index) {
+            TNgTrackingSnapshot *l1c = &channels[10 + index];
+            *l1c = channels[index];
+            l1c->gpsSignal = index % 2 ? NG_GPS_L1C_DATA : NG_GPS_L1C_PILOT;
+            l1c->navigation.broadcast.clk.gpsL1cIscValid = index != 0;
+            const double isc = ((double)index - 4) * 5e-9;
+            l1c->navigation.broadcast.clk.gpsL1cIsc = isc;
+            l1c->navigation.transmitTimeSeconds += isc;
+        }
+        NgPvtComputePreferredGps(channels, 7, 2400000, 2400000, 1, 0, NULL, &preferred);
+        CHECK(preferred.available && preferred.gps == 10);
+        for (unsigned index = 0; index < 10; ++index) {
+            CHECK(preferred.sky[index].gpsSignal == NG_GPS_L1_CA);
+        }
+        NgPvtComputePreferredGps(channels, 7, 2400000, 2400000, 1, 1, NULL, &preferred);
+        CHECK(preferred.available && preferred.gps == 10 && preferred.skyCount == 10);
+        CHECK(preferred.residualRms < 0.02);
+        CHECK(preferred.sky[9].prn == 1 && preferred.sky[9].gpsSignal == NG_GPS_L1_CA);
+        for (unsigned index = 0; index < 9; ++index) {
+            CHECK(preferred.sky[index].gpsSignal == channels[11 + index].gpsSignal);
+        }
+        for (unsigned index = 11; index < 20; ++index) {
+            channels[index].navigation.broadcast.ionoReceived = 1;
+        }
+        NgPvtComputePreferredGps(channels, 7, 2400000, 2400000, 1, 1, NULL, &preferred);
+        CHECK(preferred.available && preferred.ionosphereCorrected[0] > 0);
+        NgPvtComputePreferredGps(channels, 7, 2400000, 2400000, 0, 1, NULL, &preferred);
+        CHECK(preferred.available && preferred.ionosphereCorrected[0] == 0);
+        memset(&channels[10], 0, 10 * sizeof(channels[0]));
+    }
     if (count == 3) {
         TNgTrackingSnapshot same = channels[0];
         for (k = 0; k < 10; ++k) {

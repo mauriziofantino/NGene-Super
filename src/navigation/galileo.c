@@ -99,6 +99,11 @@ void NgNavigationGalileoPrompt(TNgNavigation *navigation, double i, int pll, uin
     }
     navigation->snapshot.osnma.boundarySample = endSample;
     navigation->snapshot.osnma.pages++;
+    const TNgOsnmaPage *fragment = &navigation->snapshot.osnma;
+    if (fragment->hkroot || fragment->mack[0] || fragment->mack[1] || fragment->mack[2] ||
+        fragment->mack[3]) {
+        navigation->snapshot.osnma.fragments++;
+    }
     navigation->snapshot.osnma.valid = 1;
     for (k = 0; k < 14; ++k) {
         data[k] = (unsigned char)((navigation->galileo.even[k] << 2) |

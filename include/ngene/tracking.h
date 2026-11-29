@@ -16,6 +16,9 @@ typedef struct {
 
 enum { NG_LOOP_DLL, NG_LOOP_FLL, NG_LOOP_PLL, NG_LOOP_COUNT };
 
+/** GPS code used to form a tracking observation. */
+typedef enum { NG_GPS_L1_CA = 0, NG_GPS_L1C_PILOT, NG_GPS_L1C_DATA } TNgGpsSignal;
+
 /** Frozen per-run numerical and correlator configuration; no automatic precision changes. */
 typedef struct {
     TNgLoopSettings loops[NG_TRACKING_EGNOS_SIGNAL]
@@ -44,6 +47,7 @@ typedef struct {
     unsigned mixerBits;      /**< 0: precise recurrence; 8: signed-byte mixer, 16-level carrier. */
     int egnosEnabled;        /**< Search, track and apply EGNOS L1 corrections. */
     int broadcastIonosphere; /**< Apply satellite broadcast ionosphere corrections in PVT. */
+    int preferGpsL1c;        /**< Prefer eligible L1C observations over C/A for the same PRN. */
     unsigned dopplerSmoothingMs; /**< Output Doppler filter time constant; zero disables. */
 } TNgTrackingConfig;
 
@@ -59,7 +63,10 @@ typedef struct {
     unsigned state;         /**< 0 waiting, 1 acquisition, 2 tracking. */
     unsigned prn;           /**< Zero while unassigned. */
     unsigned constellation; /**< TNgConstellation for the assigned signal. */
-    int active;             /**< NCO and loop state valid in current epoch. */
+
+    TNgGpsSignal gpsSignal; /**< GPS code used for the observation. Zero denotes L1 C/A. */
+
+    int active;           /**< NCO and loop state valid in current epoch. */
     int pll;              /**< FLL convergence passed; does not establish navigation eligibility. */
     uint64_t epoch;       /**< Continuity generation. */
     uint64_t firstSample; /**< Integration start. */

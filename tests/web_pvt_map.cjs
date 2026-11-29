@@ -30,13 +30,15 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
     {channel_id:1,state:0,constellation:0,prn:0,active:false,cn0_valid:false,taps:[]},
     {channel_id:2,state:2,constellation:2,prn:7,active:true,pll:true,cn0_valid:true,cn0_db_hz:42.5,doppler_hz:1250,integrations:'1',epoch:'1',taps:[]}
    ],pvt:{available:true,latitude_deg:45,longitude_deg:8,height_m:100,residual_rms_m:2,tow_seconds:100,epoch:'1',sample:'10',satellites:4,gps:2,galileo:2,dop_available:true,gdop:2.4,hdop:1.2,vdop:1.8,sky:[
-    {constellation:1,prn:1,azimuth_deg:0,elevation_deg:30},
+    {constellation:1,gps_signal:1,prn:1,azimuth_deg:0,elevation_deg:30},
     {constellation:2,prn:7,azimuth_deg:90,elevation_deg:60}
    ]}}};
    window.geometryWorkspace.setView('pvt');window.geometryWorkspace.update(window.geometrySnapshot);
   });
   assert.equal(await page.locator('[data-pvt-sky] circle').count(),5,'Three elevation rings and two real satellites');
   assert(Math.abs(Number(await page.locator('[data-pvt-sky] circle').nth(3).getAttribute('cy'))-80)<1e-10,'North is up');
+  assert.equal(await page.locator('[data-pvt-sky] circle').nth(3).getAttribute('fill'),'#91aaff');
+  assert.match(await page.locator('[data-pvt-sky] circle').nth(3).locator('title').textContent(),/GPS L1C/);
   assert(Math.abs(Number(await page.locator('[data-pvt-sky] circle').nth(4).getAttribute('cx'))-230)<1e-10,'East is right');
   assert.match(await page.locator('[data-pvt-values]').textContent(),/GDOP2\.40HDOP1\.20VDOP1\.80/);
   const layout=await page.evaluate(()=>{

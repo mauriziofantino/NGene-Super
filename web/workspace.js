@@ -30,6 +30,15 @@ const CONSTELLATIONS = {
   4: {name: 'EGNOS L1', prefix: 'S', colour: '#64d9a2'}
 };
 const beidouAvailability = '<p class="muted" data-beidou-availability hidden>Live BeiDou B1C unavailable in this receiver build.</p>';
+const navigationFormats = {1: 'LNAV', 2: 'I/NAV', 3: 'B-CNAV1', 4: 'SBAS'};
+const gpsL1cPresentation = {...CONSTELLATIONS[1], name: 'GPS L1C', colour: '#91aaff'};
+
+function signalPresentation(observation) {
+  if (observation?.constellation === 1 && (observation.gps_signal === 1 || observation.gps_signal === 2)) {
+    return gpsL1cPresentation;
+  }
+  return CONSTELLATIONS[observation?.constellation];
+}
 
 const badge = (text = 'Module unavailable') => `<span class="badge workspace-label">${text}</span>`;
 const field = (name, placeholder = UNAVAILABLE) => `<span data-workspace-field="${name}">${placeholder}</span>`;
@@ -67,7 +76,7 @@ function navigationMarkup() {
   return heading('NAVIGATION DATA', 'Broadcast navigation messages',
     'Parity and CRC validate messages. Consistent orbit and clock issues feed common-epoch observables.',
     settingsButton('navigation','Navigation & PVT settings')+button('tracking','Inspect channels')+button('pvt','PVT solution'))+beidouAvailability+
-    '<section class="card tracking-panel"><h2>Broadcast navigation</h2><div class="channel-list-wrap" data-navigation-status></div><p>UTC conversion, authentication and integrity qualification are not available.</p></section>';
+    '<section class="card tracking-panel"><h2>Broadcast navigation</h2><div class="channel-list-wrap" data-navigation-status></div><p>Galileo OSNMA shows received fragments. Cryptographic authentication is unavailable.</p></section>';
 }
 
 function emptySkyplot() {
@@ -79,7 +88,7 @@ function pvtMarkup() {
     'Code and Doppler measurements share one input epoch. Each contributing constellation has its own code clock bias.',
     settingsButton('navigation', 'Navigation & PVT settings') + button('tracking', 'Inspect channels')) + beidouAvailability +
     '<div class="pvt-overview"><section class="card tracking-panel"><h2 data-pvt-state>No solution available</h2><p data-pvt-counts></p><dl data-pvt-values></dl><p data-pvt-model></p></section>' +
-    '<section class="card tracking-panel pvt-sky-panel"><h2>Satellite skyplot</h2><p>GPS in blue, Galileo in amber, BeiDou in violet. The edge is the horizon.</p><div data-pvt-sky></div></section></div>' +
+    '<section class="card tracking-panel pvt-sky-panel"><h2>Satellite skyplot</h2><p>GPS C/A in sky blue, GPS L1C in periwinkle blue, Galileo in amber, BeiDou in violet. The edge is the horizon.</p><div data-pvt-sky></div></section></div>' +
     '<section class="card tracking-panel"><h2>Receiver position and track</h2><div data-pvt-map></div></section>';
 }
 
@@ -101,11 +110,11 @@ function renderSkyplot(pvt) {
   for(const sat of pvt.sky){
     if(!Number.isFinite(sat.azimuth_deg)||!Number.isFinite(sat.elevation_deg)||sat.elevation_deg<0)continue;
     const r=150*(1-sat.elevation_deg/90),az=sat.azimuth_deg*Math.PI/180,x=180+r*Math.sin(az),y=180-r*Math.cos(az);
-    const system=CONSTELLATIONS[sat.constellation];
+    const system=signalPresentation(sat);
     if(!system)continue;
     const colour=system.colour,label=system.prefix+String(sat.prn).padStart(2,'0');
     const dot=add('circle',{cx:x,cy:y,r:7,fill:colour});
-    const title=document.createElementNS(ns,'title');title.textContent=`${label}: azimuth ${sat.azimuth_deg.toFixed(1)}°, elevation ${sat.elevation_deg.toFixed(1)}°`;dot.append(title);
+    const title=document.createElementNS(ns,'title');title.textContent=`${label} (${system.name}): azimuth ${sat.azimuth_deg.toFixed(1)}°, elevation ${sat.elevation_deg.toFixed(1)}°`;dot.append(title);
     add('text',{x,y:y-12,fill:colour,'text-anchor':'middle','font-size':12},label);
   }
   host.append(svg);
@@ -299,17 +308,34 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     updateTracking(channelRows, display?.run_id, display);
     const navigationTable=document.querySelector('[data-navigation-status]');navigationTable.replaceChildren();
     const nt=document.createElement('table'),nh=nt.createTHead().insertRow(),nb=nt.createTBody();
-    for(const title of ['Channel','Signal / PRN','Decoding','Message parts valid','TOW (s)','Ephemerides']){const th=document.createElement('th');th.scope='col';th.textContent=title;nh.append(th);}
+    for(const title of ['Channel','Signal / PRN','Format','Decoding','Valid units','Last unit ID','Parity / CRC errors','TOW (s)','Ephemerides','Iono data','Authentication']){const th=document.createElement('th');th.scope='col';th.textContent=title;nh.append(th);}
     for (const t of channelRows.filter(t=>t.active)) {
       const row=nb.insertRow();
-      const system=CONSTELLATIONS[t.constellation]?.name || 'Unassigned';
-      const parts=t.constellation===3 && Number(t.valid_subframes)
-        ? `B-CNAV1 · ${t.valid_subframes}${t.subframe_id ? ` · Page ${t.subframe_id}` : ''}`
-        : t.valid_subframes || '0';
-      for (const value of [t.channel_id, `${system} ${t.prn}`, channelStages(t, display).decoding, parts,
-        t.tow_valid ? `${t.tow_seconds}${t.constellation===3 ? ' BDT' : ''}` : 'Unavailable',
-        t.constellation === 4 ? '?' : t.ephemeris_valid ? 'Consistent issue received' : 'Incomplete'])
+      const signal=signalPresentation(t);
+      const system=signal?.name || 'Unassigned';
+      const stage=channelStages(t, display).decoding;
+      const timeScale={1:'GPST',2:'GST',3:'BDT'}[t.constellation];
+      const osnmaCount=Number(t.osnma_fragments || 0);
+      const format=signal === gpsL1cPresentation ? 'CNAV-2' : navigationFormats[t.constellation];
+      const authentication=t.constellation === 2
+        ? osnmaCount ? `OSNMA · ${t.osnma_fragments} fragments` : 'OSNMA · Waiting'
+        : signal === gpsL1cPresentation ? 'CHIMERA · Unavailable' : '—';
+      for (const value of [t.channel_id, `${system} ${t.prn}`, format || '—',
+        stage, t.valid_subframes ?? '—',
+        t.constellation !== 4 && Number(t.valid_subframes) ? t.subframe_id ?? '—' : '—',
+        t.navigation_parity_errors ?? '—',
+        t.tow_valid ? `${t.tow_seconds}${timeScale ? ' ' + timeScale : ''}` : '—',
+        t.constellation === 4 ? '—' : t.ephemeris_valid ? 'Consistent' : 'Incomplete',
+        t.constellation === 4 ? '—' : t.ionosphere_data_valid ? 'Received' : 'Waiting',
+        authentication])
         row.insertCell().textContent=String(value);
+      row.cells[1].style.color=signal?.colour || '';
+      row.cells[3].classList.toggle('tracking-active', stage === 'Decoded');
+      row.cells[3].classList.toggle('navigation-pending', stage === 'Demodulating');
+      row.cells[6].classList.toggle('acquisition-active', Number(t.navigation_parity_errors) > 0);
+      row.cells[8].classList.toggle('tracking-active', !!t.ephemeris_valid);
+      row.cells[9].classList.toggle('tracking-active', !!t.ionosphere_data_valid);
+      row.cells[10].classList.toggle('navigation-pending', osnmaCount > 0);
     }
     if(!nb.rows.length){const cell=nb.insertRow().insertCell();cell.colSpan=nh.cells.length;cell.textContent='No navigation data available';}
     navigationTable.append(nt);
@@ -424,7 +450,8 @@ function channelStages(channel, status) {
     (pvt?.sample != null && BigInt(pvt.sample) > BigInt(channel.tracking_start_sample));
   const used = integrated && pvt?.available && sameEpoch && sameAssignment &&
     pvt.sky?.some(sat => sat.used !== false && sat.constellation === channel.constellation &&
-      sat.prn === channel.prn);
+      sat.prn === channel.prn &&
+      (sat.constellation !== 1 || (sat.gps_signal ?? 0) === (channel.gps_signal ?? 0)));
   return {
     acquisition: acquired ? 'Confirmed' : channel.state === 1 ? 'Searching' : '—',
     tracking: integrated ? 'Tracking' : channel.active ? 'Starting' : '—',
@@ -448,7 +475,7 @@ function updateTracking(channels, run, status) {
   overview.hidden=!!match;page.hidden=!match;
   picker.replaceChildren(...channels.map(t=>{
     const option=document.createElement('option');option.value=String(t.channel_id);
-    option.textContent=`CH ${t.channel_id} | ${CONSTELLATIONS[t.constellation]?.name || 'Automatic'} ${t.prn||''}`;
+    option.textContent=`CH ${t.channel_id} | ${signalPresentation(t)?.name || 'Automatic'} ${t.prn||''}`;
     return option;
   }));
   if(channels.some(t=>String(t.channel_id)===selected))picker.value=selected;
@@ -479,7 +506,8 @@ function updateTracking(channels, run, status) {
   for(const t of channels) {
     const row=body.insertRow();
     row.dataset.channelId=String(t.channel_id);
-    const system=CONSTELLATIONS[t.constellation]?.name || 'Unassigned';
+    const signal=signalPresentation(t);
+    const system=signal?.name || 'Unassigned';
     const reserved=t.constellation===4 ? 'Auxiliary' : CONSTELLATIONS[t.reservation] ? `${CONSTELLATIONS[t.reservation].name} reserved` : 'Automatic';
     const first=row.insertCell(),link=document.createElement('a');
     link.href=`#tracking/${t.channel_id}`;link.textContent=`CH ${t.channel_id}`;first.append(link);
@@ -489,6 +517,9 @@ function updateTracking(channels, run, status) {
       t.active?(t.pll?'PLL / DLL':'FLL / DLL'):'—',cn0?.toFixed(1)??'—',
       t.active?Number(t.doppler_hz).toFixed(1):'—',reserved,stages.decoding,
       t.tow_valid?String(t.tow_seconds):'—',stages.pvt])row.insertCell().textContent=value;
+    row.cells[1].style.color=signal?.colour || '';
+    row.cells[8].style.color=CONSTELLATIONS[t.reservation]?.colour || '';
+    row.cells[3].classList.toggle('acquisition-active', running && stages.acquisition === 'Searching');
     row.cells[4].classList.toggle('tracking-active', running && stages.tracking === 'Tracking');
     row.onclick=event=>{if(!event.target.closest('a'))open(t.channel_id);};
     const cell=row.cells[6],value=cell.textContent;
@@ -539,12 +570,29 @@ function renderTracking(t,history,status) {
   const scatter=document.querySelector('[data-tracking-scatter]'),prompt=document.querySelector('[data-tracking-prompt]');
   for(const svg of [shape,time,scatter,prompt])svg.replaceChildren();
   const system=t?.constellation===2?'galileo':t?.constellation===3?'beidou':'gps';
-  document.querySelector('[data-satellite-title]').textContent=t?`Channel ${t.channel_id} | ${CONSTELLATIONS[t.constellation]?.name || 'Unassigned'} ${t.prn||''}`:'Channel unavailable';
+  const title=document.querySelector('[data-satellite-title]');
+  const satellite=document.createElement('span');
+  if(t) {
+    const signal=signalPresentation(t);
+    satellite.textContent=`${signal?.name || 'Unassigned'} ${t.prn||''}`;
+    satellite.style.color=signal?.colour || '';
+    title.replaceChildren(`Channel ${t.channel_id} | `,satellite);
+  } else {
+    title.textContent='Channel unavailable';
+  }
   const acq=status?.[CONSTELLATIONS[t?.constellation]?.acquisition];
   const found=acquisitionResult(t,status);
   const stages=t&&channelStages(t,status);
-  document.querySelector('[data-satellite-stages]').textContent=stages?
-    `Acquisition: ${stages.acquisition} | Tracking: ${stages.tracking} | Decoding: ${stages.decoding} | PVT: ${stages.pvt}`:'';
+  const stageLine=document.querySelector('[data-satellite-stages]');
+  stageLine.replaceChildren();
+  if(stages) {
+    const acquisition=document.createElement('span'), tracking=document.createElement('span');
+    acquisition.textContent=`Acquisition: ${stages.acquisition}`;
+    tracking.textContent=`Tracking: ${stages.tracking}`;
+    acquisition.classList.toggle('acquisition-active', status?.state === 'running' && stages.acquisition === 'Searching');
+    tracking.classList.toggle('tracking-active', status?.state === 'running' && stages.tracking === 'Tracking');
+    stageLine.append(acquisition,' | ',tracking,` | Decoding: ${stages.decoding} | PVT: ${stages.pvt}`);
+  }
   const note=document.querySelector('[data-satellite-acquisition]');
   note.textContent=found?`Acquisition: ${found.confirmed?'confirmed':'not confirmed'} | Doppler ${found.doppler_hz.toFixed(2)} Hz | code ${found.code_phase_chips.toFixed(4)} chips | ${found.successes}/4 confirmations`:
     t?.state===1?'Acquisition search/refinement/confirmation in progress.':

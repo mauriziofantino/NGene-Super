@@ -10,6 +10,7 @@ typedef struct {
     uint8_t mack[4];         /**< Following 32 OSNMA bits, MSB first. */
     uint64_t boundarySample; /**< End sample of this CRC-validated page. */
     uint64_t pages;          /**< Number of CRC-validated nominal OSNMA pages. */
+    uint64_t fragments;      /**< Validated pages carrying a nonzero OSNMA field. */
     int valid;               /**< Raw data present; never implies authentication. */
 } TNgOsnmaPage;
 

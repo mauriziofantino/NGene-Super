@@ -41,14 +41,15 @@ add_library(NGene::Platform ALIAS ngene_platform)
 
 add_library(ngene_dsp STATIC src/dsp/fft/fft.c src/dsp/sample_backend.c
     src/dsp/statistics/moments.c src/dsp/statistics/dc_block.c src/dsp/power/power.c
-    src/dsp/beidou_b1c.c src/dsp/gps_ca.c src/dsp/nco.c src/dsp/search.c src/dsp/tracking_replica.c)
+    src/dsp/beidou_b1c.c src/dsp/gps_ca.c src/dsp/gps_l1c.c
+    src/dsp/nco.c src/dsp/search.c src/dsp/tracking_replica.c)
 target_include_directories(ngene_dsp PUBLIC include PRIVATE src)
 target_link_libraries(ngene_dsp PUBLIC ngene_base)
 add_library(NGene::Dsp ALIAS ngene_dsp)
 
 # Tracking algorithms form a separately replaceable library, independent of drivers/control.
 add_library(ngene_navigation STATIC src/navigation/navigation.c src/navigation/broadcast.c
-    src/navigation/beidou_bcnv1.c src/navigation/beidou_observation.c
+    src/navigation/beidou_bcnv1.c src/navigation/beidou_observation.c src/navigation/gps_cnav2.c
     src/navigation/galileo.c src/navigation/viterbi.c src/navigation/pvt.c
     src/navigation/bdgim.c src/navigation/nequick_e1.c src/navigation/sbas.c src/navigation/sbas_stream.c
     src/navigation/nequick/ionoCalcModip.c src/navigation/nequick/nequickComputation.c
@@ -344,6 +345,9 @@ if(NGENE_BUILD_TESTS)
     add_executable(ngene_beidou_b1c_tests tests/test_beidou_b1c.c)
     target_link_libraries(ngene_beidou_b1c_tests PRIVATE ngene_dsp)
     add_test(NAME beidou_b1c_primary_contract COMMAND ngene_beidou_b1c_tests)
+    add_executable(ngene_gps_l1c_tests tests/test_gps_l1c.c)
+    target_link_libraries(ngene_gps_l1c_tests PRIVATE ngene_dsp)
+    add_test(NAME gps_l1c_replica_contract COMMAND ngene_gps_l1c_tests)
 
     add_executable(ngene_galileo_navigation_tests tests/test_galileo_navigation.c)
     target_link_libraries(ngene_galileo_navigation_tests PRIVATE ngene_navigation)

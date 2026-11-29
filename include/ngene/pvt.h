@@ -8,6 +8,7 @@
 typedef struct {
     unsigned prn;           /**< Broadcast satellite PRN. */
     unsigned constellation; /**< Broadcast satellite identity. */
+    TNgGpsSignal gpsSignal; /**< GPS observation selected for this PRN. */
     double azimuth;         /**< Azimuth clockwise from north in radians. */
     double elevation;       /**< Elevation above the local horizon in radians. */
 } TNgPvtSatelliteView;
@@ -119,4 +120,10 @@ void NgPvtComputeWithIonosphere(const TNgTrackingSnapshot channels[64], uint64_t
 void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
                            double sampleRate, int broadcastIonosphere,
                            const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution);
+
+/** Solve using at most one eligible GPS code per PRN, with the requested preference. */
+void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t epoch,
+                              uint64_t sample, double sampleRate, int broadcastIonosphere,
+                              int preferGpsL1c, const TNgSbasCorrections *sbas,
+                              TNgPvtSnapshot *solution);
 #endif

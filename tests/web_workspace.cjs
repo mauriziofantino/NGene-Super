@@ -296,6 +296,9 @@ histogram_update_hz=20
     await page.locator('[name="tracking.galileo_fll_gain"]').fill("1.25");
     assert(!(await page.locator('[name="navigation.broadcast_ionosphere"]').isVisible()));
     await page.locator('[data-settings="navigation"]').click();
+    const gpsPvtSignal = page.locator('[name="navigation.gps_pvt_signal"]');
+    assert.equal(await gpsPvtSignal.inputValue(), 'l1ca');
+    await gpsPvtSignal.selectOption('l1c');
     const ionosphere = page.locator('[name="navigation.broadcast_ionosphere"]');
     assert.equal(await ionosphere.inputValue(), 'true');
     await ionosphere.selectOption('false');
@@ -340,6 +343,7 @@ histogram_update_hz=20
     for (const name of referenceNames) assert(!applied.ini.includes(`${name}=`), `Reference parameter ${name} must never enter the INI`);
     assert.match(applied.ini, /^\[acquisition\]/m, 'Integrated acquisition parameters remain in the saved profile');
     assert.match(applied.ini, /^\[navigation\]\r?\nbroadcast_ionosphere=false/m);
+    assert.match(applied.ini, /^gps_pvt_signal=l1c$/m);
     assert.equal(await page.locator('#configForm [aria-invalid="true"]').count(), 0, 'Disabled GNSS references must not introduce hidden form validation errors');
 
     // Real file replay drives RF, while no GNSS processing result is manufactured.

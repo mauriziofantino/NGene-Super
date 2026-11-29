@@ -267,3 +267,69 @@ The file-source controls themselves remain available in the current single-sourc
 During calibration, the red Stop calibration button remains available, including after reconnecting to a running job. A stop request changes it to Stopping until capture has stopped and the SDR has been released; no gains are saved. RTL observations reuse one continuously running USB stream with two bounded native buffers. Publication is gated while applying gains and analyzing copied samples. Old queued data is drained; both in-flight buffers and the settling interval are discarded before the three non-overlapping windows. Only completion, stop or failure cancels USB RX. Normal receiver sources retain their one-run lifecycle.
 
 Histogram amplitudes use inclusive ADC levels with bin edges at half-integer coordinates. The zero label is centred at its actual amplitude coordinate; a dashed zero reference and exact sample-mean marker distinguish the average from the centre of a grouped bar. The caption reports mean and counts per bin (for CI8 with 64 bins, four counts per bin). Histogram statistics and fixed DC removal are unchanged.
+## Galileo OSNMA reception
+
+Navigation reports the number of CRC-valid nominal I/NAV pages that carry a
+nonzero 40-bit OSNMA field. The counter measures fragment reception per
+channel assignment. Cryptographic authentication is pending and the counter
+has no effect on the PVT.
+
+Classic loads a public key and Merkle root from local files. To bootstrap an
+OSNMA verifier, obtain and verify the trust material through the official
+distribution procedure. Registration is required for the GSC portal and
+SFTP. EUSPA publishes its root and subordinate CA certificates without
+registration. A receiver provisioned with trusted material processes the
+signal locally and needs an independent time source within the OSNMA limits.
+[GSC OSNMA Internet Data Distribution](https://www.gsc-europa.eu/galileo/services/galileo-open-service-navigation-message-authentication-osnma/galileo-osnma-idd)
+
+### Service credentials
+
+Use the local provisioning command under the account that will run the future
+service client. It stores the username and password together in that user's
+OS vault. The web interface and receiver profiles carry no credentials.
+
+```sh
+python3 -m pip install 'keyring>=25.7'
+python3 scripts/service-credentials.py set galileo-gsc
+python3 scripts/service-credentials.py set edas
+python3 scripts/service-credentials.py delete edas
+```
+
+On Windows use `py -3` in place of `python3`. The command uses Windows
+Credential Manager, macOS Keychain or Linux Secret Service. Linux requires a
+running Secret Service on the user's D-Bus session and a persistent vault.
+The vault controls access and manages its own keys. Depending on the OS and
+vault policy, other software running as the same user may have access.
+
+The `gps` slot is reserved for a future service. CHIMERA is an experimental
+GPS L1C authentication protocol and EVO receives GPS L1 C/A. Classic
+implements signature and marker routines using local files. Its operational
+navigation path does not call them. Galileo GSC and EDAS use separate
+accounts and the provisioning command makes no network requests.
+[US GPS civil authentication roadmap](https://www.gps.gov/sites/default/files/2026-04/Hansen%20GPS%20Liaison%20Scope%2020260413.pdf) ·
+[EDAS service definition](https://egnos.gsc-europa.eu/sites/default/files/documents/egnos_edas_sdd_in_force.pdf)
+
+### Planned OSNMA trust-material updates
+
+- In Navigation settings, show the Galileo GSC account status and provide
+  **Manage credentials** and **Refresh trust material**. Credential entry
+  opens a native prompt on the receiver host and writes to its existing OS
+  vault. Remote Web UI sessions can see status and use the local provisioning
+  command on the receiver host. The browser handles service identifiers and
+  status only.
+- On explicit refresh or an opted-in schedule, run an SFTP client outside
+  the signal processing path. Read credentials from the vault for that
+  connection only. Use the official `osnma.gsc-europa.eu:2222` service with
+  host-key verification against a separately provisioned trust record.
+  Retrieve applicable and future public keys, Merkle material, and their
+  certificates into a staging area.
+- Verify the material against the separately installed EUSPA trust anchors,
+  including certificate validity, revocation and the product verification
+  rules in the IDD ICD. Activate the new set atomically only after all checks
+  pass. Keep the last verified set until its validity expires.
+- Use an independent time reference for OSNMA delayed-key checks. Report
+  authenticated navigation only after verifying the TESLA chain and matching
+  tags. CHIMERA material remains a local lab import until an official
+  compatible distribution service is available.
+
+[OSNMA IDD ICD v1.1](https://www.gsc-europa.eu/sites/default/files/sites/all/files/Galileo_OSNMA_IDD_ICD_v1.1.pdf)

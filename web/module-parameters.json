@@ -582,9 +582,20 @@
       "id": "pvt-broadcast-ionosphere",
       "groups": [
         {
-          "title": "Ionospheric corrections",
+          "title": "PVT signal and corrections",
           "topic": "navigation",
           "fields": [
+            {
+              "key": "navigation.gps_pvt_signal",
+              "label": "Preferred GPS signal in PVT",
+              "type": "select",
+              "default": "l1ca",
+              "help": "One observation per GPS satellite. L1C requires eligible observations from an L1C receiver.",
+              "options": [
+                {"value": "l1ca", "label": "Prefer L1 C/A"},
+                {"value": "l1c", "label": "Prefer L1C"}
+              ]
+            },
             {
               "key": "navigation.broadcast_ionosphere",
               "label": "Broadcast ionosphere correction",

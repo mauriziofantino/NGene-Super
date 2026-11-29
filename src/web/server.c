@@ -697,6 +697,11 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             Number(row, "transmit_time_seconds", t->navigation.transmitTimeSeconds);
             cJSON_AddBoolToObject(row, "ephemeris_valid",
                                   t->navigation.broadcast.ephemeridesReceived);
+            cJSON_AddBoolToObject(row, "ionosphere_data_valid",
+                                  t->navigation.broadcast.ionoReceived);
+            if (t->constellation == NG_CONSTELLATION_GALILEO) {
+                Counter(row, "osnma_fragments", t->navigation.osnma.fragments);
+            }
             Number(row, "broadcast_week", t->navigation.broadcast.wn);
             Number(row, "subframe_id", t->navigation.subframeId);
             Counter(row, "navigation_symbols", t->navigation.symbols);
@@ -713,6 +718,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             Number(row, "code_delay_chips", t->codeDelayChips);
             Number(row, "prn", t->prn);
             Number(row, "constellation", t->constellation);
+            Number(row, "gps_signal", t->gpsSignal);
             cJSON_AddBoolToObject(row, "active", t->active);
             cJSON_AddBoolToObject(row, "pll", t->pll);
             Counter(row, "epoch", t->epoch);
@@ -759,6 +765,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             cJSON *satellite = cJSON_CreateObject();
             Number(satellite, "prn", s->sky[k].prn);
             Number(satellite, "constellation", s->sky[k].constellation);
+            Number(satellite, "gps_signal", s->sky[k].gpsSignal);
             Number(satellite, "azimuth_deg", s->sky[k].azimuth * 57.29577951308232);
             Number(satellite, "elevation_deg", s->sky[k].elevation * 57.29577951308232);
             cJSON_AddBoolToObject(satellite, "used", 1);

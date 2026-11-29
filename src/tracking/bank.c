@@ -396,9 +396,10 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
         (bank->pool->pvt.epoch != bank->pool->epoch || !bank->pool->lastPvtSample ||
          bank->pool->expected < bank->pool->lastPvtSample ||
          (double)(bank->pool->expected - bank->pool->lastPvtSample) >= bank->pool->sampleRate)) {
-        NgPvtComputeAugmented(bank->pool->slots, bank->pool->epoch, bank->pool->expected,
-                              bank->pool->sampleRate, bank->pool->config.broadcastIonosphere,
-                              NgEgnosCorrections(bank->pool->egnos), &bank->pool->pvt);
+        NgPvtComputePreferredGps(bank->pool->slots, bank->pool->epoch, bank->pool->expected,
+                                 bank->pool->sampleRate, bank->pool->config.broadcastIonosphere,
+                                 bank->pool->config.preferGpsL1c,
+                                 NgEgnosCorrections(bank->pool->egnos), &bank->pool->pvt);
         bank->pool->pvt.egnosPrn = NgEgnosPrn(bank->pool->egnos);
         const TNgSbasCorrections *corrections = NgEgnosCorrections(bank->pool->egnos);
         bank->pool->pvt.egnosFrames = corrections ? corrections->frameCount : 0;

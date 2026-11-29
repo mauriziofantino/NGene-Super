@@ -29,6 +29,43 @@ The engine is the sole logical consumer of the GNSS ring: all channels receive t
 
 ## Proposed increments
 
+### GPS L1C
+
+1. PVT first. Identify the code that produced each GPS observation, admit one
+   measurement per PRN, and save the receiver's preference in
+   `[navigation] gps_pvt_signal=l1ca|l1c`. Use the other code when the preferred
+   one cannot contribute at the current epoch. Keep one GPS clock bias.
+2. Apply the existing elevation-dependent tropospheric model and the GPS
+   Klobuchar model to eligible L1C measurements. The L1C producer supplies the
+   CNAV-2 subframe 3 page 1 coefficients and the subframe 2 group delay and
+   component-specific ISC. Keep SBAS corrections on the existing L1 C/A path.
+3. Add L1C primary and overlay replicas, coarse acquisition, refinements and
+   confirmation, then tracking and CNAV-2 on the shared input. Preserve GPS
+   satellite identity across the two signals and keep their broadcast caches
+   distinct. Check simultaneous tracking and PVT selection on RF replay.
+
+The PVT selection and correction path accepts synthetic L1C observations.
+The DSP library now generates L1C pilot, data and overlay replicas for
+PRNs 1–32. The navigation library implements CNAV-2 channel decoding
+and maps valid payloads into sample-anchored PVT inputs. Real HackRF
+replay has reached prompt extraction and decoder rejection of the
+recorded patterns. A successful CNAV-2 frame and an RF-derived L1C
+solution remain unverified. [RF replay evidence](../../development/profiling/L1C/README.md).
+The acquisition and tracking modes require the live or replay
+producer from step 3:
+
+| Mode | Per-PRN acquisition and tracking policy |
+|---|---|
+| C/A only | Acquire and track C/A. |
+| L1C assisted C/A | Acquire C/A, then use its time, code phase and Doppler to search L1C. Keep C/A until the L1C lock is independently confirmed. Reacquire L1C when the transferred seed cannot be confirmed. |
+| Pure L1C | Search and track L1C directly. |
+| Hybrid | Search L1C first. Fall back to C/A when the L1C attempt fails. Maintain one tracked assignment per PRN. |
+
+Do not select an L1C code solely because C/A was detected. Test each mode
+on identical I/Q with L1C present, absent and interrupted. Compare time
+to first confirmed lock, reacquisition, false locks, CPU cost and PVT.
+[IS-GPS-800J](https://www.gps.gov/sites/default/files/2025-07/IS-GPS-800J.pdf)
+
 The [frontend stream decision record](FRONTEND_STREAM_DECISIONS.md) records completed
 Windows SiGe USB checks and current stream/display contracts. The [arithmetic review plan](PIANO_ARITMETICHE.md)
 defines the next kernel work for the receiver and RF monitor. The [DSP options study](DSP_OPTIONS_PLAN.md)

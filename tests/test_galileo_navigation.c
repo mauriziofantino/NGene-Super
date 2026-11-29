@@ -99,6 +99,7 @@ int main(void)
         CHECK(n.snapshot.broadcast.wn == 1419 && n.snapshot.towSeconds == 345602);
         CHECK(n.snapshot.boundarySample == 4800000);
         CHECK(n.snapshot.osnma.valid && n.snapshot.osnma.pages == 1);
+        CHECK(n.snapshot.osnma.fragments == 1);
         CHECK(n.snapshot.osnma.hkroot == osnma[0] &&
               memcmp(n.snapshot.osnma.mack, osnma + 1, 4) == 0);
         CHECK(n.snapshot.osnma.boundarySample == 4800000);
@@ -107,6 +108,10 @@ int main(void)
     Page(&n, 0, 1, osnma);
     CHECK(!n.snapshot.validSubframes && !n.snapshot.towValid && n.snapshot.parityErrors == 1);
     CHECK(!n.snapshot.osnma.valid && n.snapshot.osnma.pages == 0);
+    CHECK(n.snapshot.osnma.fragments == 0);
+    NgNavigationReset(&n);
+    Page(&n, 0, 0, NULL);
+    CHECK(n.snapshot.osnma.pages == 1 && n.snapshot.osnma.fragments == 0);
     puts("Galileo convolutional FEC, deinterleaving, CRC and time boundary passed");
     return 0;
 }

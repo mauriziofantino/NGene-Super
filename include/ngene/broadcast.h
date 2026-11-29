@@ -49,6 +49,8 @@ typedef struct TNgBroadcastClock {
     int iodc;             /**< Issue Of Data */
     double beidouDataIsc; /**< B1C data-to-pilot signal correction [s]. */
     double beidouB2aTgd;  /**< B2a pilot group delay [s], stored from B-CNAV1. */
+    double gpsL1cIsc;     /**< CNAV-2 inter-signal correction [s] for the observed L1C component. */
+    int gpsL1cIscValid;   /**< Component-specific ISC decoded and usable. */
 } TNgBroadcastClock;
 
 /** Consistent issue-of-data cache, owned by one channel. */
@@ -61,7 +63,7 @@ typedef struct {
         double alphaBds[9]; /**< B-CNAV1 SF3 page 1 BDGIM coefficients (TECU). */
         int utcLeap;        /**< Broadcast whole-second system time offset for ionosphere models. */
         unsigned bdsTow;    /**< BDT seconds of week of the accepted BDGIM page. */
-        double alphaGps[4], betaGps[4]; /**< LNAV SF4 page 18 Klobuchar coefficients. */
+        double alphaGps[4], betaGps[4]; /**< GPS LNAV or CNAV-2 Klobuchar coefficients. */
         int sf[5];
     } iono; /**< Broadcast ionosphere model for this channel. */
 

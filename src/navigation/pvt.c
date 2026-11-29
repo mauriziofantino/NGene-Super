@@ -58,8 +58,9 @@ static double EarthRotation(unsigned system)
 }
 
 /** Broadcast Kepler/harmonic equations, analytic velocity, relativistic clock correction. */
-int NgPvtSatellite(const TNgBroadcast *broadcast, unsigned constellation, double transmitTime,
-                   double position[3], double velocity[3], double *clock, double *drift)
+static int Satellite(const TNgBroadcast *broadcast, unsigned constellation, int gpsL1c,
+                     double transmitTime, double position[3], double velocity[3], double *clock,
+                     double *drift)
 {
     const TNgOrbit *o = &broadcast->eph;
     const TNgBroadcastClock *c = &broadcast->clk;
@@ -75,20 +76,27 @@ int NgPvtSatellite(const TNgBroadcast *broadcast, unsigned constellation, double
         o->eccentricity < 0 || o->eccentricity >= 1 || fabs(Week(transmitTime - o->toe)) > 14400) {
         return 0;
     }
-    dt = Week(transmitTime - c->toc);
-    *clock = (c->af[2] * dt + c->af[1]) * dt + c->af[0] - c->tGroupDelay;
+    dt = Week(transmitTime - (gpsL1c ? o->toe : c->toc));
+    *clock =
+        (c->af[2] * dt + c->af[1]) * dt + c->af[0] - c->tGroupDelay + (gpsL1c ? c->gpsL1cIsc : 0);
     a = o->sqrtA * o->sqrtA;
     tk = Week(transmitTime - *clock - o->toe);
     n = sqrt((constellation == NG_CONSTELLATION_GPS ? 3.986005e14 : 3.986004418e14) / (a * a * a)) +
         o->deltaN;
     const double a0 = a, n0 = n;
-    const double axisRate = beidou ? o->axisRate : 0;
-    const double motionRate = beidou ? o->meanMotionRate : 0;
+    const double axisRate = beidou || gpsL1c ? o->axisRate : 0;
+    const double motionRate = beidou || gpsL1c ? o->meanMotionRate : 0;
     if (beidou && (fabs(Week(transmitTime - c->toc)) > NG_BCNV1_MAX_BROADCAST_AGE ||
                    !isfinite(axisRate) || !isfinite(motionRate))) {
         return 0;
     }
     unsigned iteration = 0;
+    if (gpsL1c) {
+        a += axisRate * tk;
+        if (!(a > 0) || !isfinite(a) || !isfinite(motionRate)) {
+            return 0;
+        }
+    }
     do {
         if (beidou) {
             dt = Week(transmitTime - *clock - c->toc);
@@ -141,10 +149,16 @@ int NgPvtSatellite(const TNgBroadcast *broadcast, unsigned constellation, double
     const double sqrtAxis = beidou ? sqrt(a) : o->sqrtA;
     *drift = c->af[1] + 2 * c->af[2] * dt +
              relativity * o->eccentricity *
-                 (sqrtAxis * cos(e) * ed + axisRate / (2 * sqrtAxis) * sin(e));
+                 (sqrtAxis * cos(e) * ed + (beidou ? axisRate : 0) / (2 * sqrtAxis) * sin(e));
     return isfinite(position[0]) && isfinite(position[1]) && isfinite(position[2]) &&
            isfinite(*clock) && isfinite(velocity[0]) && isfinite(velocity[1]) &&
            isfinite(velocity[2]) && isfinite(*drift);
+}
+
+int NgPvtSatellite(const TNgBroadcast *broadcast, unsigned constellation, double transmitTime,
+                   double position[3], double velocity[3], double *clock, double *drift)
+{
+    return Satellite(broadcast, constellation, 0, transmitTime, position, velocity, clock, drift);
 }
 
 /** Column-pivoted Householder QR; no normal-equation squaring of the condition number. */
@@ -337,10 +351,14 @@ static int Align(const TNgTrackingSnapshot *tracking, uint64_t epoch, uint64_t s
     const TNgNavigationSnapshot *nav = &tracking->navigation;
     const TNgBroadcast *b = &nav->broadcast;
     const unsigned system = tracking->constellation;
+    const int gpsL1c = system == NG_CONSTELLATION_GPS && tracking->gpsSignal != NG_GPS_L1_CA;
     if (!tracking->active || !tracking->pll || tracking->epoch != epoch || !nav->towValid ||
         !b->ephemeridesReceived || b->eph.health || b->eph.galileoDataValidity ||
         !NgSatellitePrnValid((TNgConstellation)system, tracking->prn) ||
-        (system != NG_CONSTELLATION_GPS && b->satelliteId &&
+        (gpsL1c &&
+         ((tracking->gpsSignal != NG_GPS_L1C_PILOT && tracking->gpsSignal != NG_GPS_L1C_DATA) ||
+          !b->clk.gpsL1cIscValid || !isfinite(b->clk.gpsL1cIsc))) ||
+        ((system != NG_CONSTELLATION_GPS || gpsL1c) && b->satelliteId &&
          (unsigned)b->satelliteId != tracking->prn) ||
         sample < tracking->endSample ||
         (double)(sample - tracking->endSample) >
@@ -369,8 +387,10 @@ int NgPvtObserve(const TNgTrackingSnapshot *channel, uint64_t epoch, uint64_t sa
         return NG_END;
     }
     double position[3], velocity[3], clock, drift;
-    if (!NgPvtSatellite(&channel->navigation.broadcast, channel->constellation,
-                        next.nativeTransmitTow, position, velocity, &clock, &drift)) {
+    if (!Satellite(&channel->navigation.broadcast, channel->constellation,
+                   channel->constellation == NG_CONSTELLATION_GPS &&
+                       channel->gpsSignal != NG_GPS_L1_CA,
+                   next.nativeTransmitTow, position, velocity, &clock, &drift)) {
         return NG_END;
     }
     next.pseudorange = NG_C * Week(receiverTow - next.commonTransmitTow);
@@ -388,13 +408,16 @@ int NgPvtObserve(const TNgTrackingSnapshot *channel, uint64_t epoch, uint64_t sa
 }
 
 /** Align observations to one sample, then solve one code-clock bias per active system. */
-void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
-                           double sampleRate, int broadcastIonosphere,
-                           const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution)
+void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t epoch,
+                              uint64_t sample, double sampleRate, int broadcastIonosphere,
+                              int preferGpsL1c, const TNgSbasCorrections *sbas,
+                              TNgPvtSnapshot *solution)
 {
     double satellite[64][3], velocity[64][3], clocks[64], drifts[64], tx[64], rates[64], code[64];
     double nativeTx[64], rangeCorrection[64] = {0};
     const TNgBroadcast *broadcasts[64];
+    TNgGpsSignal gpsSignals[64];
+    uint64_t selectedGpsPrns = 0;
     unsigned ionosphereCorrected[3], egnosIonoCount = 0;
     unsigned systems[64], prns[64], n = 0, k, j, iteration, cols = 3;
     unsigned counts[NG_CONSTELLATION_COUNT] = {0}, clockColumn[NG_CONSTELLATION_COUNT] = {0};
@@ -407,22 +430,33 @@ void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoc
     if (!(sampleRate > 0) || !isfinite(sampleRate)) {
         return;
     }
-    for (k = 0; k < 64; ++k) {
-        const TNgTrackingSnapshot *t = &channels[k];
+    /* Admit preferred GPS signals first. The second pass considers GPS fallback only. */
+    for (k = 0; k < 128 && n < 64; ++k) {
+        const TNgTrackingSnapshot *t = &channels[k % 64];
         const TNgBroadcast *b = &t->navigation.broadcast;
+        const int gps = t->constellation == NG_CONSTELLATION_GPS;
+        const int gpsL1c = gps && t->gpsSignal != NG_GPS_L1_CA;
+        const int fallback = gps && (gpsL1c != (preferGpsL1c != 0));
         double native, time;
+        if (fallback != (k >= 64)) {
+            continue;
+        }
         if (!Align(t, epoch, sample, sampleRate, &native, &time, &rates[n])) {
             continue;
         }
-        if (!NgPvtSatellite(b, t->constellation, native, satellite[n], velocity[n], &clocks[n],
-                            &drifts[n])) {
+        const uint64_t gpsPrnBit = gps ? UINT64_C(1) << (t->prn - 1) : 0;
+        if (selectedGpsPrns & gpsPrnBit) {
+            continue;
+        }
+        if (!Satellite(b, t->constellation, gpsL1c, native, satellite[n], velocity[n], &clocks[n],
+                       &drifts[n])) {
             continue;
         }
         if (n) {
             time = tx[0] + Week(time - tx[0]);
         }
         TNgSbasCorrection sbasCorrection;
-        if (sbas && t->constellation == NG_CONSTELLATION_GPS &&
+        if (sbas && gps && !gpsL1c &&
             NgSbasRead(sbas, t->prn, (unsigned)b->eph.iode2, (double)sample / sampleRate, native,
                        &sbasCorrection)) {
             for (unsigned axis = 0; axis < 3; ++axis) {
@@ -437,6 +471,8 @@ void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoc
         tx[n] = time;
         nativeTx[n] = native;
         systems[n] = t->constellation;
+        gpsSignals[n] = gps ? t->gpsSignal : NG_GPS_L1_CA;
+        selectedGpsPrns |= gpsPrnBit;
         broadcasts[n] = b;
         prns[n] = t->prn;
         if (!n || time > nominal) {
@@ -504,6 +540,7 @@ void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoc
                     const double azimuth = atan2(east, north);
                     const TNgBroadcast *broadcast = broadcasts[k];
                     const int sbasIono = systems[k] == NG_CONSTELLATION_GPS &&
+                                         gpsSignals[k] == NG_GPS_L1_CA &&
                                          NgSbasIonosphere(sbas, (double)sample / sampleRate, lat,
                                                           lon, azimuth, elevation, &iono);
                     if (sbasIono) {
@@ -610,6 +647,7 @@ void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoc
                         matrix[k][2] * sin(solution->latitude);
             view->prn = prns[k];
             view->constellation = systems[k];
+            view->gpsSignal = gpsSignals[k];
             view->azimuth = atan2(east, north);
             if (view->azimuth < 0) {
                 view->azimuth += 2 * NG_PI;
@@ -656,6 +694,14 @@ void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoc
         solution->clockDrift = correction[3];
         solution->velocityAvailable = 1;
     }
+}
+
+void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
+                           double sampleRate, int broadcastIonosphere,
+                           const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution)
+{
+    NgPvtComputePreferredGps(channels, epoch, sample, sampleRate, broadcastIonosphere, 0, sbas,
+                             solution);
 }
 
 void NgPvtComputeWithIonosphere(const TNgTrackingSnapshot channels[64], uint64_t epoch,
