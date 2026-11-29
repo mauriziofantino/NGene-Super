@@ -301,11 +301,28 @@ running Secret Service on the user's D-Bus session and a persistent vault.
 The vault controls access and manages its own keys. Depending on the OS and
 vault policy, other software running as the same user may have access.
 
+After GSC has enabled OSNMA access on your account, check the official
+SFTP connection from the receiver host:
+
+```sh
+python3 -m pip install paramiko
+python3 scripts/service-credentials.py check galileo-gsc
+```
+
+The check uses the existing login from the OS vault, verifies the SSH
+host key and lists the two applicable product directories. It downloads
+and installs no trust material. Before first use, obtain the verified
+SSH host key from the GSC Helpdesk and provision it for
+`[osnma.gsc-europa.eu]:2222` in SSH `known_hosts`. If you keep the
+verified keys in a separate file, pass `--known-hosts /path/to/known_hosts`.
+The request is rejected if the key is missing or has changed.
+[Official OSNMA distribution and Helpdesk](https://www.gsc-europa.eu/galileo/services/galileo-open-service-navigation-message-authentication-osnma/galileo-osnma-idd)
+
 The `gps` slot is reserved for a future service. CHIMERA is an experimental
 GPS L1C authentication protocol and EVO receives GPS L1 C/A. Classic
 implements signature and marker routines using local files. Its operational
 navigation path does not call them. Galileo GSC and EDAS use separate
-accounts and the provisioning command makes no network requests.
+accounts. Only the explicit GSC check connects to a remote service.
 [US GPS civil authentication roadmap](https://www.gps.gov/sites/default/files/2026-04/Hansen%20GPS%20Liaison%20Scope%2020260413.pdf) ·
 [EDAS service definition](https://egnos.gsc-europa.eu/sites/default/files/documents/egnos_edas_sdd_in_force.pdf)
 
@@ -333,3 +350,13 @@ accounts and the provisioning command makes no network requests.
   compatible distribution service is available.
 
 [OSNMA IDD ICD v1.1](https://www.gsc-europa.eu/sites/default/files/sites/all/files/Galileo_OSNMA_IDD_ICD_v1.1.pdf)
+
+### Galileo OSNMA
+
+Open **Navigation data → Galileo OSNMA** and choose **Check access** or **Download files**. Each action asks for the GSC SFTP username, password and independently verified server host fingerprint (OpenSSH `SHA256:` format). EVO clears the form and does not persist the credentials. The receiver keeps running while the local web service contacts the GSC.
+
+The downloaded `galileo-osnma-applicable.tar` contains available public-key and Merkle-tree products from the GSC Applicable directories. Products are saved through the browser. EVO does not import them or perform cryptographic OSNMA authentication yet.
+
+Build the web service with libcurl 7.85 or later and SFTP backed by libssh2 to enable both actions. The OSNMA page reports when the running build lacks that support.
+
+See the [official GSC distribution instructions](https://www.gsc-europa.eu/galileo/services/galileo-open-service-navigation-message-authentication-osnma/galileo-osnma-idd).

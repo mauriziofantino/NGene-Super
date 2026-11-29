@@ -8,6 +8,7 @@ const ROUTES = {
   rf: {label: 'RF observation', id: 'observationView'},
   tracking: {label: 'Channels', id: 'trackingView'},
   navigation: {label: 'Navigation data', id: 'navigationView'},
+  osnma: {label: 'Galileo OSNMA', id: 'osnmaView'},
   pvt: {label: 'PVT solution', id: 'pvtView'},
   record: {label: 'Recording & replay', id: 'recordingView'},
   health: {label: 'System health', id: 'healthView'}
@@ -77,8 +78,37 @@ function trackingMarkup() {
 function navigationMarkup() {
   return heading('NAVIGATION DATA', 'Broadcast navigation messages',
     'Parity and CRC validate messages. Consistent orbit and clock issues feed common-epoch observables.',
-    settingsButton('navigation','Navigation & PVT settings')+button('tracking','Inspect channels')+button('pvt','PVT solution'))+beidouAvailability+
+    settingsButton('navigation','Navigation & PVT settings')+button('tracking','Inspect channels')+button('pvt','PVT solution')+button('osnma','Galileo OSNMA'))+beidouAvailability+
     '<section class="card tracking-panel"><h2>Broadcast navigation</h2><div class="channel-list-wrap" data-navigation-status></div><p>Galileo OSNMA shows received fragments. Cryptographic authentication is unavailable.</p></section>';
+}
+
+function osnmaMarkup() {
+  return heading('GALILEO OSNMA', 'OSNMA key material',
+    'Check access to the GSC or download the applicable public key and Merkle tree files.',
+    button('navigation', 'Back to navigation')) + `
+    <section class="card tracking-panel">
+      <h2>GSC SFTP</h2>
+      <p>EVO requests credentials for each operation and keeps the receiver running.</p>
+      <div class="workspace-actions">
+        <button type="button" data-osnma-action="check" disabled>Check access</button>
+        <button type="button" class="primary" data-osnma-action="download" disabled>Download files</button>
+      </div>
+      <p data-osnma-availability></p>
+      <p role="status" data-osnma-result></p>
+      <p><a href="https://www.gsc-europa.eu/galileo/services/galileo-open-service-navigation-message-authentication-osnma/galileo-osnma-idd" target="_blank" rel="noopener noreferrer">Official GSC distribution instructions</a></p>
+    </section>
+    <dialog class="osnma-dialog" aria-labelledby="osnmaDialogTitle">
+      <form method="dialog" autocomplete="off">
+        <h2 id="osnmaDialogTitle">GSC credentials</h2>
+        <label>Username <input data-osnma-username required maxlength="256" autocomplete="off"></label>
+        <label>Password <input data-osnma-password type="password" required maxlength="512" autocomplete="new-password"></label>
+        <label>Verified GSC host fingerprint <input data-osnma-fingerprint required pattern="SHA256:[A-Za-z0-9+\\/]{43}" placeholder="SHA256:…" spellcheck="false" autocomplete="off"></label>
+        <div class="workspace-actions">
+          <button type="button" data-osnma-cancel>Cancel</button>
+          <button type="submit" class="primary" data-osnma-submit>Continue</button>
+        </div>
+      </form>
+    </dialog>`;
 }
 
 function emptySkyplot() {
@@ -160,8 +190,8 @@ function frequency(value, suffix, scale = 1e6) {
  * Add receiver workspace views without owning controller state or running signal work.
  * The application supplies snapshots; unavailable GNSS modules have no synthetic data.
  */
-export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings = () => {}, onBrowseReplay = () => {}, onPlotInterestChange = () => {}, onChannelInterest = () => {}} = {}) {
-  const renderers = {journey: journeyMarkup, tracking: trackingMarkup, navigation: navigationMarkup, pvt: pvtMarkup};
+export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings = () => {}, onBrowseReplay = () => {}, onPlotInterestChange = () => {}, onChannelInterest = () => {}, onOsnmaAccess} = {}) {
+  const renderers = {journey: journeyMarkup, tracking: trackingMarkup, navigation: navigationMarkup, pvt: pvtMarkup, osnma: osnmaMarkup};
   for (const [name, render] of Object.entries(renderers)) {
     const panel = document.getElementById(ROUTES[name].id);
     if (panel) panel.innerHTML = render();
@@ -183,6 +213,50 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     bindings.get(key).push(node);
   });
   const replayButtons = [...document.querySelectorAll('[data-workspace-replay]')];
+  const osnma = document.getElementById('osnmaView');
+  const osnmaDialog = osnma.querySelector('dialog');
+  const osnmaForm = osnmaDialog.querySelector('form');
+  const osnmaButtons = osnma.querySelectorAll('[data-osnma-action]');
+  const osnmaResult = osnma.querySelector('[data-osnma-result]');
+  let osnmaAvailable = false, osnmaBusy = false, osnmaAction;
+  function updateOsnmaButtons() {
+    for (const button of osnmaButtons) button.disabled = !osnmaAvailable || osnmaBusy;
+  }
+  for (const button of osnmaButtons) button.addEventListener('click', () => {
+    osnmaAction = button.dataset.osnmaAction;
+    osnmaForm.reset();
+    osnmaForm.querySelector('[data-osnma-submit]').textContent = button.textContent;
+    osnmaDialog.showModal();
+  });
+  osnmaForm.querySelector('[data-osnma-cancel]').addEventListener('click', () => osnmaDialog.close());
+  osnmaDialog.addEventListener('close', () => osnmaForm.reset());
+  osnmaForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!osnmaAvailable || osnmaBusy) return;
+    const action = osnmaAction;
+    const credentials = {
+      username: osnmaForm.querySelector('[data-osnma-username]').value,
+      password: osnmaForm.querySelector('[data-osnma-password]').value,
+      fingerprint: osnmaForm.querySelector('[data-osnma-fingerprint]').value
+    };
+    osnmaForm.reset();
+    osnmaDialog.close();
+    osnmaBusy = true;
+    updateOsnmaButtons();
+    osnmaResult.textContent = 'Connecting to GSC…';
+    try {
+      const request = onOsnmaAccess(action, credentials);
+      credentials.password = '';
+      credentials.username = '';
+      await request;
+      osnmaResult.textContent = action === 'check' ? 'GSC access verified.' : 'Archive ready in browser downloads.';
+    } catch (error) {
+      osnmaResult.textContent = error.message;
+    } finally {
+      osnmaBusy = false;
+      updateOsnmaButtons();
+    }
+  });
   function plotSwitch(id, parent, label) {
     const wrapper = document.createElement('label');
     wrapper.className = 'plot-toggle';
@@ -237,6 +311,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
   function show(view, {focus = false} = {}, writeHistory = true) {
     if (!Object.hasOwn(ROUTES, view)) return false;
     const changed = selected !== view; selected = view;
+    if (view !== 'osnma' && osnmaDialog.open) osnmaDialog.close();
     for (const [name, panel] of panels) if (panel) {
       const active = name === view;
       panel.classList.toggle('hidden', !active); panel.hidden = !active;
@@ -291,6 +366,11 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
   function update(snapshot = {}) {
     acquisitionSnapshot = snapshot;
     const {status, capabilities, profile = {}, draft = {}, revision, dirty = false, connected = false} = snapshot;
+    osnmaAvailable = Boolean(connected && capabilities?.osnma_sftp && onOsnmaAccess);
+    updateOsnmaButtons();
+    if (!osnmaAvailable && osnmaDialog.open) osnmaDialog.close();
+    osnma.querySelector('[data-osnma-availability]').textContent = !connected
+      ? 'Connect to the local EVO service.' : osnmaAvailable ? '' : 'This EVO build lacks GSC SFTP support.';
     const live = connected && status ? status : null;
     const display = live;
     for (const notice of availabilityNotices)

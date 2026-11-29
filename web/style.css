@@ -406,3 +406,7 @@ td a{color:#80dce4}
 .tracking-active{color:#34d399}
 .acquisition-active{color:#f87171}
 .navigation-pending{color:#f4bc68}
+
+.osnma-dialog form{display:grid;gap:14px}
+.osnma-dialog label{display:grid;gap:6px}
+#osnmaView a{color:#70d2e5}

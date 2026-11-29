@@ -3,6 +3,7 @@
 import argparse
 from getpass import GetPassWarning, getpass
 import json
+from pathlib import Path
 import sys
 import warnings
 
@@ -12,6 +13,7 @@ ACCOUNT = "login"
 GSC_HOST = "osnma.gsc-europa.eu"
 GSC_PORT = 2222
 GSC_TIMEOUT = 10
+GSC_PRODUCTS = ("/OSNMA_PublicKey/Applicable", "/OSNMA_MerkleTree/Applicable")
 
 
 class WindowsVault:
@@ -48,7 +50,7 @@ class WindowsVault:
             raise
         if item["UserName"] != account:
             return None
-        return item["CredentialBlob"].decode("utf-16-le")
+        return item["CredentialBlob"].decode("utf-16-le").removeprefix("\ufeff")
 
 
 def os_vault():
@@ -88,11 +90,11 @@ def check_gsc(vault, target, known_hosts):
     with paramiko.SSHClient() as client:
         client.set_missing_host_key_policy(paramiko.RejectPolicy())
         try:
-            client.load_system_host_keys(known_hosts)
+            client.load_host_keys(known_hosts or str(Path.home() / ".ssh" / "known_hosts"))
         except (OSError, ValueError, paramiko.SSHException):
             print("Cannot load the trusted SSH known_hosts file.", file=sys.stderr)
             return 1
-        if not client.get_system_host_keys().lookup(f"[{GSC_HOST}]:{GSC_PORT}"):
+        if not client.get_host_keys().lookup(f"[{GSC_HOST}]:{GSC_PORT}"):
             print("The verified GSC host key is missing from known_hosts.", file=sys.stderr)
             return 1
 
@@ -126,12 +128,14 @@ def check_gsc(vault, target, known_hosts):
         try:
             with client.open_sftp() as sftp:
                 sftp.get_channel().settimeout(GSC_TIMEOUT)
-                sftp.listdir(".")
+                for directory in GSC_PRODUCTS:
+                    sftp.listdir(directory)
         except (OSError, paramiko.SSHException):
-            print("Login accepted, but the GSC SFTP directory could not be read.", file=sys.stderr)
+            print("Login accepted, but the OSNMA product directories could not be read.",
+                  file=sys.stderr)
             return 1
 
-    print("GSC SFTP login accepted and directory readable.")
+    print("GSC SFTP login accepted. Public key and Merkle product directories are readable.")
     return 0
 
 

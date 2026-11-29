@@ -188,7 +188,7 @@ histogram_update_hz=20
     };
 
     await shown('rf');
-    assert.equal(await page.locator('[data-workspace-view]').count(), 8, 'All receiver workspaces are present');
+    assert.equal(await page.locator('[data-workspace-view]').count(), 9, 'All receiver workspaces are present');
     assert.deepEqual(await page.evaluate(() => {
       const seen = new Set();
       return [...document.querySelectorAll('[id]')].map(node => node.id).filter(id => seen.has(id) || !seen.add(id));

@@ -12,6 +12,7 @@
 #include <civetweb.h>
 #include <cJSON.h>
 #include "web_assets.h"
+#include "web/osnma_access.h"
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -78,6 +79,8 @@ typedef struct {
     /** Expected localhost host and port. */
     char localhost[64];
     cJSON *moduleSchema;
+    int osnmaAccess; /**< SFTP transport initialized before the HTTP listener starts. */
+    int osnmaChecking; /**< One check at a time, guarded by commandMutex. */
     /* commandMutex protects snapshots; the worker never holds it during SDR I/O. */
     TNgThread calibrationThread;
     int calibrationThreadStarted, calibrationState;
@@ -374,6 +377,94 @@ static int AllowedRequest(TNgWebServer *server, const struct mg_connection *conn
         return 0;
     }
     return 1;
+}
+
+/** Clear request buffers even when optimization could otherwise remove the store. */
+static void ClearSensitive(void *data, size_t length)
+{
+    volatile unsigned char *byte = data;
+    while (length--) {
+        *byte++ = 0;
+    }
+}
+
+/** Consume only a bounded, same-origin, one-shot credentials request. */
+static int OsnmaRequest(TNgWebServer *server, struct mg_connection *connection,
+                       size_t length, int download)
+{
+    char data[2049];
+    if (!mg_get_header(connection, "Origin")) {
+        return Failure(connection, 403, "A local browser origin is required.");
+    }
+    if (!server->osnmaAccess) {
+        return Failure(connection, 503, "GSC SFTP is unavailable in this build.");
+    }
+    if (length >= sizeof(data)) {
+        return Failure(connection, 413, "OSNMA request is too large.");
+    }
+    size_t received = 0;
+    while (received < length) {
+        const int count = mg_read(connection, data + received, length - received);
+        if (count <= 0) {
+            ClearSensitive(data, sizeof(data));
+            return Failure(connection, 400, "Incomplete OSNMA request.");
+        }
+        received += (size_t)count;
+    }
+    data[received] = '\0';
+    cJSON *body = NULL;
+    if (strlen(data) == received && !strstr(data, "\\u0000")) {
+        NgMutexLock(&server->jsonMutex);
+        body = cJSON_ParseWithLengthOpts(data, received + 1, NULL, 1);
+        NgMutexUnlock(&server->jsonMutex);
+    }
+    ClearSensitive(data, sizeof(data));
+    const char *username = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(body, "username"));
+    const char *password = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(body, "password"));
+    const char *fingerprint =
+        cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(body, "fingerprint"));
+    const char *error = "Expected username, password and verified host fingerprint.";
+    char *archive = NULL;
+    size_t archiveSize = 0;
+    int status = 400;
+    if (username && *username && strlen(username) <= 256 && password && *password &&
+        strlen(password) <= 512 && fingerprint && *fingerprint &&
+        cJSON_GetArraySize(body) == 3) {
+        NgMutexLock(&server->commandMutex);
+        const int busy = server->osnmaChecking;
+        if (!busy) {
+            server->osnmaChecking = 1;
+        }
+        NgMutexUnlock(&server->commandMutex);
+        if (busy) {
+            error = "An OSNMA request is already in progress.";
+            status = 409;
+        } else {
+            error = download ? NgOsnmaAccessDownload(username, password, fingerprint,
+                                                       &archive, &archiveSize)
+                             : NgOsnmaAccessCheck(username, password, fingerprint);
+            status = error ? 502 : 200;
+            NgMutexLock(&server->commandMutex);
+            server->osnmaChecking = 0;
+            NgMutexUnlock(&server->commandMutex);
+        }
+    }
+    cJSON *item;
+    cJSON_ArrayForEach(item, body) {
+        if (item->valuestring) {
+            ClearSensitive(item->valuestring, strlen(item->valuestring));
+        }
+    }
+    cJSON_Delete(body);
+    if (archive) {
+        if (Headers(connection, 200, "application/x-tar", archiveSize) > 0) {
+            mg_write(connection, archive, archiveSize);
+        }
+        free(archive);
+        return 200;
+    }
+    return error ? Failure(connection, status, error)
+                 : JsonReply(connection, status, cJSON_CreateObject());
 }
 
 /**
@@ -1617,6 +1708,7 @@ static int Handle(struct mg_connection *connection, void *context)
             cJSON_AddBoolToObject(reply, "gps_acquisition", 1);
             cJSON_AddBoolToObject(reply, "galileo_acquisition", 1);
             cJSON_AddBoolToObject(reply, "beidou_b1c_operational", 1);
+            cJSON_AddBoolToObject(reply, "osnma_sftp", server->osnmaAccess);
             String(reply, "fft_backend", NgFftBackend());
             return JsonReply(connection, 200, reply);
         }
@@ -1725,6 +1817,11 @@ static int Handle(struct mg_connection *connection, void *context)
         }
         if (request->content_length <= 0 || request->content_length > MAX_BODY) {
             return Failure(connection, 413, "JSON body must be 1..16384 bytes with Content-Length");
+        }
+        if (strcmp(path, "/api/v1/osnma/check") == 0 ||
+            strcmp(path, "/api/v1/osnma/download") == 0) {
+            return OsnmaRequest(server, connection, (size_t)request->content_length,
+                                strcmp(path, "/api/v1/osnma/download") == 0);
         }
         while (received < (size_t)request->content_length) {
             int n =
@@ -2325,8 +2422,12 @@ int NgWebRun(const TNgConfig *config, unsigned port, const char *outputDirectory
     snprintf(server.localhost, sizeof(server.localhost), "localhost:%u", port);
     snprintf(listening, sizeof(listening), "127.0.0.1:%u", port);
     mg_init_library(0);
+    server.osnmaAccess = NgOsnmaAccessInit();
     server.http = mg_start(NULL, &server, options);
     if (server.http == NULL) {
+        if (server.osnmaAccess) {
+            NgOsnmaAccessShutdown();
+        }
         cJSON_Delete(server.moduleSchema);
         NgControlDestroy(server.control);
         NgMutexDestroy(&server.commandMutex);
@@ -2354,6 +2455,9 @@ int NgWebRun(const TNgConfig *config, unsigned port, const char *outputDirectory
     NgAtomicSet(&server.quit, 1);
     NgAtomicSet(&server.calibrationCancel, 1);
     mg_stop(server.http);
+    if (server.osnmaAccess) {
+        NgOsnmaAccessShutdown();
+    }
     if (server.calibrationThreadStarted) {
         NgThreadJoin(server.calibrationThread);
     }

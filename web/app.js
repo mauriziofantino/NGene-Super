@@ -1167,6 +1167,26 @@ const plotResizeObserver=new ResizeObserver(schedulePlotDraw);
 for(const id of ['spectrum','waterfall','waterfall3D','histogramI','histogramQ',...waveletIds])plotResizeObserver.observe($(id));
 let observedChannelId=0,observedSent=0,observedPending=false;
 receiverWorkspace = createReceiverWorkspace({
+  async onOsnmaAccess(action, credentials) {
+    const response = await fetch('/api/v1/osnma/' + action, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-NGene-Token': token},
+      cache: 'no-store',
+      body: JSON.stringify(credentials)
+    });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null);
+      throw new Error(detail?.error || 'GSC request failed.');
+    }
+    if (action === 'download') {
+      const url = URL.createObjectURL(await response.blob());
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'galileo-osnma-applicable.tar';
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  },
   onChannelInterest(id) {
     if(!connected()||observedPending||id===observedChannelId&&(!id||performance.now()-observedSent<800))return;
     observedChannelId=id;observedSent=performance.now();observedPending=true;
