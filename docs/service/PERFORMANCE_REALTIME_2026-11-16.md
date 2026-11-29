@@ -138,3 +138,27 @@ timer correction. The results for this revision on native Linux and macOS and
 the comparison with live SDR input are pending. Logs, input hashes and sample
 timelines are in `build/cross-platform-win-replay/` and
 `build/cross-platform-win-paced/`.
+
+### Paired Windows PVT epochs
+
+Two native MSVC Release builds including the timer correction, with distinct
+executable hashes, replayed the same capture, profile, metadata and range.
+Both produced 67 fixes with the same first-fix signal time (33.004 s).
+Across the 27 common epochs with identical satellite membership, the 3D
+position difference was 0.15 m RMS and 0.49 m maximum. Across the 40 epochs
+with different membership it was 33.98 m RMS and 92.65 m maximum.
+
+At sample 129609600, the error against the LNIKS reference was 80.79 m with
+eight satellites and 12.05 m with the same eight plus BeiDou C13. Independently
+inverting the geometry normal matrix from the reported sky angles, with one
+clock column per constellation, gives VDOP 10.873 for the eight original
+rows and 3.015 when adding C13 alone. The worse fix had a smaller code
+residual RMS (2.14 m versus 3.45 m).
+
+The tracking bank admits acquisition confirmations visible at the current
+signal window and ranks eligible seeds by host completion time within the
+configured priority. The logs show differences in tracking start samples
+and in which BeiDou satellites have valid time and ephemerides at this
+epoch. The measurements establish the effect of geometry on this example.
+The reason C13 was unavailable in the first run and any Windows-specific
+effect relative to Linux remain open.

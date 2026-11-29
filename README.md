@@ -51,22 +51,22 @@ does not establish RF hardware validation on every platform.
 
 ## Build and launch
 
-Use PowerShell 7 (`pwsh`) from the repository root on Windows, Linux or macOS:
+Run the same commands from the repository root on Windows, Linux and macOS:
 
 ```sh
-pwsh -NoProfile -File ./build.ps1
-pwsh -NoProfile -File ./build.ps1 clean
-pwsh -NoProfile -File ./build.ps1 rebuild -Jobs 4
+cmake -P build.cmake
+cmake -DACTION=clean -P build.cmake
+cmake -DACTION=rebuild -DJOBS=4 -P build.cmake
 ```
 
-The launcher finds CMake in Visual Studio or a standalone installation on Windows.
-On Linux and macOS, CMake 3.26 or later must be on PATH. The build detects the host
-architecture, selects the matching DSP backend and runs CTest. Build outputs go
-under `build/native-<os>-<arch>/`. On Windows the executable is in `Release/`.
+CMake must be on PATH (4.2 or later on Windows, 3.26 or later elsewhere).
+On Windows a Visual Studio Developer PowerShell normally exposes the bundled CMake.
+The script selects the native architecture and matching DSP backend, builds in Release
+and runs CTest. Outputs go under `build/native-<os>-<arch>/`.
 
-Add `-MultiSdr` for native SDR adapters. This uses a separate build directory, so
-pass the same switch when cleaning it. On Linux and macOS, install the development
-libraries for libusb, libhackrf, librtlsdr and libbladeRF first.
+Add `-DMULTISDR=ON` before `-P` to build the native SDR adapters. Use the same
+option to clean that build. On Linux and macOS, install the development libraries
+for libusb, libhackrf, librtlsdr and libbladeRF first.
 
 ### Windows
 
