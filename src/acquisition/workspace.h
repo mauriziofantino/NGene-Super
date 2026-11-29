@@ -16,4 +16,8 @@ extern const TNgAcquisitionStrategy ngBeidouAcquisitionStrategy;
 /** Copy the completed Galileo or BeiDou coarse display grid from its workspace. */
 void NgAcquisitionGalileoSearchSpace(void *context, TNgAcquisitionSearchSpace *space);
 
+/** Rebuild the coarse diagnostic grid after publishing a confirmed search. */
+int NgAcquisitionGalileoDisplay(void *context, unsigned prn, const TNgAcquisitionConfig *config,
+                               TNgAcquisitionCancel cancel, void *cancelContext);
+
 #endif

@@ -421,8 +421,10 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     unsigned bin;
     (void)error;
     memset(result, 0, sizeof(*result));
-    const int keepCoarseGrid = search->periodsPerSecond == 100 || capture->displayPrn == prn;
-    search->space.valid = 0;
+    if (search->periodsPerSecond != 100 && capture->displayPrn == prn)
+        memset(&search->space, 0, sizeof(search->space));
+    else
+        search->space.valid = 0;
     result->prn = prn;
     result->epoch = capture->origin.epoch;
     result->firstSample = capture->origin.firstSample;
@@ -452,37 +454,23 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
         if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK)
             return NgFail(error, "Galileo integer coarse FFT failed");
         for (k = 0; k < search->size; ++k) {
+            if (search->periodsPerSecond != 100 && capture->displayPrn == prn) {
+                size_t column = ((search->size - k) % search->size) * NG_ACQUISITION_CODE_BINS / search->size;
+                float value = (float)(search->power[k] / threshold);
+                if (value > search->space.power[bin][column])
+                    search->space.power[bin][column] = value;
+            }
             if (search->power[k] > best) {
                 best = search->power[k];
                 doppler = frequency;
                 phase = -(double)k * search->periodChips / (double)search->size;
             }
         }
-        if (keepCoarseGrid) {
-            /* The display consumes this row before the next FFT overwrites it. */
-            const size_t binsPerCell = search->size / NG_ACQUISITION_CODE_BINS;
-            double wrapPeak = search->power[0];
-            k = 1;
-            for (unsigned column = NG_ACQUISITION_CODE_BINS - 1; column > 0; --column) {
-                const size_t endBin = k + binsPerCell;
-                double cellPeak = search->power[k++];
-                for (; k < endBin; ++k) {
-                    if (search->power[k] > cellPeak)
-                        cellPeak = search->power[k];
-                }
-                search->space.power[bin][column] = (float)(cellPeak / threshold);
-            }
-            for (; k < search->size; ++k) {
-                if (search->power[k] > wrapPeak)
-                    wrapPeak = search->power[k];
-            }
-            search->space.power[bin][0] = (float)(wrapPeak / threshold);
-        }
     }
     result->peakRatio = best / threshold;
     result->dopplerHz = doppler;
     result->codePhaseChips = fmod(phase + search->periodChips, search->periodChips);
-    search->space.valid = keepCoarseGrid;
+    search->space.valid = search->periodsPerSecond != 100 && capture->displayPrn == prn;
     search->space.dopplerBins = bins;
     search->space.codePeriodChips = search->periodChips;
     search->space.fftSize = (unsigned)search->size;

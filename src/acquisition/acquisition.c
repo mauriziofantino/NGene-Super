@@ -17,8 +17,6 @@ void NgAcquisitionGpsSearchSpace(void *context, TNgAcquisitionSearchSpace *space
 int NgAcquisitionGpsDisplay(void *context, unsigned prn, const TNgAcquisitionConfig *config,
                             TNgAcquisitionCancel cancel, void *cancelContext);
 /** Galileo equivalent of the deferred confirmed-map calculation. */
-int NgAcquisitionGalileoDisplay(void *context, unsigned prn, const TNgAcquisitionConfig *config,
-                                TNgAcquisitionCancel cancel, void *cancelContext);
 
 /** Shared pool; its mutex protects admission and per-capture job ownership. */
 typedef struct TNgAcquisitionPool TNgAcquisitionPool;
@@ -260,6 +258,8 @@ static void Execute(TNgAcquisitionJob *job)
         a->strategy == &ngBeidouAcquisitionStrategy;
     int status = a->strategy->search(context, &job->capture, job->prn, &a->config, WorkCancelled,
                                      job, &result, &error);
+    const int inlineDisplay = a->strategy != &ngBeidouAcquisitionStrategy &&
+                              job->capture.displayPrn == job->prn;
     result.completedSeconds = NgMonotonicSeconds();
     NgMutexLock(&a->mutex);
     int published = !Cancelled(job);
@@ -271,9 +271,7 @@ static void Execute(TNgAcquisitionJob *job)
         a->snapshot.searches++;
         a->snapshot.currentPrns[job->lane] = 0;
         RefreshJobs(a);
-        if (status == NG_OK && native &&
-            (job->capture.displayPrn == job->prn ||
-             (a->strategy == &ngBeidouAcquisitionStrategy && result.confirmed)))
+        if (status == NG_OK && native && inlineDisplay)
             CopySpace(job, &result);
         if (status == NG_ERROR)
             snprintf(a->snapshot.message, sizeof(a->snapshot.message), "%s", error.message);
@@ -289,9 +287,7 @@ static void Execute(TNgAcquisitionJob *job)
             result.peakRatio, job->claimed - job->published, job->permitWait,
             result.completedSeconds - job->published);
 #endif
-    if (status == NG_OK && native && a->strategy != &ngBeidouAcquisitionStrategy &&
-        result.confirmed && !Cancelled(job) &&
-        job->capture.displayPrn != job->prn) {
+    if (status == NG_OK && native && result.confirmed && !Cancelled(job) && !inlineDisplay) {
         int display =
             a->strategy == &ngGpsAcquisitionStrategy
                 ? NgAcquisitionGpsDisplay(context, job->prn, &a->config, WorkCancelled, job)
