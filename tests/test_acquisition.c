@@ -608,12 +608,12 @@ static int NeverCancel(void *context)
 }
 
 /** Exercise the operational B1C search at the HackRF reference sample rate. */
-static int BeidouScenario(void)
+static int BeidouScenario(const char *replayPath)
 {
     const unsigned rate = 16367600, prn = 63;
     const double phase = 3241.37, doppler = 1013.0;
     const double codeRate = 1023000 * (1 + doppler / 1575420000.0);
-    const size_t count = (size_t)rate * 57 / 100;
+    const size_t count = replayPath ? (size_t)rate * 2 : (size_t)rate * 57 / 100;
     TNgComplex *samples = calloc(count, sizeof(*samples));
     int8_t chips[NG_BEIDOU_B1C_LENGTH];
     TNgAcquisitionCapture capture = {0};
@@ -633,6 +633,19 @@ static int BeidouScenario(void)
         double symbol = (uint64_t)(code / NG_BEIDOU_B1C_LENGTH) % 2 ? -1 : 1;
         samples[n].i = (float)(5 * symbol * replica * cos(carrier) + 20 * Noise(&random));
         samples[n].q = (float)(5 * symbol * replica * sin(carrier) + 20 * Noise(&random));
+    }
+    if (replayPath) {
+        FILE *replay = fopen(replayPath, "wb");
+        CHECK(replay);
+        for (size_t sampleIndex = 0; sampleIndex < count; ++sampleIndex) {
+            int8_t iq[2] = {(int8_t)lroundf(samples[sampleIndex].i),
+                            (int8_t)lroundf(samples[sampleIndex].q)};
+            CHECK(fwrite(iq, sizeof(iq), 1, replay) == 1);
+        }
+        CHECK(fclose(replay) == 0);
+        free(space);
+        free(samples);
+        return 0;
     }
     capture.count = count;
     capture.samples = samples;
@@ -672,8 +685,10 @@ static int BeidouScenario(void)
 /** Run RF formats/rates, sinusoidal/square mixing, noise and independent confirmation cases. */
 int main(int argc, char **argv)
 {
+    if (argc == 3 && strcmp(argv[1], "--write-beidou-replay") == 0)
+        return BeidouScenario(argv[2]);
     if (argc == 2 && strcmp(argv[1], "--verify-beidou") == 0)
-        return BeidouScenario();
+        return BeidouScenario(NULL);
     if (argc == 2 && strcmp(argv[1], "--benchmark") == 0)
         return BenchmarkFft();
     if (argc == 2 && strcmp(argv[1], "--benchmark-pcps") == 0)
@@ -684,7 +699,7 @@ int main(int argc, char **argv)
         CHECK(GridGeometryContract() == 0);
         return NativeGridContract();
     }
-    CHECK(BeidouScenario() == 0);
+    CHECK(BeidouScenario(NULL) == 0);
     CHECK(Kernels() == 0);
     CHECK(NoisePolicy() == 0);
     CHECK(GalileoScenario(4096000, 0, 0, 1, 1, 0, 1, 0) == 0);

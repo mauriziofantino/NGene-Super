@@ -1,6 +1,6 @@
 /* End-to-end optional GPS search: real controller, ring, worker, API and browser form. */
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const {spawn} = require('node:child_process');
+const {spawn, execFileSync} = require('node:child_process');
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const testTracking = process.env.NGENE_TEST_TRACKING === '1';
 const testGalileo = process.env.NGENE_TEST_GALILEO === '1';
@@ -38,6 +38,16 @@ async function until(fn, label) {
   fs.writeFileSync(configPath, `[frontend]\ntype=file\nsample_rate_hz=2400000\ncenter_frequency_hz=1575420000\nsignal_frequency_hz=1575420000\n[receiver]\nrun_seconds=0\n[replay]\npath=${input}\nrealtime=true\nloop=true\n[acquisition]\nenabled=true\nfirst_prn=7\nlast_prn=8\nsquare_carrier=false\nxor_correlation=true\n`);
   if (testGalileo) fs.appendFileSync(configPath, '[galileo_acquisition]\nenabled=false\nfirst_prn=7\nlast_prn=8\nsquare_carrier=false\nxor_correlation=true\n');
   if (testTracking) fs.appendFileSync(configPath, '[tracking]\nenabled=true\ntap_count=9\nspacing_chips=0.25\nsquare_carrier=false\nxor_correlation=true\n');
+  const beidouFixture = process.env.NGENE_BEIDOU_FIXTURE_TOOL;
+  if (beidouFixture) {
+    execFileSync(beidouFixture, ['--write-beidou-replay', input]);
+    const replay = fs.readFileSync(input);
+    for (let repeat = 0; repeat < 3; ++repeat) fs.appendFileSync(input, replay);
+    fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8')
+      .replace('sample_rate_hz=2400000', 'sample_rate_hz=16367600')
+      .replace('run_seconds=0', 'run_seconds=0\nchannels=4\nbeidou_reserved=1')
+      + '\n[buffer]\nwindow_samples=16368\ningress_blocks=128\nring_blocks=16\n[beidou_acquisition]\nenabled=true\nfirst_prn=63\nlast_prn=63\n');
+  }
   const port = Number(process.env.NGENE_TEST_PORT || 19528), base = `http://127.0.0.1:${port}`;
   const child = spawn(path.resolve(process.env.NGENE_EXECUTABLE || 'build/ngene'),
     ['--web', '--port', String(port), '--config', configPath, '--output-dir', path.join(root, 'profile')],
@@ -64,6 +74,26 @@ async function until(fn, label) {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base); await until(async ()=>(await page.locator('#connection').textContent())==='Connected','GUI');
     await page.locator('.workspace-nav-item[data-view="tracking"]').click();
+    if (beidouFixture) {
+      await post('receiver/start', {revision: config.revision});
+      const channel = await until(async () => {
+        const status = await get('status');
+        if (status.state === 'error') throw Error(status.message);
+        return status.tracking.find(t => t.constellation === 3 && t.prn === 63 && t.active);
+      }, 'BeiDou PRN 63 tracking').catch(async error => {
+        const status = await get('status');
+        throw Error(error.message + ' | ' + JSON.stringify(status.beidou_acquisition));
+      });
+      await page.locator(`[data-channel-id="${channel.channel_id}"]`).dblclick();
+      await until(async () => await page.locator('[data-channel-search-space] canvas').evaluateAll(
+        nodes => nodes.length === 2 && nodes.every(n => n.dataset.signal === 'beidou' &&
+          n.dataset.prn === '63' && n.dataset.codeRange === '0:10230' &&
+          n.dataset.dopplerRange === '-5000:5000')), 'BeiDou 2D and 3D search space');
+      await page.screenshot({path:path.join(root,'channel-beidou.png'),fullPage:true});
+      assert.deepEqual(errors, []);
+      console.log('PASS: BeiDou PRN 63 replay and channel search space.', root);
+      return;
+    }
     await page.locator('#trackingView [data-open-settings="receiver"]').click();
     assert.equal(await page.locator('[name="acquisition.enabled"],[name="galileo_acquisition.enabled"],[name="tracking.enabled"]').count(),0);
     await page.locator('[name="receiver.channels"]').fill('4');

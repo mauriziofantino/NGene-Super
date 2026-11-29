@@ -19,7 +19,7 @@ export function createAcquisitionSearchSpace(root) {
   }
   const selections = new Map();
   const signalName = () => ({galileo: 'Galileo', beidou: 'BeiDou B1C'})[live?.signal] || 'GPS';
-  let drawing = false;
+  let drawing = false, retryAfter = 0;
   const schedule = () => {
     if (drawing) return;
     drawing = true;
@@ -119,7 +119,7 @@ export function createAcquisitionSearchSpace(root) {
     const found = live.acquisition?.results?.find(result => String(result.prn) === picker.value);
     if (!found) return;
     const key = `${live.signal || 'gps'}:${live.run_id}:${found.prn}:${found.epoch}:${found.first_sample}`;
-    if (key === loadedKey || key === requestKey) return;
+    if (key === loadedKey || key === requestKey || performance.now() < retryAfter) return;
     request?.abort(); const controller = new AbortController(); request = controller; requestKey = key;
     if (!map || String(map.prn) !== picker.value) { map = null; emptyState('Loading completed search…'); }
     try {
@@ -127,7 +127,8 @@ export function createAcquisitionSearchSpace(root) {
       if (!response.ok) throw Error(`HTTP ${response.status}`);
       const next = await response.json();
       if (request !== controller) return;
-      if (!next.valid) {
+      if (!next.valid || (found.epoch != null && String(next.epoch) !== String(found.epoch))) {
+        retryAfter = performance.now() + 500;
         map = null; details.textContent = ''; emptyState('No completed coarse grid available for this search.'); return;
       }
       map = next; loadedKey = key; for (const empty of empties) empty.hidden = true;
@@ -157,7 +158,7 @@ export function createAcquisitionSearchSpace(root) {
     },
     update(status) {
       if (!status || live?.run_id !== status.run_id || live?.signal !== status.signal) {
-        request?.abort(); request = null; requestKey = ''; loadedKey = ''; map = null; details.textContent = ''; cursor.textContent = '';
+        request?.abort(); request = null; requestKey = ''; loadedKey = ''; retryAfter = 0; map = null; details.textContent = ''; cursor.textContent = '';
         emptyState(status ? 'Waiting for a completed satellite search.' : 'Connect to inspect completed searches.');
       }
       const previous = selections.get(status?.signal || 'gps') || ((live?.signal === status?.signal) ? picker.value : '');

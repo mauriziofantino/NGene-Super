@@ -422,10 +422,7 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     (void)error;
     memset(result, 0, sizeof(*result));
     const int keepCoarseGrid = search->periodsPerSecond == 100 || capture->displayPrn == prn;
-    if (keepCoarseGrid)
-        memset(&search->space, 0, sizeof(search->space));
-    else
-        search->space.valid = 0;
+    search->space.valid = 0;
     result->prn = prn;
     result->epoch = capture->origin.epoch;
     result->firstSample = capture->origin.firstSample;
@@ -454,28 +451,32 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
             return NG_END;
         if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK)
             return NgFail(error, "Galileo integer coarse FFT failed");
-        if (keepCoarseGrid) {
-            // FFT phases run backwards from the stored code-phase axis.
-            size_t binsPerCell = search->size / NG_ACQUISITION_CODE_BINS;
-            size_t index = search->size - 1;
-            for (unsigned column = 0; column < NG_ACQUISITION_CODE_BINS; ++column) {
-                double maximum = search->power[column == 0 ? 0 : index + 1];
-                for (size_t offset = 1; offset < binsPerCell; ++offset) {
-                    if (search->power[index] > maximum)
-                        maximum = search->power[index];
-                    --index;
-                }
-                search->space.power[bin][column] = (float)(maximum / threshold);
-                if (column + 1 < NG_ACQUISITION_CODE_BINS)
-                    --index;
-            }
-        }
         for (k = 0; k < search->size; ++k) {
             if (search->power[k] > best) {
                 best = search->power[k];
                 doppler = frequency;
                 phase = -(double)k * search->periodChips / (double)search->size;
             }
+        }
+        if (keepCoarseGrid) {
+            /* The display consumes this row before the next FFT overwrites it. */
+            const size_t binsPerCell = search->size / NG_ACQUISITION_CODE_BINS;
+            double wrapPeak = search->power[0];
+            k = 1;
+            for (unsigned column = NG_ACQUISITION_CODE_BINS - 1; column > 0; --column) {
+                const size_t endBin = k + binsPerCell;
+                double cellPeak = search->power[k++];
+                for (; k < endBin; ++k) {
+                    if (search->power[k] > cellPeak)
+                        cellPeak = search->power[k];
+                }
+                search->space.power[bin][column] = (float)(cellPeak / threshold);
+            }
+            for (; k < search->size; ++k) {
+                if (search->power[k] > wrapPeak)
+                    wrapPeak = search->power[k];
+            }
+            search->space.power[bin][0] = (float)(wrapPeak / threshold);
         }
     }
     result->peakRatio = best / threshold;

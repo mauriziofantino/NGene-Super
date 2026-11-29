@@ -592,7 +592,7 @@ function renderTracking(t,history,status) {
       t?.active?'Acquisition confirmed for this assignment.':'No completed acquisition for this assignment.';
   const showMap=!!t?.prn && !status?.preview;
   document.querySelector('[data-channel-search-space]').closest('section').hidden=!showMap;
-  satelliteSearchSpace?.update(showMap&&status?{...status,signal:system,acquisition:{...acq,results:found?[found]:[]}}:null);
+  satelliteSearchSpace?.update(showMap&&status?{...status,signal:system,acquisition:{...acq,results:found?[found]:t.active?[{prn:t.prn,epoch:t.epoch,confirmed:true}]:[]}}:null);
   satelliteSearchSpace?.setVisible(showMap);
   if(!t || !t.active || !Number(t.integrations)) {
     detail.textContent=t?`${t.active?'Waiting for first coherent integration':stages.acquisition==='Confirmed'?'Waiting for tracking assignment':t.state===1?'Acquisition in progress':'Waiting for an eligible search'} | C/N0 unavailable`:'No configured channels.';return;
