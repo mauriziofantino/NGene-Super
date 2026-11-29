@@ -102,11 +102,11 @@
 <section class="plot-section">
 <div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 2D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram" aria-controls="scalogramBody" aria-label="Enable 2D scalogram"><span>Enable</span></label></div>
 <div id="scalogramBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram" aria-label="Morlet wavelet map of time and signed baseband frequency"></canvas></div>
-<div class="plot-footer"><span>Complex Morlet · signed baseband frequency · colour −80 to 0 dBFS</span></div></div></section>
+<div class="plot-footer"><span>Complex Morlet · signed baseband frequency (kHz) · colour −80 to 0 dBFS</span></div></div></section>
 <section class="plot-section">
 <div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 3D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram3D" aria-controls="scalogram3DBody" aria-label="Enable 3D scalogram"><span>Enable</span></label></div>
 <div id="scalogram3DBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram3D" aria-label="Morlet wavelet power surface over time and signed baseband frequency"></canvas></div>
-<div class="plot-footer"><span>Complex Morlet · time × signed baseband frequency · height and colour −80 to 0 dBFS</span></div></div></section>
+<div class="plot-footer"><span>Complex Morlet · time × signed baseband frequency (kHz) · height and colour −80 to 0 dBFS</span></div></div></section>
 </section>
 <section id="histogramPanel" class="card histogram-card"><div class="panel-heading"><div><span class="eyebrow">AMPLITUDE DISTRIBUTION</span><h2>I/Q histograms</h2></div><span id="histogramInfo" class="badge">Waiting</span></div><div class="histogram-grid"><div><h3><i class="i-line"></i>In-phase · I</h3><canvas id="histogramI" aria-label="Histogram of I sample amplitudes"></canvas></div><div><h3><i class="q-line"></i>Quadrature · Q</h3><canvas id="histogramQ" aria-label="Histogram of Q sample amplitudes"></canvas></div></div><div class="stats-grid"><div id="statsI"></div><div id="statsQ"></div></div><p id="dcMagnitude" class="table-note muted">DC magnitude: —</p><div class="plot-footer"><span id="histogramRails">Common stream rail counts: —</span><span id="analysisCost">Worker: —</span></div></section>
 </div>

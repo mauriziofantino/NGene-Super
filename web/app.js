@@ -2,7 +2,7 @@ import {createReceiverWorkspace} from './workspace.js';
 import {createReceiverConfiguration} from './receiver-config.js';
 import {moduleParameters} from './module-parameters.js';
 import {frequencyUnits, frequencyToHz, frequencyFromHz} from './frequency-units.js';
-import {createWaterfallSurface, createWaterfallScroll, reliefPalette} from './waterfall-relief.js';
+import {createWaterfallSurface, createWaterfallScroll, projectSurfacePoint, reliefPalette} from './waterfall-relief.js';
 
 const selectedSession = 'receiver';
 const sessionPrefix = () => '';
@@ -576,7 +576,8 @@ function acceptWavelet(frame,revision){
   if(!(diagnosticInterest()&4)||!frame?.dbfs?.length||!(frame.sample_rate_hz>0))return;
   const identity=[revision,frame.epoch,frame.sequence].join(':');
   if(identity===waveletIdentity)return;
-  const columns=frame.dbfs.map(values=>({values})),rate=frame.sample_rate_hz;
+  // The 3D renderer uses the first and last sequence to invalidate its cached mesh.
+  const columns=frame.dbfs.map(values=>({values,sequence:identity})),rate=frame.sample_rate_hz;
   const times=columns.map((_,index)=>Math.round(frame.first_offset+
     index*(frame.last_offset-frame.first_offset)/(columns.length-1)));
   const half=columns[0].values.length/2;
@@ -594,15 +595,17 @@ function drawWavelets(){
     if(!waveletToggle(id).checked)continue;
     const area=surface(id);
     if(!area)continue;
-    const {ctx,left,right,top,bottom}=area;
+    const {ctx,left,top,bottom}=area,right=area.right-42;
     if(!waveletFrame){ctx.fillStyle='#8fa6ba';ctx.fillText('Waiting for I/Q',left,top+20);continue;}
     const {columns,times,rate,frequencies}=waveletFrame,lo=-80,hi=0;
     const width=right-left,height=bottom-top;
+    let projection;
     if(id==='scalogram3D'){
       try{
         waveletSurface??=createWaterfallSurface(wavelet3DBitmap);
-        waveletSurface.draw([...columns].reverse(),frequencies.length,columns.length,lo,hi,
-          Math.max(1,Math.round(width)),Math.max(1,Math.round(height)));
+        const geometry=waveletSurface.draw([...columns].reverse(),frequencies.length,columns.length,
+          lo,hi,Math.max(1,Math.round(width)),Math.max(1,Math.round(height)));
+        projection=geometry.projection;
         ctx.drawImage(wavelet3DBitmap,left,top,width,height);
       }catch(error){ctx.fillStyle='#ffb4b8';ctx.fillText(error.message,left,top+20);continue;}
     }else{
@@ -617,17 +620,24 @@ function drawWavelets(){
       ctx.imageSmoothingEnabled=false;
       ctx.drawImage(waveletBitmap,left,top,width,height);
     }
+    drawColourBar({...area,right},reliefPalette,lo,hi,true);
     ctx.fillStyle='#a5bbce';
-    if(id==='scalogram'){
-      ctx.fillText('kHz',4,top+10);
-      for(const index of [0,7,15,16,24,31]){
-        const y=bottom-(index+0.5)/frequencies.length*height;
-        ctx.fillText((frequencies[index]/1000).toFixed(0),4,y+4);
-      }
+    ctx.textAlign='right';
+    for(const index of [0,7,15,16,24,31]){
+      const axis=2*index/(frequencies.length-1)-1;
+      const y=projection
+        ? top+(1-projectSurfacePoint(axis,0,1,{matrix:projection}).y)*height/2
+        : bottom-(index+0.5)/frequencies.length*height;
+      const khz=frequencies[index]/1000;
+      ctx.fillText(khz.toFixed(Math.abs(khz)>=100?0:Math.abs(khz)>=1?1:2),left-7,y+4);
     }
+    const milliseconds=times.at(-1)/rate>=0.001;
     for(let i=0;i<=4;i++){
-      const time=times[Math.round(i*(times.length-1)/4)]*1e6/rate;
-      ctx.fillText(time.toFixed(1)+' µs',Math.min(right-55,left+i*width/4),bottom+18);
+      const column=Math.round(i*(times.length-1)/4);
+      const position=projection?column/(times.length-1):(column+0.5)/times.length;
+      const time=times[column]*(milliseconds?1e3:1e6)/rate;
+      ctx.textAlign=i===0?'left':i===4?'right':'center';
+      ctx.fillText(time.toFixed(milliseconds?2:1)+(milliseconds?' ms':' µs'),left+position*width,bottom+18);
     }
   }
 }
@@ -876,13 +886,22 @@ const waterfallPalette=Array.from({length:256},(_,n)=>{
 const waterfall3DBitmap=document.createElement('canvas');
 let waterfallSurface=null;
 let waterfallRender={mode:'2d',rows:0,columns:0};
-function drawColourBar(s,palette,lo,hi){
+function drawColourBar(s,palette,lo,hi,graduated=false){
   const {ctx,top,bottom,right}=s,x=right+4,width=8,height=bottom-top;
   for(let j=0;j<height;j++){
     const colour=palette[Math.round(255*(1-j/Math.max(1,height-1)))];
     ctx.fillStyle=`rgb(${colour.join(',')})`;ctx.fillRect(x,top+j,width,1);
   }
-  ctx.fillStyle='#9eb6c9';ctx.fillText(String(hi),right-30,top-4);ctx.fillText(String(lo),right-65,top-4);
+  ctx.fillStyle='#9eb6c9';
+  if(graduated){
+    ctx.fillText('dBFS',x,top-5);
+    for(let step=0;step<=4;step++){
+      const label=hi-(hi-lo)*step/4;
+      ctx.fillText(String(label),x+width+4,top+4+step*(height-4)/4);
+    }
+  }else{
+    ctx.fillText(String(hi),right-30,top-4);ctx.fillText(String(lo),right-65,top-4);
+  }
 }
 function waterfallAxes(s,frequencyScale=1){
   const {ctx,left,right,top,bottom}=s,[lo,hi]=frequencyRange();
