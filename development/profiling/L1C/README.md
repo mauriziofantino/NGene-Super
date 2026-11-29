@@ -66,6 +66,11 @@ The BCH/LDPC decoder was also run on G13 at file sample 185929120 and on
 G14 at file samples 0 and 2455140000 of HackRF 1, and 1227570000 of HackRF
 2. It decoded zero valid SF2 and SF3 payloads. The constant-sign G14
 window at 150 s had 2200 apparent BCH matches and no accepted payload.
+The streaming decoder additionally requires two consecutive TOI headers
+with consistent polarity and progression. On all four windows it
+accepted zero synchronized frames and produced zero eligible
+observations. Its frame boundary comes from the first sample of the
+following frame. The routine currently runs in the replay probe.
 No recorded window exercised a successful CNAV-2 payload or produced
 an L1C PVT contribution.
 GPS.gov describes L1C as developmental and without navigation data.

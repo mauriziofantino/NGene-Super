@@ -129,7 +129,8 @@ static int Decode(const float *symbols, unsigned length, const uint16_t *rows,
     return 0;
 }
 
-int NgGpsCnav2Decode(const float symbols[NG_GPS_CNAV2_SYMBOLS], TNgGpsCnav2Frame *frame)
+static int DecodeFrame(const float symbols[NG_GPS_CNAV2_SYMBOLS], unsigned polarities,
+                       TNgGpsCnav2Frame *frame)
 {
     if (!symbols || !frame) {
         return NG_ERROR;
@@ -145,7 +146,8 @@ int NgGpsCnav2Decode(const float symbols[NG_GPS_CNAV2_SYMBOLS], TNgGpsCnav2Frame
     }
     for (int inverted = 0; inverted < 2; ++inverted) {
         TNgGpsCnav2Frame candidate = {0};
-        if (NgGpsCnav2Toi(symbols, inverted, &candidate.toi) == NG_OK) {
+        if ((polarities & (1u << inverted)) &&
+            NgGpsCnav2Toi(symbols, inverted, &candidate.toi) == NG_OK) {
             candidate.sf2Valid =
                 Decode(deinterleaved, SF2_LENGTH, sf2Rows, sf2Columns, candidate.sf2);
             candidate.sf3Valid = Decode(deinterleaved + 2 * SF2_LENGTH, SF3_LENGTH, sf3Rows,
@@ -165,6 +167,61 @@ int NgGpsCnav2Decode(const float symbols[NG_GPS_CNAV2_SYMBOLS], TNgGpsCnav2Frame
         }
     }
     return frame->sf2Valid || frame->sf3Valid ? NG_OK : NG_END;
+}
+
+int NgGpsCnav2Decode(const float symbols[NG_GPS_CNAV2_SYMBOLS], TNgGpsCnav2Frame *frame)
+{
+    return DecodeFrame(symbols, 3u, frame);
+}
+
+int NgGpsCnav2Push(TNgGpsCnav2Stream *stream, float prompt, uint64_t firstSample,
+                   TNgGpsCnav2Frame *frame, uint64_t *frameEndSample)
+{
+    if (!stream || !frame || !frameEndSample || !isfinite(prompt)) {
+        return NG_ERROR;
+    }
+    const unsigned previous =
+        (stream->next + NG_GPS_CNAV2_SYNC_SYMBOLS - 1) % NG_GPS_CNAV2_SYNC_SYMBOLS;
+    if (stream->count && firstSample <= stream->samples[previous]) {
+        stream->count = 0;
+        stream->next = 0;
+    }
+    stream->symbols[stream->next] = prompt;
+    stream->samples[stream->next] = firstSample;
+    stream->next = (stream->next + 1) % NG_GPS_CNAV2_SYNC_SYMBOLS;
+    if (stream->count < NG_GPS_CNAV2_SYNC_SYMBOLS) {
+        ++stream->count;
+        if (stream->count < NG_GPS_CNAV2_SYNC_SYMBOLS) {
+            return NG_END;
+        }
+    }
+
+    float first[NG_GPS_CNAV2_TOI_SYMBOLS], following[NG_GPS_CNAV2_TOI_SYMBOLS];
+    const unsigned boundary = (stream->next + NG_GPS_CNAV2_SYMBOLS) % NG_GPS_CNAV2_SYNC_SYMBOLS;
+    for (unsigned index = 0; index < NG_GPS_CNAV2_TOI_SYMBOLS; ++index) {
+        first[index] = stream->symbols[(stream->next + index) % NG_GPS_CNAV2_SYNC_SYMBOLS];
+        following[index] = stream->symbols[(boundary + index) % NG_GPS_CNAV2_SYNC_SYMBOLS];
+    }
+    unsigned polarities = 0;
+    for (int inverted = 0; inverted < 2; ++inverted) {
+        unsigned current, next;
+        if (NgGpsCnav2Toi(first, inverted, &current) == NG_OK &&
+            NgGpsCnav2Toi(following, inverted, &next) == NG_OK && next == (current + 1) % 400) {
+            polarities |= 1u << inverted;
+        }
+    }
+    if (!polarities) {
+        return NG_END;
+    }
+    float aligned[NG_GPS_CNAV2_SYMBOLS];
+    for (unsigned index = 0; index < NG_GPS_CNAV2_SYMBOLS; ++index) {
+        aligned[index] = stream->symbols[(stream->next + index) % NG_GPS_CNAV2_SYNC_SYMBOLS];
+    }
+    const int status = DecodeFrame(aligned, polarities, frame);
+    if (status == NG_OK) {
+        *frameEndSample = stream->samples[boundary];
+    }
+    return status;
 }
 
 /* The ICD numbers fields from one, with the most significant bit first. */

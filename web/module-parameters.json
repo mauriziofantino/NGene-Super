@@ -586,11 +586,24 @@
           "topic": "navigation",
           "fields": [
             {
+              "key": "navigation.gps_mode",
+              "label": "GPS receiver mode",
+              "type": "select",
+              "default": "ca_only",
+              "hint": "L1C modes require the receiver's L1C acquisition and tracking path.",
+              "options": [
+                {"value": "ca_only", "label": "C/A only"},
+                {"value": "l1c_assisted_ca", "label": "L1C assisted C/A", "disabled": true},
+                {"value": "pure_l1c", "label": "Pure L1C", "disabled": true},
+                {"value": "hybrid", "label": "Hybrid", "disabled": true}
+              ]
+            },
+            {
               "key": "navigation.gps_pvt_signal",
               "label": "Preferred GPS signal in PVT",
               "type": "select",
               "default": "l1ca",
-              "help": "One observation per GPS satellite. L1C requires eligible observations from an L1C receiver.",
+              "hint": "One observation per GPS satellite. L1C requires an eligible measurement.",
               "options": [
                 {"value": "l1ca", "label": "Prefer L1 C/A"},
                 {"value": "l1c", "label": "Prefer L1C"}

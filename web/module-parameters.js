@@ -33,7 +33,7 @@ export function moduleParameters(schema) {
     error(key, values) {
       if (!active(key, values)) return '';
       const f = definitions.get(key), value = Number(values[key]);
-      if (f?.type === 'select' && !f.options.some(o => String(o.value) === String(values[key]))) return `${f.label}: select a supported option.`;
+      if (f?.type === 'select' && !f.options.some(o => !o.disabled && String(o.value) === String(values[key]))) return `${f.label}: select a supported option.`;
       if (f?.exclusiveMin && value <= f.min) return `${f.label}: enter a positive step.`;
       if (f?.exclusiveMax && value >= f.max) return `${f.label}: must be less than ${f.max}.`;
       for (const rule of rules) {

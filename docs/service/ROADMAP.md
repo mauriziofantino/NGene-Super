@@ -64,6 +64,8 @@ producer from step 3:
 Do not select an L1C code solely because C/A was detected. Test each mode
 on identical I/Q with L1C present, absent and interrupted. Compare time
 to first confirmed lock, reacquisition, false locks, CPU cost and PVT.
+Navigation settings show the current C/A-only receiver mode. The L1C
+choices remain disabled until the acquisition and tracking paths exist.
 [IS-GPS-800J](https://www.gps.gov/sites/default/files/2025-07/IS-GPS-800J.pdf)
 
 The [frontend stream decision record](FRONTEND_STREAM_DECISIONS.md) records completed

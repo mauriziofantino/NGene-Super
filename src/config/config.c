@@ -267,6 +267,10 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
         strcmp(key, "tracking.broadcast_ionosphere") == 0) {
         return ParseBool(value, &c->tracking.broadcastIonosphere);
     }
+    if (strcmp(key, "navigation.gps_mode") == 0) {
+        /* C/A is the only GPS RF path currently connected to the receiver pool. */
+        return strcmp(value, "ca_only") == 0 ? NG_OK : NG_ERROR;
+    }
     if (strcmp(key, "navigation.gps_pvt_signal") == 0) {
         if (strcmp(value, "l1ca") == 0 || strcmp(value, "l1c") == 0) {
             c->tracking.preferGpsL1c = strcmp(value, "l1c") == 0;
@@ -941,6 +945,7 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
     fprintf(output, "\n[navigation]\nbroadcast_ionosphere=%s\n",
             config->tracking.broadcastIonosphere ? "true" : "false");
     fprintf(output, "gps_pvt_signal=%s\n", config->tracking.preferGpsL1c ? "l1c" : "l1ca");
+    fprintf(output, "gps_mode=ca_only\n");
     fprintf(output, "\n[acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\ncpu_budget=%.17g\n",
             config->acquisition.firstPrn, config->acquisition.lastPrn,
             config->acquisition.falseAlarmProbability, config->acquisition.cpuBudget);

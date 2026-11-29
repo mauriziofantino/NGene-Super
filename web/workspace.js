@@ -31,11 +31,13 @@ const CONSTELLATIONS = {
 };
 const beidouAvailability = '<p class="muted" data-beidou-availability hidden>Live BeiDou B1C unavailable in this receiver build.</p>';
 const navigationFormats = {1: 'LNAV', 2: 'I/NAV', 3: 'B-CNAV1', 4: 'SBAS'};
+const gpsCaPresentation = {...CONSTELLATIONS[1], name: 'GPS C/A'};
 const gpsL1cPresentation = {...CONSTELLATIONS[1], name: 'GPS L1C', colour: '#91aaff'};
 
 function signalPresentation(observation) {
-  if (observation?.constellation === 1 && (observation.gps_signal === 1 || observation.gps_signal === 2)) {
-    return gpsL1cPresentation;
+  if (observation?.constellation === 1) {
+    return observation.gps_signal === 1 || observation.gps_signal === 2
+      ? gpsL1cPresentation : gpsCaPresentation;
   }
   return CONSTELLATIONS[observation?.constellation];
 }

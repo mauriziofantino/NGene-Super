@@ -297,6 +297,9 @@ histogram_update_hz=20
     assert(!(await page.locator('[name="navigation.broadcast_ionosphere"]').isVisible()));
     await page.locator('[data-settings="navigation"]').click();
     const gpsPvtSignal = page.locator('[name="navigation.gps_pvt_signal"]');
+    const gpsMode = page.locator('[name="navigation.gps_mode"]');
+    assert.equal(await gpsMode.inputValue(), 'ca_only');
+    assert.equal(await gpsMode.locator('option:disabled').count(), 3);
     assert.equal(await gpsPvtSignal.inputValue(), 'l1ca');
     await gpsPvtSignal.selectOption('l1c');
     const ionosphere = page.locator('[name="navigation.broadcast_ionosphere"]');
@@ -344,6 +347,7 @@ histogram_update_hz=20
     assert.match(applied.ini, /^\[acquisition\]/m, 'Integrated acquisition parameters remain in the saved profile');
     assert.match(applied.ini, /^\[navigation\]\r?\nbroadcast_ionosphere=false/m);
     assert.match(applied.ini, /^gps_pvt_signal=l1c$/m);
+    assert.match(applied.ini, /^gps_mode=ca_only$/m);
     assert.equal(await page.locator('#configForm [aria-invalid="true"]').count(), 0, 'Disabled GNSS references must not introduce hidden form validation errors');
 
     // Real file replay drives RF, while no GNSS processing result is manufactured.

@@ -76,5 +76,26 @@ int main(int argc, char **argv)
     }
     printf("symbols=%u bch_candidates=%u sf2_valid=%u sf3_valid=%u eligible_navigation=%u\n", count,
            attempts, sf2, sf3, eligible);
-    return eligible ? 0 : 1;
+    TNgGpsCnav2Stream stream = {0};
+    TNgNavigationSnapshot trackedNavigation = {0};
+    unsigned synchronized = 0, trackedEligible = 0;
+    for (unsigned index = 0; index < count; ++index) {
+        TNgGpsCnav2Frame frame;
+        uint64_t boundarySample;
+        if (NgGpsCnav2Push(&stream, symbols[index], sampleIndices[index], &frame,
+                           &boundarySample) != NG_OK) {
+            continue;
+        }
+        ++synchronized;
+        if (NgGpsCnav2Navigation(&frame, (unsigned)prn, NG_GPS_L1C_PILOT, boundarySample,
+                                 &trackedNavigation) == NG_OK &&
+            frame.sf2Valid && trackedNavigation.towValid &&
+            trackedNavigation.broadcast.ephemeridesReceived &&
+            !trackedNavigation.broadcast.eph.health &&
+            trackedNavigation.broadcast.clk.gpsL1cIscValid) {
+            ++trackedEligible;
+        }
+    }
+    printf("stream_frames=%u stream_eligible=%u\n", synchronized, trackedEligible);
+    return trackedEligible ? 0 : 1;
 }
