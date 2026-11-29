@@ -1154,7 +1154,7 @@ int NgControlAnalysisConfigure(TNgControl *control, const TNgAnalysisConfig *con
  * dispatch or recording when plots become dormant.
  *
  * Parameter control: Live controller.
- * Parameter mask: Mask bits: 1 PSD, 2 histogram.
+ * Parameter mask: Mask bits: 1 PSD, 2 histogram, 4 wavelet input.
  */
 void NgControlDiagnosticInterest(TNgControl *control, unsigned mask)
 {
@@ -1166,7 +1166,7 @@ void NgControlDiagnosticInterestUntil(TNgControl *control, unsigned mask, double
 {
     NgMutexLock(&control->mutex);
     if (control->analysis != NULL) {
-        NgAnalysisInterest(control->analysis, mask & 3u, expiresSeconds);
+        NgAnalysisInterest(control->analysis, mask & 7u, expiresSeconds);
     }
     NgMutexUnlock(&control->mutex);
 }

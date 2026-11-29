@@ -906,6 +906,49 @@
               "integer": true,
               "min": 1,
               "max": 63
+            },
+            {
+              "key": "beidou_acquisition.pfa",
+              "label": "BeiDou false alarm probability per cell",
+              "type": "number",
+              "default": 1e-9,
+              "min": 1e-15,
+              "max": 0.01,
+              "step": 1e-9,
+              "hint": "This directly changes the BeiDou detection threshold."
+            },
+            {
+              "key": "dsp.beidou_square_carrier",
+              "label": "Local carrier",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "Sinusoidal"
+                },
+                {
+                  "value": "true",
+                  "label": "Squared sin/cos"
+                }
+              ]
+            },
+            {
+              "key": "dsp.beidou_xor_correlation",
+              "label": "Code correlation",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "SIMD products"
+                },
+                {
+                  "value": "true",
+                  "label": "SIMD sign XOR"
+                }
+              ],
+              "hint": "XOR reverses the sign for ±1 code chips and preserves ADC amplitudes."
             }
           ]
         }

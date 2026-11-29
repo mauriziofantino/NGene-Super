@@ -176,6 +176,16 @@ histogram_update_hz=30
     stopped(idle, 'sequence_id', 'No initial spectrum subscriber must mean no PSD production');
     stopped(idle, 'histogram_sequence', 'No initial histogram subscriber must mean no histogram production');
 
+    const wavelet = await until('first', 4, status => status.analysis.wavelet?.dbfs.length > 0,
+      'independent wavelet subscription');
+    arrays(wavelet, 4);
+    assert.equal(wavelet.analysis.wavelet.dbfs.length, 96);
+    assert(wavelet.analysis.wavelet.dbfs.every(column => column.length === 32 &&
+      column.every(Number.isFinite)));
+    assert.equal(wavelet.analysis.wavelet.sample_rate_hz, 2400000);
+    assert.equal((await request('first', 0)).analysis.wavelet, undefined);
+    stillReceiving(wavelet, await request('first', 0), 'Wavelet request leaves receiver running');
+
     await until('first', 3, status => counter(status, 'sequence_id') > 0n && counter(status, 'histogram_sequence') > 0n, 'both diagnostic producers active');
     await request('first', 0);
     // An FFT already executing may finish; sample only after it can settle. This

@@ -9,6 +9,12 @@
 #define NG_HISTOGRAM_BINS 256
 /** @brief Maximum copied complex-pair diagnostic observation capacity. */
 #define NG_ANALYSIS_PAIRS 262144
+/** Bounded contiguous native-rate I/Q capture for the wavelet display. */
+#define NG_WAVELET_PAIRS 1024
+/** Shared display grid over fully supported time centers and signed frequencies. */
+#define NG_WAVELET_TIMES 96
+#define NG_WAVELET_SCALES 32
+#define NG_WAVELET_MARGIN 184
 
 /** @brief Supported analysis-window families. */
 typedef enum {
@@ -111,6 +117,12 @@ typedef struct {
     uint64_t psdSequence;
     /** Monotonic identifier changed only for a new histogram observation. */
     uint64_t histogramSequence;
+    /** Independent Morlet CWT publication ID for subscribed wavelet views. */
+    uint64_t waveletSequence;
+    /** Sample index and continuity epoch of the diagnostic capture. */
+    uint64_t waveletFirst, waveletEpoch;
+    /** Morlet power in dBFS, time-major with signed frequency increasing within each column. */
+    float waveletDbfs[NG_WAVELET_TIMES][NG_WAVELET_SCALES];
     /** First complex-pair index of the independent histogram observation. */
     uint64_t histogramFirst;
     /** Continuity epoch of the independent histogram observation. */
@@ -288,7 +300,7 @@ void NgAnalysisSubmit(TNgAnalysis *analysis, const TNgIqView *view);
  * Does not alter receiver dispatch.
  *
  * @param analysis Live diagnostic worker.
- * @param mask Interest mask: 1 PSD, 2 histogram, 3 both.
+ * @param mask Interest mask: 1 PSD, 2 histogram, 4 wavelet.
  * @param expiresSeconds Absolute monotonic deadline in seconds; zero deactivates selected
  * lanes.
  */

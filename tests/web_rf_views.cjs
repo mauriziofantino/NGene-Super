@@ -55,6 +55,20 @@ async function until(fn,label,attempts=160){for(let i=0;i<attempts;i++){const r=
     if(!bits){assert.equal(statusAfter.analysis.sequence_id,statusBefore.analysis.sequence_id,'no PSD/FFT with all three views off');assert(BigInt(statusAfter.analysis.histogram_sequence)>BigInt(statusBefore.analysis.histogram_sequence),'histogram remains independent');}
     assert(BigInt(statusAfter.processed_samples)>BigInt(statusBefore.processed_samples),'receiver must keep processing');
   }
+  for(const [id,toggle] of [['scalogram','showScalogram'],['scalogram3D','showScalogram3D']]){
+    assert.equal(await page.locator('#'+id+'Body').isVisible(),false);
+    await page.locator('#'+toggle).check();
+    await until(async()=>(await snapshot()).calls[id]>5,id+' received live wavelet data');
+    const fullscreen=page.locator('#'+id+'Body .plot-fullscreen-toggle');
+    await fullscreen.click();
+    await until(async()=>await fullscreen.getAttribute('aria-pressed')==='true',id+' fullscreen');
+    await fullscreen.click();
+    await page.locator('#'+toggle).uncheck();
+    assert.equal(await page.locator('#'+id+'Body').isVisible(),false);
+    const before=(await snapshot()).calls[id];
+    await delay(340);
+    assert.equal((await snapshot()).calls[id],before,id+' canvas stays idle when disabled');
+  }
   await page.setViewportSize({width:390,height:844});await page.locator('#waterfall3D').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(root,'mobile.png'),fullPage:true});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile overflow');assert.deepEqual(errors,[]);
   await post('shutdown',{});assert.equal(await exit,0);console.log('PASS: record-only CI8 replay; all eight plot combinations; disabled canvases idle; synchronized 2D/relief history; all-off FFT stopped while histogram and receiver advance; desktop/mobile. Evidence: '+root);
  }finally{if(browser)await browser.close();if(child.exitCode===null){child.kill('SIGTERM');await exit;}}

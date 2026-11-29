@@ -159,7 +159,7 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
  * dispatch or recording when plots become dormant.
  *
  * @param control Live controller.
- * @param mask Mask bits: 1 PSD, 2 histogram.
+ * @param mask Mask bits: 1 PSD, 2 histogram, 4 wavelet.
  */
 void NgControlDiagnosticInterest(TNgControl *control, unsigned mask);
 /**

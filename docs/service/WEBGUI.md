@@ -145,7 +145,7 @@ Prefix: `/api/v1`. Responses are JSON; 64-bit counters and revisions are **decim
 
 202 means **accepted**, not completed. Wait for `completed_command_id >= command_id` and check `command_ok`, `state`, and `message`. A 409 response indicates a state, revision, or pending-operation conflict; 400 means invalid input; 403 means invalid origin/token. Profile-save failures are returned as 409 conflicts with an explanatory message.
 
-WebSocket telemetry is client-requested, with at most one outstanding request and one latest snapshot waiting to render. The GUI provides 1/2/4/10/20/30 Hz refresh limits. Three clients are allowed; requests less than 20 ms apart close the connection to limit abuse. The `status:MASK` command updates interest in PSD (bit 1) and histograms (bit 2); `status` remains compatible and requests both. Each connection retains its own interest: disabling the final consumer immediately suspends collection, with a two-second expiry for silent clients. Responses contain empty arrays for unrequested or disabled diagnostics while retaining configuration and sequences. No raw I/Q is transmitted. JSON and networking run outside sample callbacks. Each PSD includes integrity statistics and a hash; see [ITERATION_04.md](ITERATION_04.md).
+WebSocket telemetry is client-requested, with at most one outstanding request and one latest snapshot waiting to render. The GUI provides 1/2/4/10/20/30 Hz refresh limits. Three clients are allowed; requests less than 20 ms apart close the connection to limit abuse. The `status:MASK` command updates interest in PSD (bit 1), histograms (bit 2), and wavelets (bit 4). Plain `status` requests PSD and histograms. Each connection retains its own interest: disabling the final consumer immediately suspends collection, with a two-second expiry for silent clients. Responses contain empty arrays for unrequested or disabled diagnostics while retaining configuration and sequences. No raw I/Q is transmitted. JSON and networking run outside sample callbacks. Each PSD includes integrity statistics and a hash; see [ITERATION_04.md](ITERATION_04.md).
 
 When the process receives a terminal stop signal, the server sends
 `{"event":"service_stopping","source":"terminal"}` on each active status
@@ -169,8 +169,11 @@ tracking assignment. The PVT indicator checks constellation and PRN against
 the solved `pvt.sky` entries, requires the same continuity epoch, and requires
 the solution sample to follow the start of the current assignment. Historical
 snapshots without `tracking_start_sample` use the epoch and satellite identity.
-Enable BeiDou B1C in Receiver configuration under Channel allocation,
-then apply the profile before starting reception. BeiDou can use shared
+BeiDou B1C participates in the channel pool along with GPS and Galileo.
+Channel allocation lets you reserve slots and set a shared-slot preference.
+Acquisition lets you configure the BeiDou PRN range, false alarm probability,
+carrier waveform and correlation arithmetic. Apply the profile before starting
+reception. BeiDou can use shared
 slots or a configured reservation. Confirmation, tracking, CRC-validated
 B-CNAV1 and use in the mixed PVT solution appear in the existing channel
 and navigation views. The separately labelled preview uses synthetic
@@ -204,6 +207,18 @@ PSD and histograms have separate rates and pre/post sources, integer 0..99% over
 **Enable** in the **Signal spectrum** and **Spectrogram / waterfall** headings controls the two plots independently and the runtime enable state of their shared FFT. Turning on the first plot sets `spectrum_enabled=true`, even if the initial profile set it to Off; turning off the last sets it to false. Turning off one while the other remains on changes only that plot's visibility. Disabled content collapses: canvas, axes and related commands do not remain as a frozen image. Headings and switches remain accessible so the plots can be re-enabled. A disabled waterfall neither accumulates history nor prepares images or meshes. With both disabled, the browser does not request PSD and runtime configuration disables the FFT producer; reception and histograms remain independently enabled. These changes have the same scope as Diagnostics configuration and are shared with other connected browsers.
 
 The switches read the currently applied server parameters and change only `spectrum_enabled`: other applied settings, unsent Diagnostics form edits, and the profile draft are preserved. The **Spectrum enabled** selector remains synchronized. The switches are temporarily locked while the request is pending; on error they return to their previous state and a message appears in the panel. The change remains in the session; **Apply & save full profile** while stopped persists it to the INI profile. Pause keeps plot requests suspended even if Enable re-enables the producer. As with Apply analysis settings, an actual reconfiguration invalidates previous snapshots.
+
+The **Scalogram 2D** and **Scalogram 3D** views have separate Enable and fullscreen
+controls and start collapsed. Both consume one complex Morlet CWT grid per capture
+from an independent WebSocket diagnostic request (bit 4). The worker takes up to
+four bounded post-conditioning captures a second. Each uses 1024 contiguous
+native-rate I/Q pairs. The display uses 96 interior time centers and 32 signed,
+log-spaced baseband frequencies from ±Fs/64 to ±Fs/4, with a fixed −80 to 0 dBFS
+scale. Each frame is one short time window. Kernel spectra are prepared on the
+first request, and subsequent captures share one input FFT across the scales
+using the existing SIMD FFT and complex product. Leave RF Observation, pause,
+hide the tab or turn off both scalograms to withdraw this browser's interest.
+Other diagnostics and reception continue independently.
 
 The upper-left NGene symbol and favicon use the original vector asset `web/ngene-logo.svg`: a mint-green N monogram and blue orbit. The asset is embedded in the executable and served locally as `image/svg+xml`, without requests to external services.
 

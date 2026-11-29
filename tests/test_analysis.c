@@ -70,6 +70,70 @@ static void Submit(TNgAnalysis *a, const TNgIqView *v, int pre)
     CHECK(0);
 }
 
+/** @brief Compare the SIMD FFT-based wavelet result with direct complex correlation. */
+static void WaveletCapture(void)
+{
+    const double tau = 6.28318530717958647692;
+    TNgAnalysisConfig config;
+    TNgError error = {{0}};
+    TNgAnalysis *analysis;
+    TNgIqView input = {data, {0}, NG_FORMAT_CI8};
+    input.meta.count = NG_WAVELET_PAIRS;
+    input.meta.firstSample = 5000;
+    input.meta.epoch = 2;
+    NgAnalysisDefaults(&config);
+    config.spectrumEnabled = config.histogramEnabled = 0;
+    CHECK(NgAnalysisCreate(2400000, &config, &analysis, &error) == NG_OK);
+    for (int direction = -1; direction <= 1; direction += 2) {
+        const double frequency = direction / 64.0;
+        for (size_t pairIndex = 0; pairIndex < NG_WAVELET_PAIRS; ++pairIndex) {
+            const double phase = tau * frequency * (double)pairIndex;
+            data[pairIndex].i = (int8_t)lround(91.0 * cos(phase));
+            data[pairIndex].q = (int8_t)lround(91.0 * sin(phase));
+        }
+        NgAnalysisInterest(analysis, 4, 0);
+        Submit(analysis, &input, 0);
+        NgAnalysisRead(analysis, &snapshot);
+        CHECK(snapshot.waveletSequence == 0);
+        NgAnalysisInterest(analysis, 4, NgMonotonicSeconds() + 3.0);
+        Submit(analysis, &input, 1);
+        NgAnalysisRead(analysis, &snapshot);
+        CHECK(snapshot.waveletSequence == 0);
+        Submit(analysis, &input, 0);
+        for (unsigned pollIndex = 0; pollIndex < 1000; ++pollIndex) {
+            NgAnalysisRead(analysis, &snapshot);
+            if (snapshot.waveletSequence) {
+                break;
+            }
+            NgSleepMs(1);
+        }
+        CHECK(snapshot.waveletSequence && snapshot.waveletFirst == input.meta.firstSample &&
+              snapshot.waveletEpoch == input.meta.epoch);
+        CHECK(snapshot.psdSequence == 0 && snapshot.histogramSequence == 0);
+        const unsigned scale = direction < 0 ? 15 : 16;
+        const unsigned opposite = direction < 0 ? 16 : 15;
+        const double sigma = 6.0 / (tau * fabs(frequency));
+        double real = 0, imaginary = 0, gain = 0;
+        for (int lag = -NG_WAVELET_MARGIN; lag <= NG_WAVELET_MARGIN; ++lag) {
+            const TNgIq8 iq = data[NG_WAVELET_MARGIN + lag];
+            const double normalized = lag / sigma;
+            const double envelope = exp(-0.5 * normalized * normalized);
+            const double phase = -tau * frequency * lag;
+            real += envelope * (iq.i * cos(phase) - iq.q * sin(phase));
+            imaginary += envelope * (iq.i * sin(phase) + iq.q * cos(phase));
+            gain += envelope;
+        }
+        const double reference = 20.0 * log10(hypot(real, imaginary) / (128.0 * gain));
+        CHECK(fabs(snapshot.waveletDbfs[0][scale] - reference) < 0.002);
+        CHECK(snapshot.waveletDbfs[0][opposite] < reference - 45);
+        input.meta.firstSample += NG_WAVELET_PAIRS;
+    }
+    NgAnalysisInterest(analysis, 4, 0);
+    NgAnalysisRead(analysis, &snapshot);
+    CHECK(snapshot.waveletSequence == 0);
+    NgAnalysisDestroy(analysis);
+}
+
 /** @brief Revocation and lease expiry must discard partial PSD observations before resuming. */
 static void DormantCapture(void)
 {
@@ -468,6 +532,7 @@ int main(void)
     NgAnalysisDestroy(a);
     DormantCapture();
     FixedDcHistograms();
+    WaveletCapture();
     puts("PASS: tone frequency/level, histogram totals/rails, gap reset and runtime "
          "reconfiguration, dormant capture cancellation");
     return 0;

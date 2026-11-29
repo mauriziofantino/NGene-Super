@@ -347,6 +347,9 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     }
     UINT_KEY("beidou_acquisition.first_prn", beidouAcquisition.firstPrn)
     UINT_KEY("beidou_acquisition.last_prn", beidouAcquisition.lastPrn)
+    REAL_KEY("beidou_acquisition.pfa", beidouAcquisition.falseAlarmProbability)
+    BOOL_KEY("dsp.beidou_square_carrier", beidouAcquisition.squareCarrier)
+    BOOL_KEY("dsp.beidou_xor_correlation", beidouAcquisition.xorCorrelation)
     REAL_KEY("galileo_acquisition.pfa", galileoAcquisition.falseAlarmProbability)
 
     UINT_KEY("galileo_acquisition.first_prn", galileoAcquisition.firstPrn)
@@ -933,8 +936,9 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
     fprintf(output, "\n[acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\ncpu_budget=%.17g\n",
             config->acquisition.firstPrn, config->acquisition.lastPrn,
             config->acquisition.falseAlarmProbability, config->acquisition.cpuBudget);
-    fprintf(output, "\n[beidou_acquisition]\nfirst_prn=%u\nlast_prn=%u\n",
-            config->beidouAcquisition.firstPrn, config->beidouAcquisition.lastPrn);
+    fprintf(output, "\n[beidou_acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\n",
+            config->beidouAcquisition.firstPrn, config->beidouAcquisition.lastPrn,
+            config->beidouAcquisition.falseAlarmProbability);
     fprintf(output, "\n[galileo_acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\nfft_size=%u\n",
             config->galileoAcquisition.firstPrn, config->galileoAcquisition.lastPrn,
             config->galileoAcquisition.falseAlarmProbability, config->galileoAcquisition.fftSize);
@@ -943,6 +947,7 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
             "tracking_xor_correlation=%s\ntracking_mixer_bits=%u\n"
             "gps_square_carrier=%s\ngps_xor_correlation=%s\n"
             "galileo_square_carrier=%s\ngalileo_xor_correlation=%s\n"
+            "beidou_square_carrier=%s\nbeidou_xor_correlation=%s\n"
             "gps_fft=%s\ngalileo_fft=%s\nspectrum_fft=%s\n",
             config->tracking.fastCarrier ? "true" : "false",
             config->tracking.squareCarrier ? "true" : "false",
@@ -951,6 +956,8 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
             config->acquisition.xorCorrelation ? "true" : "false",
             config->galileoAcquisition.squareCarrier ? "true" : "false",
             config->galileoAcquisition.xorCorrelation ? "true" : "false",
+            config->beidouAcquisition.squareCarrier ? "true" : "false",
+            config->beidouAcquisition.xorCorrelation ? "true" : "false",
             SearchFftName(config->acquisition.fftMode),
             SearchFftName(config->galileoAcquisition.fftMode),
             SearchFftName(config->analysis.fftMode));

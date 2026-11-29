@@ -107,6 +107,9 @@ static void TestConfig(void)
         c.galileoAcquisition.lastPrn = 8;
         c.galileoAcquisition.xorCorrelation = 1;
         c.galileoAcquisition.fftSize = 4096;
+        c.beidouAcquisition.falseAlarmProbability = 2e-9;
+        c.beidouAcquisition.squareCarrier = 1;
+        c.beidouAcquisition.xorCorrelation = 1;
         c.acquisition.cpuBudget = c.galileoAcquisition.cpuBudget = 0.5;
         c.tracking.fastCarrier = 1;
         c.tracking.dopplerSmoothingMs = 480;
@@ -120,6 +123,8 @@ static void TestConfig(void)
         CHECK(loaded.galileoAcquisition.enabled == 1 && loaded.acquisition.enabled == 1);
         CHECK(loaded.galileoAcquisition.firstPrn == 7 && loaded.galileoAcquisition.lastPrn == 8);
         CHECK(loaded.galileoAcquisition.xorCorrelation == 1);
+        CHECK(loaded.beidouAcquisition.falseAlarmProbability == 2e-9 &&
+              loaded.beidouAcquisition.squareCarrier && loaded.beidouAcquisition.xorCorrelation);
         CHECK(loaded.galileoAcquisition.fftSize == 4096 && loaded.acquisition.fftSize == 0);
         CHECK(loaded.acquisition.cpuBudget == 0.5 && loaded.galileoAcquisition.cpuBudget == 0.5);
         CHECK(loaded.tracking.fastCarrier == 1);

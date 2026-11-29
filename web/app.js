@@ -566,13 +566,78 @@ const waterfallScroll=createWaterfallScroll(waterfallScrollDuration);
 let initialDisplayFit=false, displayRangeTouched=false;
 let analysisConfigRevision='0', plotConfigBusy=false, lastSpectrumComputation=null;
 const plotIds=['spectrum','waterfall','waterfall3D'];
+const waveletIds=['scalogram','scalogram3D'];
+const waveletToggle=id=>$('show'+id[0].toUpperCase()+id.slice(1));
+const hasWavelet=()=>waveletIds.some(id=>waveletToggle(id).checked);
+let waveletFrame=null,waveletIdentity='',waveletSurface=null;
+const waveletBitmap=document.createElement('canvas'),wavelet3DBitmap=document.createElement('canvas');
+
+function acceptWavelet(frame,revision){
+  if(!(diagnosticInterest()&4)||!frame?.dbfs?.length||!(frame.sample_rate_hz>0))return;
+  const identity=[revision,frame.epoch,frame.sequence].join(':');
+  if(identity===waveletIdentity)return;
+  const columns=frame.dbfs.map(values=>({values})),rate=frame.sample_rate_hz;
+  const times=columns.map((_,index)=>Math.round(frame.first_offset+
+    index*(frame.last_offset-frame.first_offset)/(columns.length-1)));
+  const half=columns[0].values.length/2;
+  const frequencies=columns[0].values.map((_,scale)=>{
+    const band=scale>=half?scale-half:half-1-scale;
+    return (scale>=half?1:-1)*rate*2**(4*band/(half-1))/64;
+  });
+  waveletFrame={columns,times,rate,frequencies};
+  waveletIdentity=identity;
+  drawWavelets();
+}
+function drawWavelets(){
+  if(!(diagnosticMask()&4))return;
+  for(const id of waveletIds){
+    if(!waveletToggle(id).checked)continue;
+    const area=surface(id);
+    if(!area)continue;
+    const {ctx,left,right,top,bottom}=area;
+    if(!waveletFrame){ctx.fillStyle='#8fa6ba';ctx.fillText('Waiting for I/Q',left,top+20);continue;}
+    const {columns,times,rate,frequencies}=waveletFrame,lo=-80,hi=0;
+    const width=right-left,height=bottom-top;
+    if(id==='scalogram3D'){
+      try{
+        waveletSurface??=createWaterfallSurface(wavelet3DBitmap);
+        waveletSurface.draw([...columns].reverse(),frequencies.length,columns.length,lo,hi,
+          Math.max(1,Math.round(width)),Math.max(1,Math.round(height)));
+        ctx.drawImage(wavelet3DBitmap,left,top,width,height);
+      }catch(error){ctx.fillStyle='#ffb4b8';ctx.fillText(error.message,left,top+20);continue;}
+    }else{
+      waveletBitmap.width=columns.length;waveletBitmap.height=frequencies.length;
+      const bitmap=waveletBitmap.getContext('2d'),image=bitmap.createImageData(columns.length,frequencies.length);
+      for(let col=0;col<columns.length;col++)for(let row=0;row<frequencies.length;row++){
+        const level=Math.max(0,Math.min(255,Math.round(255*(columns[col].values[row]-lo)/(hi-lo))));
+        const offset=4*((frequencies.length-1-row)*columns.length+col);
+        image.data.set([...reliefPalette[level],255],offset);
+      }
+      bitmap.putImageData(image,0,0);
+      ctx.imageSmoothingEnabled=false;
+      ctx.drawImage(waveletBitmap,left,top,width,height);
+    }
+    ctx.fillStyle='#a5bbce';
+    if(id==='scalogram'){
+      ctx.fillText('kHz',4,top+10);
+      for(const index of [0,7,15,16,24,31]){
+        const y=bottom-(index+0.5)/frequencies.length*height;
+        ctx.fillText((frequencies[index]/1000).toFixed(0),4,y+4);
+      }
+    }
+    for(let i=0;i<=4;i++){
+      const time=times[Math.round(i*(times.length-1)/4)]*1e6/rate;
+      ctx.fillText(time.toFixed(1)+' µs',Math.min(right-55,left+i*width/4),bottom+18);
+    }
+  }
+}
 const plotToggle=id=>$(id==='spectrum'?'showSpectrum':id==='waterfall'?'showWaterfall':'showWaterfall3D');
 const plotSelection=()=>Object.fromEntries(plotIds.map(id=>[id,plotToggle(id).checked]));
 const anyPlotEnabled=()=>plotIds.some(id=>plotToggle(id).checked);
 let previousPlotSelection=plotSelection();
 const plotWork={spectrum:0,waterfall:0,waterfall3D:0};
 let waterfall3DRender={mode:'3d',style:'mesh',rows:0,columns:0};
-function diagnosticVisibility(){return document.hidden||activeWorkspaceView!=='rf'?0:(anyPlotEnabled()?1:0)|($('showHistogram').checked?2:0);}
+function diagnosticVisibility(){return document.hidden||activeWorkspaceView!=='rf'?0:(anyPlotEnabled()?1:0)|($('showHistogram').checked?2:0)|(hasWavelet()?4:0);}
 function diagnosticEnabled(name){const value=analysisConfig?.[name]??savedValues[analysisProfileKey(name)];return value!==false&&value!=='false';}
 function plotEnabled(id){return diagnosticEnabled('spectrum_enabled')&&plotToggle(id).checked;}
 function syncPlotVisibility(){
@@ -596,7 +661,7 @@ function syncPlotVisibility(){
 }
 function diagnosticMask(){
   const visible=diagnosticVisibility();
-  return (visible&1&&diagnosticEnabled('spectrum_enabled')?1:0)|(visible&2&&diagnosticEnabled('histogram_enabled')?2:0);
+  return (visible&1&&diagnosticEnabled('spectrum_enabled')?1:0)|(visible&2&&diagnosticEnabled('histogram_enabled')?2:0)|(visible&4);
 }
 function diagnosticInterest(){return paused?0:diagnosticMask();}
 /** Apply current server settings without replacing unrelated profile or diagnostic drafts. */
@@ -692,7 +757,7 @@ $('analysisForm').addEventListener('submit',async event=>{
   } catch(error){setAnalysisNotice(error.message,true);log(error.message,true);}
   finally{httpBusy=false;controls();}
 });
-function resetAnalysis(config=null){analysisSnapshot=null;analysisConfig=config;analysisSequence='0';histogramSequence='';analysisRevision='';waterfallHistory=[];waterfallTime=-Infinity;waterfallScroll.reset();skippedDisplay=0;rejectedFrames=0;syncPlotVisibility();drawAnalysis();}
+function resetAnalysis(config=null){waveletFrame=null;waveletIdentity='';analysisSnapshot=null;analysisConfig=config;analysisSequence='0';histogramSequence='';analysisRevision='';waterfallHistory=[];waterfallTime=-Infinity;waterfallScroll.reset();skippedDisplay=0;rejectedFrames=0;syncPlotVisibility();drawAnalysis();}
 function psdIntegrity(a){
   if(!Array.isArray(a.dbfs)||a.dbfs.length>1024||a.dbfs.length!==Math.min(a.fft_size,1024))return false;
   let hash=2166136261,sum=0,min=Infinity,max=-Infinity;
@@ -711,6 +776,7 @@ function renderAnalysis(a,configRevision=null){
   analysisConfig=a.config;
   syncPlotVisibility();
   if(paused)return;
+  acceptWavelet(a.wavelet,a.revision);
   const mask=diagnosticMask();
   if(!mask)return;
   if(a.sequence==='0'){if(analysisSequence!=='0')resetAnalysis(a.config);return;}
@@ -926,7 +992,7 @@ function drawHistogram(id,data,color){
   }
   ctx.restore();
 }
-function drawAnalysis(){const offset=waterfallScroll.offset(performance.now());drawSpectrum();drawWaterfall(offset);drawWaterfall3D(offset);drawHistogram('histogramI',analysisSnapshot?.histogram_i,'#39d5b0');drawHistogram('histogramQ',analysisSnapshot?.histogram_q,'#62a6ff');}
+function drawAnalysis(){const offset=waterfallScroll.offset(performance.now());drawWavelets();drawSpectrum();drawWaterfall(offset);drawWaterfall3D(offset);drawHistogram('histogramI',analysisSnapshot?.histogram_i,'#39d5b0');drawHistogram('histogramQ',analysisSnapshot?.histogram_q,'#62a6ff');}
 let plotDrawPending=false;
 function schedulePlotDraw(){if(plotDrawPending||!diagnosticMask())return;plotDrawPending=true;requestAnimationFrame(()=>{plotDrawPending=false;drawAnalysis();});}
 function clearWaterfallHistory(){waterfallHistory=[];waterfallTime=-Infinity;waterfallScroll.reset();drawWaterfall();drawWaterfall3D();}
@@ -1065,13 +1131,21 @@ $('showHistogram').addEventListener('change',()=>{syncHistogramVisibility();
   if($('showHistogram').checked&&!paused&&status)renderAnalysis(status.analysis,status.revision);
   requestStatus();});
 syncHistogramVisibility();
+for(const id of waveletIds){
+  waveletToggle(id).addEventListener('change',()=>{
+    $(id+'Body').classList.toggle('hidden',!waveletToggle(id).checked);
+    if(!hasWavelet()){waveletFrame=null;waveletIdentity='';}
+    drawWavelets();
+    requestStatus();
+  });
+}
 document.addEventListener('visibilitychange',requestStatus);
 $('hackrfPreset').addEventListener('click', () => { Object.assign(values, {'frontend.type':'hackrf','frontend.stream_format':'auto','frontend.sample_rate_hz':'16000000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'16000','hackrf.bandwidth_hz':'0','hackrf.lna_gain_db':'16','hackrf.vga_gain_db':'20','hackrf.rf_amp':'false','hackrf.antenna_power':'false','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'}); buildForm(); dirtyState(true); });
 $('exit').addEventListener('click', async () => { if (!confirm('Stop the receiver, finish recording and close the local NGene service?')) return; try { await api('shutdown', {}); quitting = true; notice('NGene is closing. Restart ngene --web to reconnect.'); } catch (error) { notice(error.message, true); } });
 setInterval(() => { if (waiting && performance.now() - lastRequest > 4000) socket?.close(); else if (statusRequestPending||performance.now() - lastRequest >= Number($('refresh').value)) requestStatus(); }, 10);
 
 const plotResizeObserver=new ResizeObserver(schedulePlotDraw);
-for(const id of ['spectrum','waterfall','waterfall3D','histogramI','histogramQ'])plotResizeObserver.observe($(id));
+for(const id of ['spectrum','waterfall','waterfall3D','histogramI','histogramQ',...waveletIds])plotResizeObserver.observe($(id));
 let observedChannelId=0,observedSent=0,observedPending=false;
 receiverWorkspace = createReceiverWorkspace({
   onChannelInterest(id) {

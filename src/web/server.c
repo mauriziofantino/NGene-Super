@@ -443,7 +443,7 @@ static cJSON *ComponentJson(const TNgComponentStats *s)
  * Scalar metadata stays available even when arrays are omitted; never sends raw IQ.
  *
  * @param s Read-only by-value diagnostic snapshot.
- * @param mask Requested diagnostic lanes: 1 PSD, 2 histogram, 3 both.
+ * @param mask Requested diagnostic lanes: 1 PSD, 2 histogram, 4 wavelet input.
  *
  * @return New caller-owned cJSON object; release with cJSON_Delete or JsonReply.
  */
@@ -520,6 +520,24 @@ static cJSON *AnalysisJson(const TNgAnalysisSnapshot *s, unsigned mask)
     cJSON_AddItemToObject(o, "dbfs", power);
     cJSON_AddItemToObject(o, "histogram_i", hi);
     cJSON_AddItemToObject(o, "histogram_q", hq);
+    if ((mask & 4u) && s->waveletSequence) {
+        cJSON *wavelet = cJSON_AddObjectToObject(o, "wavelet");
+        Counter(wavelet, "sequence", s->waveletSequence);
+        Counter(wavelet, "epoch", s->waveletEpoch);
+        Counter(wavelet, "first_sample", s->waveletFirst);
+        Number(wavelet, "sample_rate_hz", s->sampleRateHz);
+        Number(wavelet, "first_offset", NG_WAVELET_MARGIN);
+        Number(wavelet, "last_offset", NG_WAVELET_PAIRS - 1 - NG_WAVELET_MARGIN);
+        cJSON *columns = cJSON_AddArrayToObject(wavelet, "dbfs");
+        for (size_t timeIndex = 0; timeIndex < NG_WAVELET_TIMES; ++timeIndex) {
+            cJSON *column = cJSON_CreateArray();
+            cJSON_AddItemToArray(columns, column);
+            for (size_t scaleIndex = 0; scaleIndex < NG_WAVELET_SCALES; ++scaleIndex) {
+                cJSON_AddItemToArray(column,
+                                     cJSON_CreateNumber(s->waveletDbfs[timeIndex][scaleIndex]));
+            }
+        }
+    }
     cJSON_AddItemToObject(o, "config", AnalysisConfigJson(&s->config));
     return o;
 }
@@ -1997,7 +2015,7 @@ static int Handle(struct mg_connection *connection, void *context)
 struct TNgWebSession {
     /** Monotonic time of the most recent response on this connection. */
     double lastReply;
-    /** Independent PSD/histogram request bits for this client. */
+    /** Independent PSD, histogram and wavelet request bits for this client. */
     unsigned mask;
     /** Next live session; protected by the server JSON mutex. */
     TNgWebSession *next;
@@ -2007,19 +2025,19 @@ struct TNgWebSession {
 static void UpdateDiagnosticInterest(TNgWebServer *server, double now)
 {
     TNgWebSession *session;
-    double until[2] = {0, 0};
+    double until[3] = {0};
     unsigned kind;
     for (session = server->sessions; session != NULL; session = session->next) {
         double expires = session->lastReply + 2.0;
         if (expires > now) {
-            for (kind = 0; kind < 2; ++kind) {
+            for (kind = 0; kind < 3; ++kind) {
                 if ((session->mask & (1u << kind)) != 0 && expires > until[kind]) {
                     until[kind] = expires;
                 }
             }
         }
     }
-    for (kind = 0; kind < 2; ++kind) {
+    for (kind = 0; kind < 3; ++kind) {
         NgControlDiagnosticInterestUntil(server->control, 1u << kind, until[kind]);
     }
 }
@@ -2133,7 +2151,7 @@ static int WsData(struct mg_connection *connection, int bits, char *data, size_t
         return 0;
     }
     if (((bits) & (128)) == 0 || (length != 6 && length != 8) || memcmp(data, "status", 6) != 0 ||
-        (length == 8 && (data[6] != ':' || data[7] < '0' || data[7] > '3'))) {
+        (length == 8 && (data[6] != ':' || data[7] < '0' || data[7] > '7'))) {
         return 0;
     }
     mask = length == 8 ? (unsigned)(data[7] - '0') : 3u;
