@@ -49,8 +49,14 @@ add_library(NGene::Dsp ALIAS ngene_dsp)
 # Tracking algorithms form a separately replaceable library, independent of drivers/control.
 add_library(ngene_navigation STATIC src/navigation/navigation.c src/navigation/broadcast.c
     src/navigation/beidou_bcnv1.c src/navigation/beidou_observation.c
-    src/navigation/galileo.c src/navigation/viterbi.c src/navigation/pvt.c)
-target_include_directories(ngene_navigation PUBLIC include)
+    src/navigation/galileo.c src/navigation/viterbi.c src/navigation/pvt.c
+    src/navigation/bdgim.c src/navigation/nequick_e1.c src/navigation/sbas.c src/navigation/sbas_stream.c
+    src/navigation/nequick/ionoCalcModip.c src/navigation/nequick/nequickComputation.c
+    src/navigation/nequick/neqCalcBottomsideNe.c src/navigation/nequick/neqCalcTopsideNe.c
+    src/navigation/nequick/neqCalcEpstParams.c src/navigation/nequick/neqGetRayProperties.c
+    src/navigation/nequick/neqGetNeOnSlantRay.c src/navigation/nequick/neqGetNeOnVertRay.c
+    src/navigation/nequick/neqIntegrate.c src/navigation/nequick/neqUtils.c)
+target_include_directories(ngene_navigation PUBLIC include PRIVATE src)
 target_link_libraries(ngene_navigation PUBLIC ngene_base)
 if(NOT WIN32)
     target_link_libraries(ngene_navigation PUBLIC m)
@@ -66,7 +72,7 @@ add_library(ngene_core
     src/stream/ring.c
     src/frontend/frontend.c src/frontend/common.c src/frontend/file.c src/frontend/sige_decode.c src/frontend/ingress.c src/frontend/calibration.c
     src/conditioning/bypass.c src/recording/recording.c src/recording/metadata.c
-    src/tracking/bank.c src/analysis/analysis.c src/acquisition/acquisition.c src/acquisition/gps.c src/acquisition/galileo.c)
+    src/tracking/bank.c src/tracking/egnos.c src/analysis/analysis.c src/acquisition/acquisition.c src/acquisition/gps.c src/acquisition/galileo.c)
 target_include_directories(ngene_core PUBLIC include "${CMAKE_CURRENT_BINARY_DIR}/generated" PRIVATE src)
 target_link_libraries(ngene_core PUBLIC ngene_platform ngene_dsp)
 target_link_libraries(ngene_core PUBLIC ngene_tracking)
@@ -142,6 +148,27 @@ if(CMAKE_C_COMPILER_TARGET AND NOT CMAKE_ASM_COMPILER_TARGET)
     set(CMAKE_ASM_COMPILER_TARGET "${CMAKE_C_COMPILER_TARGET}")
 endif()
 option(NGENE_EXPERIMENTAL_INT32_NEON "Enable the unqualified ARM64 int32 FFT for development measurements" OFF)
+option(NGENE_AUTO_SIMD "Enable additional SIMD FFT kernels supported by the native host" OFF)
+if(NGENE_AUTO_SIMD AND NOT CMAKE_CROSSCOMPILING)
+    if(NG_TARGET_X64)
+        include(CheckCSourceRuns)
+        # Fresh probe on reconfiguration, including when a cache moves to another host.
+        unset(NGENE_HOST_AVX2 CACHE)
+        block()
+            list(APPEND CMAKE_REQUIRED_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/src")
+            check_c_source_runs(
+                "#include \"dsp/x86/avx2_available.h\"\nint main(void){return NgDspAvx2Available() ? 0 : 1;}"
+                NGENE_HOST_AVX2)
+        endblock()
+        set(NGENE_EXPERIMENTAL_INT32_AVX2 "${NGENE_HOST_AVX2}")
+        if(NOT NGENE_FFT_REFERENCE)
+            set(NGENE_EXPERIMENTAL_Q14_AVX2 "${NGENE_HOST_AVX2}")
+        endif()
+    elseif(NG_TARGET_ARM64)
+        # NEON is the baseline already required by the optimized ARM64 FFT.
+        set(NGENE_EXPERIMENTAL_INT32_NEON ON)
+    endif()
+endif()
 option(NGENE_PROFILE_ACQUISITION_JOBS "Write acquisition job timing to stderr for F6" OFF)
 if(NGENE_PROFILE_ACQUISITION_JOBS)
     target_compile_definitions(ngene_core PRIVATE NGENE_PROFILE_ACQUISITION_JOBS=1)
@@ -205,6 +232,12 @@ if(fft_backend_requires_neon)
     endif()
 endif()
 add_executable(ngene apps/main.c)
+target_compile_definitions(ngene PRIVATE
+    NGENE_BUILD_Q14_AVX2=$<BOOL:${NGENE_EXPERIMENTAL_Q14_AVX2}>
+    NGENE_BUILD_INT32_AVX2=$<BOOL:${NGENE_EXPERIMENTAL_INT32_AVX2}>
+    NGENE_BUILD_INT32_NEON=$<BOOL:${NGENE_EXPERIMENTAL_INT32_NEON}>)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ngene-$<CONFIG>.path"
+    CONTENT "$<TARGET_FILE:ngene>\n")
 target_include_directories(ngene PRIVATE src)
 target_link_libraries(ngene PRIVATE ngene_core)
 if(NGENE_WITH_WEB)
@@ -294,8 +327,13 @@ if(NGENE_BUILD_TESTS)
     target_include_directories(ngene_acquisition_pool_tests PRIVATE src)
     target_link_libraries(ngene_acquisition_pool_tests PRIVATE ngene_core)
     add_test(NAME acquisition_pool_contract COMMAND ngene_acquisition_pool_tests)
+    add_executable(ngene_sbas_tests tests/test_sbas.c)
+    target_include_directories(ngene_sbas_tests PRIVATE src)
+    target_link_libraries(ngene_sbas_tests PRIVATE ngene_navigation)
+    add_test(NAME egnos_sbas_contract COMMAND ngene_sbas_tests)
     add_executable(ngene_pvt_tests tests/test_pvt.c)
     target_link_libraries(ngene_pvt_tests PRIVATE ngene_navigation)
+    target_include_directories(ngene_pvt_tests PRIVATE src)
     add_test(NAME broadcast_pvt COMMAND ngene_pvt_tests)
     add_executable(ngene_beidou_observation_tests tests/test_beidou_observation.c)
     target_link_libraries(ngene_beidou_observation_tests PRIVATE ngene_navigation)
@@ -486,7 +524,7 @@ if(NGENE_BUILD_TESTS)
     endif()
 endif()
 # Keep upstream dependencies outside first-party warning policy.
-foreach(target ngene_beidou_observation_tests ngene_beidou_bcnv1_tests ngene_beidou_b1c_tracking_lab ngene_beidou_b1c_acquisition_lab ngene_beidou_b1c_tests ngene_acquisition_pool_tests ngene_navigation ngene_navigation_tests ngene_galileo_navigation_tests ngene_pvt_tests ngene_channel_slot_tests ngene_tracking ngene_tracking_tests ngene_acquisition_tests ngene_gain_probe ngene_web_calibration_fixture ngene_sige_tests ngene_frontend_stream_tests ngene_calibration_tests ngene_base ngene_platform ngene_dsp ngene_core ngene_rtlsdr_tests ngene_bladerf_tests ngene_sdr_tests ngene ngene_hackrf_tests ngene_replay_tests ngene_control ngene_tests ngene_sample_tests ngene_analysis_tests ngene_fft_tests ngene_fft_fallback_tests ngene_engine_scheduler_tests ngene_control_tests)
+foreach(target ngene_sbas_tests ngene_beidou_observation_tests ngene_beidou_bcnv1_tests ngene_beidou_b1c_tracking_lab ngene_beidou_b1c_acquisition_lab ngene_beidou_b1c_tests ngene_acquisition_pool_tests ngene_navigation ngene_navigation_tests ngene_galileo_navigation_tests ngene_pvt_tests ngene_channel_slot_tests ngene_tracking ngene_tracking_tests ngene_acquisition_tests ngene_gain_probe ngene_web_calibration_fixture ngene_sige_tests ngene_frontend_stream_tests ngene_calibration_tests ngene_base ngene_platform ngene_dsp ngene_core ngene_rtlsdr_tests ngene_bladerf_tests ngene_sdr_tests ngene ngene_hackrf_tests ngene_replay_tests ngene_control ngene_tests ngene_sample_tests ngene_analysis_tests ngene_fft_tests ngene_fft_fallback_tests ngene_engine_scheduler_tests ngene_control_tests)
     if(TARGET ${target})
         if(MSVC)
             target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -557,6 +595,22 @@ if(NGENE_TRACKING_BENCHMARK)
     target_include_directories(ngene_tracking_throughput PRIVATE src)
     target_link_libraries(ngene_tracking_throughput PRIVATE ngene_tracking ngene_platform)
 endif()
+option(NGENE_WITH_C_STYLE_CHECK "Enable the project C layout check" OFF)
+if(NGENE_WITH_C_STYLE_CHECK)
+    find_program(NGENE_CLANG_FORMAT NAMES clang-format REQUIRED)
+    file(GLOB_RECURSE ngene_c_style_files CONFIGURE_DEPENDS
+        apps/*.c apps/*.h
+        benchmarks/*.c benchmarks/*.h
+        include/*.c include/*.h
+        development/profiling/*.c development/profiling/*.h
+        src/*.c src/*.h
+        tests/*.c tests/*.h)
+    list(FILTER ngene_c_style_files EXCLUDE REGEX "/src/navigation/nequick/")
+    add_custom_target(ngene_check_c_style
+        COMMAND "${NGENE_CLANG_FORMAT}" --dry-run --Werror ${ngene_c_style_files}
+        VERBATIM)
+endif()
+
 option(NGENE_WITH_DOCUMENTATION "Build Doxygen reference (optional development tool)" OFF)
 if(NGENE_WITH_DOCUMENTATION)
     find_package(Doxygen REQUIRED)
@@ -566,5 +620,6 @@ if(NGENE_WITH_DOCUMENTATION)
     set(DOXYGEN_WARN_AS_ERROR YES)
     set(DOXYGEN_WARN_NO_PARAMDOC YES)
     set(DOXYGEN_GENERATE_LATEX NO)
+    set(DOXYGEN_USE_MATHJAX YES)
     doxygen_add_docs(ngene_docs include src apps COMMENT "Generate NGene API and implementation reference")
 endif()

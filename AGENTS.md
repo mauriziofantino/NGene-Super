@@ -1,14 +1,12 @@
 # Contributor and agent guidance
 
-## Vincolo permanente per le migrazioni da Classic
+## Ambito permanente del lavoro
 
-Quando l'utente chiede una funzione gia presente in NGene Classic, leggere prima
-l'implementazione e i contratti pertinenti di Classic. Usarla come riferimento
-funzionale, integrandola nell'architettura e nella logica di EVO. Migliorarla dove
-serve, mantenendo esplicita la corrispondenza con il comportamento di Classic.
-Modificare esclusivamente il repository EVO: Classic e solo un riferimento in
-lettura, salvo richiesta esplicita contraria dell'utente. Non sostituire il lavoro
-richiesto con proposte e non interrompere l'esecuzione per chiedere se procedere.
+Lavorare esclusivamente nel repository EVO. NGene Classic e fuori ambito anche
+in lettura: non aprirlo, ispezionarlo, usarlo come riferimento o modificarlo
+senza una richiesta esplicita dell'utente per l'operazione specifica.
+Non sostituire il lavoro richiesto con proposte e non interrompere l'esecuzione
+per chiedere se procedere.
 
 Before changing NGene behavior, read [the current project status](docs/service/PROJECT_STATUS.md),
 the relevant decisions in [the roadmap](docs/service/ROADMAP.md), and the technical
@@ -36,6 +34,11 @@ checking the current status and code.
   [ARCHITECTURE.md](docs/service/ARCHITECTURE.md). Keep vendor-specific behavior in
   frontend adapters and preserve shared-stream, ownership, timing, and precision
   contracts.
+- For new and edited C code, use descriptive ESA-style names for variables, fields,
+  parameters, and loop indices. Run the C layout check documented in the coding
+  standard. Write English Doxygen contracts and describe algorithms at the appropriate
+  scope, including equations with units when useful. Document assumptions, invariants,
+  and decision rules needed to understand the implementation.
 - Verify each code or build-system change on Windows, Linux, and macOS.
   Use the native CI jobs in [the build workflow](.github/workflows/build.yml)
   for the exact revision under review. Record each platform's result and mark

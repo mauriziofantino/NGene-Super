@@ -34,6 +34,23 @@ Verified locally on 2026-11-12 (Linux x86_64, Node 24.19.0, Chrome headless):
 `web_acquisition_views.cjs`, `web_acquisition_stability.cjs` and the updated
 `web_acquisition.cjs` passed. The CMake build and `gps_acquisition_contract` passed.
 
+The native Apple M1 Pro report for revision `923743f` traced the channel-detail
+crash to the large local search-space map in the CivetWeb request thread. The
+request now owns its map on the heap and frees it after serialization. HTTP
+and WebSocket telemetry also serialize a heap-owned full status snapshot.
+Commands and capture-file handlers copy only the lifecycle fields they need
+under the controller mutex. These paths serialize after the mutex is released.
+
+On 2026-11-27, the updated tree based on `b4452a2` passed the GPS/Galileo
+Playwright replay on Windows x64 with a 512 KiB executable stack reserve.
+The replay checked empty maps, simultaneous complete maps, lifecycle and file
+status, receiver restart, and clean shutdown. With only the map moved to the
+heap, the same stack limit caused a connection reset. MSVC disassembly showed
+a stack reservation of about 393 KiB in `Handle` before the lifecycle change
+and about 20 KiB afterward. The acquisition pool, channel scheduler and
+analysis worker contracts also passed on Windows. The current patch awaits
+native macOS and Linux runs.
+
 Settings / Acquisition includes independent GPS L1 C/A and Galileo E1-B enable,
 PRN range and replica-mode fields. Apply while stopped, then start the receiver.
 Both signals may run together. The Signal dropdown at the top of Acquisition
@@ -91,10 +108,6 @@ while the Acquisition view is visible; they are excluded from status/WebSocket f
 An incomplete or cancelled search never replaces a completed map. Acquisition decisions,
 noise estimates, refinement and confirmation are unchanged.
 
-The BeiDou Channel view shows the last confirmed acquisition for that PRN. Its
-201 Doppler rows are reduced from the original coarse correlation powers during
-the search. Failed attempts leave the confirmed map available.
-
 Frequency inputs use GHz for the GNSS signal reference (`1.57542` for GPS L1),
 MHz for SDR tuning and analogue bandwidth, and Msps for the complex sample rate.
 Doppler spans and steps remain in Hz. The GUI converts these values to integer Hz
@@ -132,7 +145,7 @@ Prefix: `/api/v1`. Responses are JSON; 64-bit counters and revisions are **decim
 
 202 means **accepted**, not completed. Wait for `completed_command_id >= command_id` and check `command_ok`, `state`, and `message`. A 409 response indicates a state, revision, or pending-operation conflict; 400 means invalid input; 403 means invalid origin/token. Profile-save failures are returned as 409 conflicts with an explanatory message.
 
-WebSocket telemetry is client-requested, with at most one outstanding request and one latest snapshot waiting to render. The GUI provides 1/2/4/10/20/30 Hz refresh limits. Three clients are allowed; requests less than 20 ms apart close the connection to limit abuse. The `status:MASK` command updates interest in PSD (bit 1) and histograms (bit 2); `status` remains compatible and requests both. Each connection retains its own interest: disabling the final consumer immediately suspends collection, with a two-second expiry for silent clients. Responses contain empty arrays for unrequested or disabled diagnostics while retaining configuration and sequences. No raw I/Q is transmitted. JSON and networking run outside sample callbacks. Each PSD includes integrity statistics and a hash; see [ITERATION_04.md](ITERATION_04.md).
+WebSocket telemetry is client-requested, with at most one outstanding request and one latest snapshot waiting to render. The GUI provides 1/2/4/10/20/30 Hz refresh limits. Three clients are allowed; requests less than 20 ms apart close the connection to limit abuse. The `status:MASK` command updates interest in PSD (bit 1), histograms (bit 2), and wavelets (bit 4). Plain `status` requests PSD and histograms. Each connection retains its own interest: disabling the final consumer immediately suspends collection, with a two-second expiry for silent clients. Responses contain empty arrays for unrequested or disabled diagnostics while retaining configuration and sequences. No raw I/Q is transmitted. JSON and networking run outside sample callbacks. Each PSD includes integrity statistics and a hash; see [ITERATION_04.md](ITERATION_04.md).
 
 When the process receives a terminal stop signal, the server sends
 `{"event":"service_stopping","source":"terminal"}` on each active status
@@ -156,8 +169,11 @@ tracking assignment. The PVT indicator checks constellation and PRN against
 the solved `pvt.sky` entries, requires the same continuity epoch, and requires
 the solution sample to follow the start of the current assignment. Historical
 snapshots without `tracking_start_sample` use the epoch and satellite identity.
-Enable BeiDou B1C in Receiver configuration under Channel allocation,
-then apply the profile before starting reception. BeiDou can use shared
+BeiDou B1C participates in the channel pool along with GPS and Galileo.
+Channel allocation lets you reserve slots and set a shared-slot preference.
+Acquisition lets you configure the BeiDou PRN range, false alarm probability,
+carrier waveform and correlation arithmetic. Apply the profile before starting
+reception. BeiDou can use shared
 slots or a configured reservation. Confirmation, tracking, CRC-validated
 B-CNAV1 and use in the mixed PVT solution appear in the existing channel
 and navigation views. The separately labelled preview uses synthetic
@@ -192,9 +208,21 @@ PSD and histograms have separate rates and pre/post sources, integer 0..99% over
 
 The switches read the currently applied server parameters and change only `spectrum_enabled`: other applied settings, unsent Diagnostics form edits, and the profile draft are preserved. The **Spectrum enabled** selector remains synchronized. The switches are temporarily locked while the request is pending; on error they return to their previous state and a message appears in the panel. The change remains in the session; **Apply & save full profile** while stopped persists it to the INI profile. Pause keeps plot requests suspended even if Enable re-enables the producer. As with Apply analysis settings, an actual reconfiguration invalidates previous snapshots.
 
+The **Scalogram 2D** and **Scalogram 3D** views have separate Enable and fullscreen
+controls and start collapsed. Both consume one complex Morlet CWT grid per capture
+from an independent WebSocket diagnostic request (bit 4). The worker takes up to
+four bounded post-conditioning captures a second. Each uses 1024 contiguous
+native-rate I/Q pairs. The display uses 96 interior time centers and 32 signed,
+log-spaced baseband frequencies from ±Fs/64 to ±Fs/4, with a fixed −80 to 0 dBFS
+scale. Each frame is one short time window. Kernel spectra are prepared on the
+first request, and subsequent captures share one input FFT across the scales
+using the existing SIMD FFT and complex product. Leave RF Observation, pause,
+hide the tab or turn off both scalograms to withdraw this browser's interest.
+Other diagnostics and reception continue independently.
+
 The upper-left NGene symbol and favicon use the original vector asset `web/ngene-logo.svg`: a mint-green N monogram and blue orbit. The asset is embedded in the executable and served locally as `image/svg+xml`, without requests to external services.
 
-The 2D and 3D waterfalls have separate Enable switches and share the same bounded PSD history. Both show time on the horizontal axis, with new observations entering at the right, and frequency increasing vertically. The shared horizontal grid uses the configured snapshot rate for its nominal time labels. While history fills, the oldest known edge is extended across the unfilled part of the pane; the reported observation count remains the number of actual captured frames. The fixed orthographic 3D view tilts the frequency and power plane by 35 degrees around the horizontal time axis. A WebGL triangle mesh uses actual power heights, depth testing, surface normals, directional lighting and spectrum traces at each time row. Power relief tapers at the ends of the time axis. All frequency bins and observations are retained. Both waterfalls have vertical colour bars. The first valid PSD fits one global display range to the input; subsequent rows keep that range, and manual changes take precedence. The 2D palette is green around the noise floor; the 3D palette is blue with illuminated relief. New observations join a shared continuous scroll timeline; unfinished motion is retained if another observation arrives within the 180 ms transition; pause, hidden views and disabled views stop animation. Every telemetry bin and observation participates in the surface; narrow events are not pooled into frequency buckets. Both views use the same global colour scale and remain synchronized while paused.
+The 2D and 3D waterfalls have separate Enable switches and share the same bounded PSD history. Both show time on the horizontal axis, with new observations entering at the right, and frequency increasing vertically. The shared horizontal grid uses the configured snapshot rate for its nominal time labels. While history fills, the oldest known edge is extended across the unfilled part of the pane; the reported observation count remains the number of actual captured frames. The fixed orthographic 3D view tilts the frequency and power plane by 60 degrees around the horizontal time axis. A WebGL triangle mesh uses actual power heights, depth testing, surface normals, directional lighting and spectrum traces at each time row. Power relief tapers at the ends of the time axis. All frequency bins and observations are retained. Both waterfalls have vertical colour bars. The first valid PSD fits one global display range to the input; subsequent rows keep that range, and manual changes take precedence. The 2D palette is green around the noise floor; the 3D palette is blue with illuminated relief. New observations join a shared continuous scroll timeline; unfinished motion is retained if another observation arrives within the 180 ms transition; pause, hidden views and disabled views stop animation. Every telemetry bin and observation participates in the surface; narrow events are not pooled into frequency buckets. Both views use the same global colour scale and remain synchronized while paused.
 
 In the satellite page, acquisition appears above the tracking plots. The measured tap points display magnitude in ADC units per sample, with an automatic range for the selected channel or a manual limit. The magnitude and signed prompt correlator histories share a sliding 20-second window. The scatter plot shows the coherent prompt I and Q with equal axis scales. The signed time plot displays the measured component with greater energy (sum of squares) over that window, keeping its original polarity and labelling the ordinate Prompt I or Prompt Q. Equal energies select I. For B1C, these tap values come from the pilot tracking branch.
 

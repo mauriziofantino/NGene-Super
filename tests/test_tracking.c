@@ -55,8 +55,9 @@ static TNgTrackingSnapshot Run(int square, int xorMode, size_t split, int observ
     NgTrackingObserve(tracking, observed);
     for (n = 0; n < 20480;) {
         size_t count = 20480 - n;
-        if (count > split)
+        if (count > split) {
             count = split;
+        }
         window.samples = xorMode ? (const TNgIq8 *)(wideSamples + 4 * n) : samples + n;
         window.format = xorMode ? NG_FORMAT_CI16 : NG_FORMAT_CI8;
         window.meta.epoch = 7;
@@ -70,11 +71,12 @@ static TNgTrackingSnapshot Run(int square, int xorMode, size_t split, int observ
     CHECK(hypot(snapshot.i[snapshot.tapCount / 2], snapshot.q[snapshot.tapCount / 2]) > 40);
     CHECK(hypot(snapshot.i[snapshot.tapCount / 2], snapshot.q[snapshot.tapCount / 2]) >
           hypot(snapshot.i[snapshot.tapCount / 2 - 1], snapshot.q[snapshot.tapCount / 2 - 1]));
-    if (xorMode)
+    if (xorMode) {
         for (n = 0; n < snapshot.tapCount; n++) {
             snapshot.i[n] /= 256;
             snapshot.q[n] /= 256;
         }
+    }
     window.meta.firstSample++;
     CHECK(NgTrackingProcess(tracking, &window, &error) == NG_OK);
     {
@@ -88,7 +90,7 @@ static TNgTrackingSnapshot Run(int square, int xorMode, size_t split, int observ
 
 /** Independent long waveform exercises loop polarity and Galileo BOC replicas. */
 static void Convergence(unsigned system, int inverted, int offsetSign, double codeError,
-                        unsigned seconds, double codeDrift)
+                        unsigned seconds, double codeDrift, unsigned coherentMs)
 {
     TNgTrackingConfig config;
     TNgStreamInfo stream = {0};
@@ -103,12 +105,13 @@ static void Convergence(unsigned system, int inverted, int offsetSign, double co
     unsigned period = system == 1 ? 1023u : 4092u;
     double codeRate = 1023000.0 * (1.0 + 350.0 / 1575420000.0) + codeDrift;
     NgTrackingDefaults(&config);
+    config.gpsCoherentMs = coherentMs;
     stream.sampleRateHz = 2048000;
     stream.digitalIfHz = -210000;
     stream.spectrumInverted = inverted;
-    if (system == 1)
+    if (system == 1) {
         CHECK(NgGpsCaGenerate(7, chips, &error) == NG_OK);
-    else {
+    } else {
         FILE *file = fopen(NGENE_TEST_SOURCE_DIR "/tests/data/galileo-e1b-prn7.bin", "rb");
         CHECK(file);
         CHECK(fread(chips, 1, 4092, file) == 4092);
@@ -126,11 +129,13 @@ static void Convergence(unsigned system, int inverted, int offsetSign, double co
         for (n = 0; n < 4096; n++) {
             double phase = fmod(173.25 + (double)(first + n) * codeRate / 2048000, period);
             int sign = chips[(size_t)phase];
-            if (((first + n) / (system == 1 ? 40960u : 8192u)) % 2u)
+            if (((first + n) / (system == 1 ? 40960u : 8192u)) % 2u) {
                 sign = -sign;
+            }
             double angle = 6.2831853071795864769 * (double)(first + n) * (-209650.0) / 2048000;
-            if (system == 2 && phase - floor(phase) >= 0.5)
+            if (system == 2 && phase - floor(phase) >= 0.5) {
                 sign = -sign;
+            }
             samples[n].i = (int8_t)lround(50 * sign * cos(angle));
             samples[n].q = (int8_t)lround(50 * sign * sin(angle) * (inverted ? -1 : 1));
         }
@@ -144,6 +149,9 @@ static void Convergence(unsigned system, int inverted, int offsetSign, double co
     fprintf(stderr, "system %u inverted %d sign %d Doppler %.6f DLL %.6f PLL %d\n", system,
             inverted, offsetSign, snapshot.dopplerHz, snapshot.dllError, snapshot.pll);
     CHECK(snapshot.active && snapshot.pll);
+    if (system == NG_CONSTELLATION_GPS) {
+        CHECK(snapshot.loopCoherentMs == coherentMs);
+    }
     CHECK(fabs(snapshot.dopplerHz - 350) < 0.5);
     CHECK(fabs(snapshot.dllError) < 0.05);
     if (seconds > 1) {
@@ -152,9 +160,9 @@ static void Convergence(unsigned system, int inverted, int offsetSign, double co
     }
     if (system == 2) {
         unsigned middle = snapshot.tapCount / 2;
-        if (fabs(codeError) > 0.3)
+        if (fabs(codeError) > 0.3) {
             CHECK(!snapshot.mainPeakVerified);
-        else {
+        } else {
             CHECK(snapshot.mainPeakVerified);
             CHECK(hypot(snapshot.i[middle], snapshot.q[middle]) >
                   hypot(snapshot.i[middle - 1], snapshot.q[middle - 1]));
@@ -176,7 +184,7 @@ static double Gaussian(uint32_t *random)
 }
 
 /** Verify the native-complex moment C/N0 against a known independent noise level. */
-static void Cn0Reference(void)
+static void Cn0Reference(int squareCarrier, unsigned mixerBits)
 {
     TNgTrackingConfig config;
     TNgStreamInfo stream = {0};
@@ -190,7 +198,11 @@ static void Cn0Reference(void)
     uint32_t random = 913;
     unsigned ms, n;
     stream.sampleRateHz = 2048000;
+    stream.format = NG_FORMAT_CI8;
+    stream.digitalIfHz = 128000;
     NgTrackingDefaults(&config);
+    config.squareCarrier = squareCarrier;
+    config.mixerBits = mixerBits;
     CHECK(NgTrackingCreate(&config, &stream, 1, &tracking, &error) == NG_OK);
     CHECK(NgGpsCaGenerate(1, chips, &error) == NG_OK);
     seed.confirmed = 1;
@@ -202,8 +214,10 @@ static void Cn0Reference(void)
     for (ms = 1; ms <= 30000; ++ms) {
         for (n = 0; n < 2048; ++n) {
             double phase = fmod(0.25 + (double)n * 1023000 / 2048000, 1023);
-            samples[n].i = (int8_t)lround((double)chips[(size_t)phase] * ((ms / 20) % 2 ? -1 : 1) + 8 * Gaussian(&random));
-            samples[n].q = (int8_t)lround(8 * Gaussian(&random));
+            double carrier = 6.2831853071795864769 * (double)(n % 16) / 16.0;
+            double signal = (double)chips[(size_t)phase] * ((ms / 20) % 2 ? -1 : 1);
+            samples[n].i = (int8_t)lround(signal * cos(carrier) + 8 * Gaussian(&random));
+            samples[n].q = (int8_t)lround(signal * sin(carrier) + 8 * Gaussian(&random));
         }
         view.meta.firstSample = (uint64_t)ms * 2048;
         CHECK(NgTrackingProcess(tracking, &view, &error) == NG_OK);
@@ -251,8 +265,9 @@ static void ReplicaParity(void)
         for (trial = 0; trial < 5; ++trial) {
             size_t count = counts[trial], n;
             NgTrackingCodePhases(phases, count, 0.123456, 1023000.0 + 0.123, 16000000.0);
-            for (n = 0; n < count; n++)
+            for (n = 0; n < count; n++) {
                 CHECK(phases[n] == 0.123456 + (double)n * (1023000.0 + 0.123) / 16000000.0);
+            }
             if (count >= 3) {
                 phases[count - 3] = nextafter((double)period, 0);
                 phases[count - 2] = (double)period;
@@ -265,8 +280,9 @@ static void ReplicaParity(void)
                 for (n = 0; n < count; ++n) {
                     double wrapped = fmod(fmod(phases[n] - offset, period) + period, period);
                     int sign = primary[(size_t)wrapped];
-                    if (system == 2 && wrapped - floor(wrapped) >= 0.5)
+                    if (system == 2 && wrapped - floor(wrapped) >= 0.5) {
                         sign = -sign;
+                    }
                     CHECK(replica[n] == (float)sign);
                 }
             }
@@ -295,7 +311,7 @@ static void MixPrefixParity(void)
         input[n].i = (int8_t)(Uniform(&state) * 255 - 127);
         input[n].q = (int8_t)(Uniform(&state) * 255 - 127);
     }
-    for (c = 0; c < sizeof(counts) / sizeof(counts[0]); ++c)
+    for (c = 0; c < sizeof(counts) / sizeof(counts[0]); ++c) {
         for (mode = 0; mode < 4; ++mode) {
             int square = mode & 1, inverted = (mode >> 1) & 1;
             size_t count = counts[c];
@@ -311,6 +327,7 @@ static void MixPrefixParity(void)
                                  inverted);
             CHECK(memcmp(expected, actual, sizeof(double) * 2 * (count + 1)) == 0);
         }
+    }
 }
 
 /** Byte SIMD products must agree with an independent widened scalar rotation. */
@@ -325,36 +342,36 @@ static void QuantizedMixContract(void)
         input[k].i = (int8_t)(k == 0 ? -128 : (int)(k * 71) % 256 - 128);
         input[k].q = (int8_t)(k == 1 ? -128 : (int)(k * 43) % 256 - 128);
     }
-    for (mode = 4; mode <= 16; mode *= 2)
-    for (inverted = 0; inverted < 2; ++inverted) {
-        NgSearchMixPrefixCi8Arithmetic(prefix, input, 65, 8183800, 38500, 0.37,
-                                       inverted, mode);
-        ci = cos(-6.28318530717958647692 * 0.37);
-        cq = sin(-6.28318530717958647692 * 0.37);
-        di = cos(-6.28318530717958647692 * 38500 / 8183800);
-        dq = sin(-6.28318530717958647692 * 38500 / 8183800);
-        sumI = sumQ = 0;
-        for (k = 0; k < 65; ++k) {
-            int c = (int)lround(7 * ci), s = (int)lround(7 * cq);
-            int i = input[k].i, q = input[k].q;
-            int real = i * c - q * s, imag = i * s + q * c;
-            double next = ci * di - cq * dq;
-            if (mode == 4) {
-                i = i >= 0 ? i / 16 : -1 - ((-1 - i) / 16);
-                q = q >= 0 ? q / 16 : -1 - ((-1 - q) / 16);
+    for (mode = 4; mode <= 16; mode *= 2) {
+        for (inverted = 0; inverted < 2; ++inverted) {
+            NgSearchMixPrefixCi8Arithmetic(prefix, input, 65, 8183800, 38500, 0.37, inverted, mode);
+            ci = cos(-6.28318530717958647692 * 0.37);
+            cq = sin(-6.28318530717958647692 * 0.37);
+            di = cos(-6.28318530717958647692 * 38500 / 8183800);
+            dq = sin(-6.28318530717958647692 * 38500 / 8183800);
+            sumI = sumQ = 0;
+            for (k = 0; k < 65; ++k) {
+                int c = (int)lround(7 * ci), s = (int)lround(7 * cq);
+                int i = input[k].i, q = input[k].q;
+                int real = i * c - q * s, imag = i * s + q * c;
+                double next = ci * di - cq * dq;
+                if (mode == 4) {
+                    i = i >= 0 ? i / 16 : -1 - ((-1 - i) / 16);
+                    q = q >= 0 ? q / 16 : -1 - ((-1 - q) / 16);
+                }
+                q *= inverted ? -1 : 1;
+                real = i * c - q * s;
+                imag = i * s + q * c;
+                if (mode == 8) {
+                    real = real < 0 ? -((-real + 8) / 16) : (real + 8) / 16;
+                    imag = imag < 0 ? -((-imag + 8) / 16) : (imag + 8) / 16;
+                }
+                sumI += (double)real * (mode == 16 ? 1.0 / 7.0 : 16.0 / 7.0);
+                sumQ += (double)imag * (mode == 16 ? 1.0 / 7.0 : 16.0 / 7.0);
+                CHECK(prefix[2 * k + 2] == sumI && prefix[2 * k + 3] == sumQ);
+                cq = ci * dq + cq * di;
+                ci = next;
             }
-            q *= inverted ? -1 : 1;
-            real = i * c - q * s;
-            imag = i * s + q * c;
-            if (mode == 8) {
-                real = real < 0 ? -((-real + 8) / 16) : (real + 8) / 16;
-                imag = imag < 0 ? -((-imag + 8) / 16) : (imag + 8) / 16;
-            }
-            sumI += (double)real * (mode == 16 ? 1.0 / 7.0 : 16.0 / 7.0);
-            sumQ += (double)imag * (mode == 16 ? 1.0 / 7.0 : 16.0 / 7.0);
-            CHECK(prefix[2 * k + 2] == sumI && prefix[2 * k + 3] == sumQ);
-            cq = ci * dq + cq * di;
-            ci = next;
         }
     }
 }
@@ -373,7 +390,7 @@ static void LanesContract(void)
         input[n].i = (int8_t)(Uniform(&state) * 255 - 127);
         input[n].q = (int8_t)(Uniform(&state) * 255 - 127);
     }
-    for (c = 0; c < sizeof(counts) / sizeof(counts[0]); ++c)
+    for (c = 0; c < sizeof(counts) / sizeof(counts[0]); ++c) {
         for (mode = 0; mode < 4; ++mode) {
             int square = mode & 1, inverted = (mode >> 1) & 1;
             size_t count = counts[c], flips = 0;
@@ -384,11 +401,13 @@ static void LanesContract(void)
             for (n = 1; n <= count; ++n) {
                 double di = (one[2 * n] - one[2 * n - 2]) - (four[2 * n] - four[2 * n - 2]);
                 double dq = (one[2 * n + 1] - one[2 * n - 1]) - (four[2 * n + 1] - four[2 * n - 1]);
-                if (fabs(di) > 1e-4 || fabs(dq) > 1e-4)
+                if (fabs(di) > 1e-4 || fabs(dq) > 1e-4) {
                     ++flips;
+                }
             }
             CHECK(square ? flips <= 1 : flips == 0);
         }
+    }
 }
 
 /** Chip-run correlation against the per-sample replica oracle. Runs must follow the exact
@@ -421,15 +440,15 @@ static void RunCorrelationContract(void)
         size_t count = counts[(trial / 10) % 5], n;
         /* Every fourth trial puts chip boundaries exactly on samples. */
         int exact = (trial / 50) % 4 == 0;
-        double codeRate = exact ? rate / 16.0
-                                : 1023000.0 + (Uniform(&state) - 0.5) * 6000.0;
+        double codeRate = exact ? rate / 16.0 : 1023000.0 + (Uniform(&state) - 0.5) * 6000.0;
         double span = (double)count * codeRate / rate;
         double base = exact ? (double)(trial % 7) : Uniform(&state) * ((double)period - span);
-        double offset = exact ? ((double)(trial % 9) - 4.0) * 0.0625
-                              : (Uniform(&state) - 0.5) * 4.0;
+        double offset =
+            exact ? ((double)(trial % 9) - 4.0) * 0.0625 : (Uniform(&state) - 0.5) * 4.0;
         double i, q, ri, rq, magnitudeI = 0, magnitudeQ = 0;
-        if (exact && span > period - base)
+        if (exact && span > period - base) {
             base = 0;
+        }
         NgTrackingCodePhases(phases, count, base, codeRate, rate);
         NgTrackingReplica(replica, phases, count, boc ? expanded : primary, period, offset, boc);
         NgSearchCorrelate(values, replica, count, 0, &ri, &rq);
@@ -454,31 +473,37 @@ int main(void)
     TNgTrackingSnapshot hidden = Run(0, 0, 20480, 0);
     CHECK(hidden.tapCount == 3 && hidden.dopplerHz == a.dopplerHz &&
           hidden.codeRateHz == a.codeRateHz);
-    for (k = 0; k < 3; ++k)
+    for (k = 0; k < 3; ++k) {
         CHECK(hidden.i[k] == a.i[k + 3] && hidden.q[k] == a.q[k + 3]);
+    }
     CHECK(c.endSample == d.endSample);
-    for (k = 0; k < c.tapCount; k++)
+    for (k = 0; k < c.tapCount; k++) {
         CHECK(fabs(c.i[k] - d.i[k]) < 0.002);
+    }
     CHECK(a.endSample == b.endSample);
-    for (k = 0; k < a.tapCount; k++)
+    for (k = 0; k < a.tapCount; k++) {
         CHECK(fabs(a.i[k] - b.i[k]) < 0.002);
+    }
     NgTrackingDefaults(&config);
     config.tapCount = 4;
     CHECK(NgTrackingValidate(&config, &error) == NG_ERROR);
-    Cn0Reference();
+    Cn0Reference(0, 0);
+    Cn0Reference(1, 0);
+    Cn0Reference(0, 8);
     ReplicaParity();
     MixPrefixParity();
     QuantizedMixContract();
     RunCorrelationContract();
     LanesContract();
-    Convergence(1, 0, 1, 0.05, 1, 0);
-    Convergence(1, 1, -1, -0.05, 1, 0);
-    Convergence(2, 0, 1, 0.05, 1, 0);
-    Convergence(2, 1, -1, -0.05, 1, 0);
-    Convergence(2, 0, 1, 0.5, 1, 0);
-    Convergence(2, 1, -1, -0.5, 1, 0);
-    Convergence(1, 0, 1, 0.12, 40, -0.5);
-    Convergence(2, 0, 1, 0.05, 40, -0.25);
+    Convergence(1, 0, 1, 0.05, 1, 0, 1);
+    Convergence(1, 0, 1, 0.05, 2, 0, 5);
+    Convergence(1, 1, -1, -0.05, 1, 0, 1);
+    Convergence(2, 0, 1, 0.05, 1, 0, 1);
+    Convergence(2, 1, -1, -0.05, 1, 0, 1);
+    Convergence(2, 0, 1, 0.5, 1, 0, 1);
+    Convergence(2, 1, -1, -0.5, 1, 0, 1);
+    Convergence(1, 0, 1, 0.12, 40, -0.5, 1);
+    Convergence(2, 0, 1, 0.05, 40, -0.25, 1);
     puts("tracking contracts passed");
     return 0;
 }

@@ -21,16 +21,26 @@ static void MakeVector(size_t n, unsigned vector)
     uint32_t random = SEED + vector;
     for (size_t k = 0; k < 2 * n; ++k) {
         switch (vector) {
-        case 0: input[k] = 0; break;
-        case 1: input[k] = k == 2 * (n / 3) ? Q14_LIMIT : 0; break;
+        case 0:
+            input[k] = 0;
+            break;
+        case 1:
+            input[k] = k == 2 * (n / 3) ? Q14_LIMIT : 0;
+            break;
         case 2: {
             double phase = TAU * 17.375 * (double)(k / 2) / (double)n;
             input[k] = (int32_t)lround(8192 * ((k & 1) ? sin(phase) : cos(phase)));
             break;
         }
-        case 3: input[k] = (k & 2) ? -Q14_LIMIT : Q14_LIMIT; break;
-        case 4: input[k] = -Q14_LIMIT; break;
-        case 5: input[k] = (int32_t)(k % 17) - 8; break;
+        case 3:
+            input[k] = (k & 2) ? -Q14_LIMIT : Q14_LIMIT;
+            break;
+        case 4:
+            input[k] = -Q14_LIMIT;
+            break;
+        case 5:
+            input[k] = (int32_t)(k % 17) - 8;
+            break;
         default:
             random = random * UINT32_C(1664525) + UINT32_C(1013904223);
             input[k] = (int32_t)((random >> 8) % (2 * Q14_LIMIT + 1)) - Q14_LIMIT;
@@ -52,10 +62,12 @@ int main(int argc, char **argv)
 {
     FILE *result = NULL;
     const int plansOnly = argc == 2 && strcmp(argv[1], "--plans") == 0;
-    if (argc > 2)
+    if (argc > 2) {
         return EXIT_FAILURE;
-    if (argc == 2 && !plansOnly && !(result = fopen(argv[1], "wb")))
+    }
+    if (argc == 2 && !plansOnly && !(result = fopen(argv[1], "wb"))) {
         return EXIT_FAILURE;
+    }
     for (size_t n = NG_FFT_MIN_SIZE; n <= MAX_SIZE; n *= 2) {
         TNgError error = {{0}};
         TNgSearchFft *plan = NULL;
@@ -63,8 +75,8 @@ int main(int argc, char **argv)
             double elapsed = 0;
             for (unsigned trial = 0; trial < 32; ++trial) {
                 const double start = NgMonotonicSeconds();
-                if (NgSearchFftCreateForMode(n, NG_SEARCH_FFT_INTEGER_PRECISE, &plan,
-                                             &error) != NG_OK) {
+                if (NgSearchFftCreateForMode(n, NG_SEARCH_FFT_INTEGER_PRECISE, &plan, &error) !=
+                    NG_OK) {
                     fprintf(stderr, "%s\n", error.message);
                     return EXIT_FAILURE;
                 }
@@ -83,17 +95,20 @@ int main(int argc, char **argv)
                 for (unsigned vector = 0; vector < VECTOR_COUNT; ++vector) {
                     MakeVector(n, vector);
                     Execute(plan, inverse);
-                    if (fwrite(output, sizeof(*output), 2 * n, result) != 2 * n)
+                    if (fwrite(output, sizeof(*output), 2 * n, result) != 2 * n) {
                         return EXIT_FAILURE;
+                    }
                 }
             } else {
                 const size_t trials = n < 1024 ? 512 : 524288 / n;
                 MakeVector(n, VECTOR_COUNT - 1);
-                for (unsigned k = 0; k < 5; ++k)
+                for (unsigned k = 0; k < 5; ++k) {
                     Execute(plan, inverse);
+                }
                 double start = NgMonotonicSeconds();
-                for (size_t k = 0; k < trials; ++k)
+                for (size_t k = 0; k < trials; ++k) {
                     Execute(plan, inverse);
+                }
                 printf("%zu,%d,%zu,%.9g\n", n, inverse, trials,
                        (NgMonotonicSeconds() - start) / (double)trials);
             }

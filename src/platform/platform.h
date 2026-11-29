@@ -208,6 +208,15 @@ double NgMonotonicSeconds(void);
  * @param milliseconds Delay in milliseconds.
  */
 void NgSleepMs(unsigned milliseconds);
+
+/** Optional private timer for a single replay reader. */
+typedef void *TNgPacingTimer;
+/** Create a reusable high-resolution timer, or return NULL to use the default OS sleep. */
+TNgPacingTimer NgPacingTimerCreate(void);
+/** Release the optional timer after the reader stops. */
+void NgPacingTimerDestroy(TNgPacingTimer timer);
+/** Wait for a relative delay in milliseconds using the reader's optional timer. */
+void NgPacingTimerWait(TNgPacingTimer timer, unsigned milliseconds);
 /**
  * @brief Create a new binary output file without replacing an existing file.
  *

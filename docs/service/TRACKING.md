@@ -61,7 +61,8 @@ of the public API at CMake configuration time. There is no dynamic plugin ABI.
 
 `src/tracking/bank.c` allocates bounded receiver slots per enabled constellation,
 not a tracking channel for every detected PRN. Default capacities follow Classic's
-sample GNSS_RX.conf: eight GPS slots and eight Galileo slots; SBAS is not integrated.
+sample GNSS_RX.conf: eight GPS slots and eight Galileo slots. Optional EGNOS L1
+uses an auxiliary tracking channel outside the position-channel pool.
 Counts are independently configurable in 0..32. A slot retains its channel ID when
 assigned a PRN and when recycled after discontinuity. Waiting, acquisition and
 tracking are independently represented; the same PRN cannot occupy two tracking
@@ -118,8 +119,13 @@ taps, changing tap count at fixed spacing does not change DLL geometry.
 Carrier and product choices are independent, frozen while running, persisted in
 INI and editable in browser Tracking settings. Precise sinusoidal rotation and
 SIMD products are defaults. Fast sign XOR is exact for the +/-1 replica and
-preserves amplitude. Fast square carrier is explicitly approximate, with harmonic
-images; it is experimental and has no demonstrated RF sensitivity/lock accuracy.
+preserves amplitude. The square carrier introduces harmonic images. Its RF
+sensitivity and lock accuracy require separate qualification.
+For square and quantized mixers, C/N0 uses a sinusoidal prompt computed from the
+same input samples, code phase, and carrier NCO. The loop and navigation prompts
+use the selected mixer. The reference adds one mix and one prompt correlation
+per chunk, reusing the tracker workspace. EGNOS inherits the tracking mixer
+selection and uses the same C/N0 estimator.
 There is no automatic downgrade in response to CPU load.
 
 The Channels view shows clickable slot status and selects a GPS/Galileo channel and shows measured tap points
@@ -224,7 +230,10 @@ reported by the user separately and is not reclassified as a tracking RF result.
 
 ## Channel configuration update, 14 November 2026
 
-The receiver uses one total pool. For fixed six GPS and four Galileo slots set receiver.channels=10, gps_reserved=6 and galileo_reserved=4. For twelve automatic slots set channels=12 and both reservations to zero. receiver.auto_priority is 0 for completion order, 1 for GPS preference and 2 for Galileo preference among competing confirmed results for shared slots; existing assignments are retained. Galileo spacing is now presented and saved as tracking.galileo_spacing_slots, one slot equal to half a chip. Legacy chip values remain accepted on import; internal phase and SIMD arithmetic retain chip units.
+The receiver uses one total pool. For fixed six GPS and four Galileo slots set receiver.channels=10, gps_reserved=6 and galileo_reserved=4. For twelve automatic slots set channels=12 and both reservations to zero. receiver.auto_priority is 0 for completion order, 1 for GPS preference and 2 for Galileo preference among competing confirmed results for shared slots; existing assignments are retained. Galileo spacing is now presented and saved as tracking.galileo_spacing_slots, one slot equal to half a chip. Legacy chip values remain accepted on import; internal phase and SIMD arithmetic retain chip units. BeiDou uses the same
+spacing as Galileo by default. Set tracking.beidou_spacing_chips to a positive
+value in Tracking to override it. An enabled EGNOS receiver appears as
+auxiliary channel 65 independently of GNSS slot reservations.
 
 The standalone search diagnostics workspace has been removed. Channel detail retains correlator plots with Galileo delay in slots. Selection-dependent search computation and immutable acquisition maps remain pending. Live HackRF evidence reproduces unqualified Galileo PLL states with lost BOC peak consistency; this update does not establish an RF tracking fix. See WORKPLAN_CHANNELS_GALILEO_2026-11-14.md for the continuing work and evidence.
 
@@ -233,6 +242,25 @@ The standalone search diagnostics workspace has been removed. Channel detail ret
 GPS coherent epochs now feed a private navigation module directly within the tracking job. Five verified sign-transition intervals at multiples of 20 ms establish bit timing, retaining Classic sample configuration and the low PLL quality criterion. Twenty native double prompt sums yield each data bit; loop integration remains 1 ms. Classic parity masks, D30 polarity correction and ten-word subframe validation yield HOW TOW telemetry. This is a partial navigation port: ephemeris decoding, Galileo I/NAV, observables and PVT are not yet integrated. Channel Navigation (TOW) text denotes message validation, not navigation eligibility for a position solution. TOW expires after a missing subframe; gaps/reassignment clear all fragments. SIMD tracking kernels remain unchanged.
 
 Deterministic tests exercise prompt-to-bit timing, both polarities, parity corruption, loss of PLL qualification and stale TOW. HackRF live: GPS12 yielded four valid subframes in 30 seconds, last ID4, HOW578544 s. No position or accuracy validation follows from these counts.
+
+### Windows HackRF stability check, 28 November 2026
+
+With the same antenna, 32 dB LNA, 34 dB VGA, 16.3676 Msps and a 1575.42 MHz
+centre, pre-conditioning CI8 recordings showed repeated power bursts approximately
+102 ms apart. At 15 MHz bandwidth, the strongest non-DC components during the
+selected bursts were between roughly −5 and −6 MHz in baseband. Reducing the
+hardware bandwidth to 5 MHz reduced the 95th percentile of histogram I standard
+deviation from 16.9 to 5.9 counts over the first 132 seconds of the corresponding
+live runs with the fixed-axis build. Both runs reported zero stream gaps.
+
+At 15 MHz, a baseline run lost GPS TOW on five tracking channels together with
+new LNAV parity errors. The subsequent Galileo/BeiDou solution jumped 1.92 km
+between successive fixes as its geometry fell to five observations for five
+unknowns. In the fixed-axis build the largest consecutive step over the first
+132 seconds was 362 m at 15 MHz and 50 m at 5 MHz. These are live stop/start
+trials on one setup, with different received samples. The result measures
+continuity in that setup. Absolute accuracy, the source of the interference,
+and native Linux/macOS comparison remain open.
 
 ## Current increment, 16 November 2026
 
@@ -252,3 +280,23 @@ windows flush. Tests compare37-pair fragments with2048-pair windows bit for bit.
 
 See PERFORMANCE_NAVIGATION_2026-11-15.md for the observed RTL recovery/PVT and
 remaining stream-continuity limits. Historical sections above retain their dates.
+
+### Configurable loop filters
+
+EVO recalculates DLL, FLL and PLL coefficients from per-signal bandwidth and
+gain when it assigns a channel. The default settings reproduce the previous
+recurrences and preserve the GPS, Galileo, BeiDou and EGNOS coherent periods.
+GPS, Galileo and EGNOS use the Classic coefficient formula. BeiDou scales its
+existing proportional and integral terms relative to the default profile.
+
+Project note from the user. The loop coefficients published by Kai Borre
+require independent derivation and validation. Maintaining lock under some
+conditions does not validate those coefficients. Keep the current formula as
+a compatibility baseline until the filter design is qualified.
+
+GPS can extend PLL and DLL coherent integration to 2, 4, 5, 10 or 20 ms.
+The loops first acquire at 1 ms and extend only over aligned groups within a
+synchronized LNAV bit. Demodulation and observations retain their original
+1-ms cadence. The default remains 1 ms. The optional C/N0 cutoff uses valid
+estimates in the existing qualified-lock failure window and defaults to off.
+EGNOS has independent tap spacing and shares the configured tap count.

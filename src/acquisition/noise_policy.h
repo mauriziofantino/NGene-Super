@@ -2,6 +2,7 @@
 #ifndef NG_ACQUISITION_NOISE_POLICY_H
 #define NG_ACQUISITION_NOISE_POLICY_H
 #include <math.h>
+
 /** Integer-shape gamma survival inverse, same statistical equation as Classic FalseAlarm.
  * Returns threshold / mean single-period noise power for a SUM of periods powers. */
 static double AcquisitionThreshold(unsigned periods, double pfa)
@@ -18,10 +19,11 @@ static double AcquisitionThreshold(unsigned periods, double pfa)
             term *= x / (double)k;
             sum += term;
         }
-        if (exp(-x) * sum > pfa)
+        if (exp(-x) * sum > pfa) {
             low = x;
-        else
+        } else {
             high = x;
+        }
     }
     return (low + high) * 0.5;
 }

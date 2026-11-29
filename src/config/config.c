@@ -64,7 +64,6 @@ void NgConfigDefaults(TNgConfig *config)
     NgAcquisitionDefaults(&config->galileoAcquisition);
     config->galileoAcquisition.enabled = 1;
     NgAcquisitionDefaults(&config->beidouAcquisition);
-    config->beidouAcquisition.enabled = 0;
     config->beidouAcquisition.lastPrn = NG_SATELLITE_MAX_PRN;
     config->rtlAutoGain = 1;
     config->rtlIfGainDb = -1;
@@ -197,17 +196,23 @@ static int ParseBool(const char *text, int *value)
 
 static int ParseSearchFft(const char *text, TNgSearchFftMode *mode)
 {
-    if (strcmp(text, "float") == 0) *mode = NG_SEARCH_FFT_FLOAT;
-    else if (strcmp(text, "integer_precise") == 0) *mode = NG_SEARCH_FFT_INTEGER_PRECISE;
-    else if (strcmp(text, "integer_scaled") == 0) *mode = NG_SEARCH_FFT_INTEGER_SCALED;
-    else return NG_ERROR;
+    if (strcmp(text, "float") == 0) {
+        *mode = NG_SEARCH_FFT_FLOAT;
+    } else if (strcmp(text, "integer_precise") == 0) {
+        *mode = NG_SEARCH_FFT_INTEGER_PRECISE;
+    } else if (strcmp(text, "integer_scaled") == 0) {
+        *mode = NG_SEARCH_FFT_INTEGER_SCALED;
+    } else {
+        return NG_ERROR;
+    }
     return NG_OK;
 }
 
 static const char *SearchFftName(TNgSearchFftMode mode)
 {
-    return mode == NG_SEARCH_FFT_INTEGER_PRECISE ? "integer_precise" :
-           mode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled" : "float";
+    return mode == NG_SEARCH_FFT_INTEGER_PRECISE  ? "integer_precise"
+           : mode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled"
+                                                  : "float";
 }
 
 /**
@@ -245,6 +250,9 @@ static int CopyText(char *out, size_t capacity, const char *text)
  *
  * @return NG_OK for an accepted value; NG_ERROR for unknown keys or invalid values.
  */
+static const char *const loopSignals[] = {"gps", "galileo", "beidou", "egnos"};
+static const char *const loopNames[] = {"dll", "fll", "pll"};
+
 static int Apply(TNgConfig *c, const char *key, const char *value)
 {
     uint64_t n;
@@ -252,13 +260,20 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     UINT_KEY("tracking.galileo_channels", tracking.galileoChannels)
     UINT_KEY("tracking.workers", tracking.workers)
     UINT_KEY("tracking.doppler_smoothing_ms", tracking.dopplerSmoothingMs)
+    if (strcmp(key, "receiver.egnos") == 0 || strcmp(key, "tracking.egnos") == 0) {
+        return ParseBool(value, &c->tracking.egnosEnabled);
+    }
+    if (strcmp(key, "navigation.broadcast_ionosphere") == 0 ||
+        strcmp(key, "tracking.broadcast_ionosphere") == 0) {
+        return ParseBool(value, &c->tracking.broadcastIonosphere);
+    }
     if (strcmp(key, "pvt.carrier_smoothing_length") == 0) {
         return ParseU64(value, &n) == NG_OK && n <= 1024 ? NG_OK : NG_ERROR;
     }
-    if (strcmp(key,"tracking.enabled")==0 || strcmp(key,"acquisition.enabled")==0 ||
-        strcmp(key,"galileo_acquisition.enabled")==0) {
+    if (strcmp(key, "tracking.enabled") == 0 || strcmp(key, "acquisition.enabled") == 0 ||
+        strcmp(key, "galileo_acquisition.enabled") == 0) {
         int legacy;
-        return ParseBool(value,&legacy); /* Accepted on import; stages remain active. */
+        return ParseBool(value, &legacy); /* Accepted on import; stages remain active. */
     }
     UINT_KEY("receiver.channels", tracking.channelCount)
     UINT_KEY("receiver.gps_reserved", tracking.gpsChannels)
@@ -266,10 +281,37 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     UINT_KEY("receiver.beidou_reserved", tracking.beidouChannels)
     UINT_KEY("receiver.auto_priority", tracking.autoPriority)
     REAL_KEY("tracking.galileo_spacing_chips", tracking.galileoSpacingChips)
+    REAL_KEY("tracking.beidou_spacing_chips", tracking.beidouSpacingChips)
+    REAL_KEY("tracking.egnos_spacing_chips", tracking.egnosSpacingChips)
+    REAL_KEY("tracking.cn0_cutoff_db_hz", tracking.cn0CutoffDbHz)
+    UINT_KEY("tracking.gps_coherent_ms", tracking.gpsCoherentMs)
+    UINT_KEY("tracking.gps_transition_checks", tracking.gpsTransitionChecks)
+    UINT_KEY("tracking.fll_decision_updates", tracking.fllDecisionUpdates)
+    UINT_KEY("tracking.fll_decision_interval_ms", tracking.fllDecisionIntervalMs)
+    REAL_KEY("tracking.fll_transition_hz", tracking.fllTransitionHz)
+    if (strncmp(key, "tracking.", 9) == 0) {
+        for (unsigned signal = 0; signal < NG_TRACKING_EGNOS_SIGNAL; ++signal) {
+            for (unsigned loop = 0; loop < NG_LOOP_COUNT; ++loop) {
+                char option[48];
+                TNgLoopSettings *settings = &c->tracking.loops[signal][loop];
+                snprintf(option, sizeof(option), "%s_%s_bandwidth_hz", loopSignals[signal],
+                         loopNames[loop]);
+                if (strcmp(key + 9, option) == 0) {
+                    return ParseReal(value, &settings->bandwidthHz);
+                }
+                snprintf(option, sizeof(option), "%s_%s_gain", loopSignals[signal],
+                         loopNames[loop]);
+                if (strcmp(key + 9, option) == 0) {
+                    return ParseReal(value, &settings->gain);
+                }
+            }
+        }
+    }
     if (strcmp(key, "tracking.galileo_spacing_slots") == 0) {
         double slots;
-        if (ParseReal(value, &slots) != NG_OK)
+        if (ParseReal(value, &slots) != NG_OK) {
             return NG_ERROR;
+        }
         c->tracking.galileoSpacingChips = slots * 0.5;
         return NG_OK;
     }
@@ -293,14 +335,21 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     BOOL_KEY("dsp.gps_xor_correlation", acquisition.xorCorrelation)
     if (strcmp(key, "acquisition.cpu_budget") == 0) {
         /* One shared search pool serves both signals: one budget for both. */
-        if (ParseReal(value, &c->acquisition.cpuBudget) != NG_OK)
+        if (ParseReal(value, &c->acquisition.cpuBudget) != NG_OK) {
             return NG_ERROR;
+        }
         c->galileoAcquisition.cpuBudget = c->acquisition.cpuBudget;
         return NG_OK;
     }
-    BOOL_KEY("beidou_acquisition.enabled", beidouAcquisition.enabled)
+    if (strcmp(key, "beidou_acquisition.enabled") == 0) {
+        int legacy;
+        return ParseBool(value, &legacy);
+    }
     UINT_KEY("beidou_acquisition.first_prn", beidouAcquisition.firstPrn)
     UINT_KEY("beidou_acquisition.last_prn", beidouAcquisition.lastPrn)
+    REAL_KEY("beidou_acquisition.pfa", beidouAcquisition.falseAlarmProbability)
+    BOOL_KEY("dsp.beidou_square_carrier", beidouAcquisition.squareCarrier)
+    BOOL_KEY("dsp.beidou_xor_correlation", beidouAcquisition.xorCorrelation)
     REAL_KEY("galileo_acquisition.pfa", galileoAcquisition.falseAlarmProbability)
 
     UINT_KEY("galileo_acquisition.first_prn", galileoAcquisition.firstPrn)
@@ -310,12 +359,15 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     BOOL_KEY("galileo_acquisition.xor_correlation", galileoAcquisition.xorCorrelation)
     BOOL_KEY("dsp.galileo_square_carrier", galileoAcquisition.squareCarrier)
     BOOL_KEY("dsp.galileo_xor_correlation", galileoAcquisition.xorCorrelation)
-    if (strcmp(key, "dsp.gps_fft") == 0)
+    if (strcmp(key, "dsp.gps_fft") == 0) {
         return ParseSearchFft(value, &c->acquisition.fftMode);
-    if (strcmp(key, "dsp.galileo_fft") == 0)
+    }
+    if (strcmp(key, "dsp.galileo_fft") == 0) {
         return ParseSearchFft(value, &c->galileoAcquisition.fftMode);
-    if (strcmp(key, "dsp.spectrum_fft") == 0)
+    }
+    if (strcmp(key, "dsp.spectrum_fft") == 0) {
         return ParseSearchFft(value, &c->analysis.fftMode);
+    }
     if (strcmp(key, "frontend.type") == 0) {
         if (strcmp(value, "hackrf") == 0) {
             c->frontend = NG_FRONTEND_HACKRF;
@@ -344,17 +396,19 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     UINT_KEY("frontend.sample_rate_hz", sampleRateHz)
     U64_KEY("frontend.center_frequency_hz", centerFrequencyHz)
     U64_KEY("frontend.signal_frequency_hz", signalFrequencyHz)
-    if (strcmp(key, "conditioning.dc_shift") == 0)
+    if (strcmp(key, "conditioning.dc_shift") == 0) {
         return NG_OK;
+    }
     if (strcmp(key, "frontend.stream_format") == 0) {
-        if (strcmp(value, "auto") == 0)
+        if (strcmp(value, "auto") == 0) {
             c->streamFormat = 0;
-        else if (strcmp(value, "CI8") == 0)
+        } else if (strcmp(value, "CI8") == 0) {
             c->streamFormat = NG_FORMAT_CI8;
-        else if (strcmp(value, "CI16") == 0)
+        } else if (strcmp(value, "CI16") == 0) {
             c->streamFormat = NG_FORMAT_CI16;
-        else
+        } else {
             return NG_ERROR;
+        }
         return NG_OK;
     }
     UINT_KEY("hackrf.bandwidth_hz", bandwidthHz)
@@ -408,8 +462,9 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
         }
         return NG_OK;
     }
-    if (strcmp(key, "conditioning.module") == 0)
+    if (strcmp(key, "conditioning.module") == 0) {
         return NG_OK; /* Retired; ignored on import. */
+    }
     SIZE_KEY("buffer.window_samples", windowSamples)
     SIZE_KEY("buffer.ingress_blocks", ingressBlocks)
     SIZE_KEY("buffer.ring_blocks", ringBlocks)
@@ -575,7 +630,9 @@ int NgConfigRead(FILE *input, TNgConfig *config, TNgError *error)
                  strcmp(section, "replay") != 0 && strcmp(section, "analysis") != 0 &&
                  strcmp(section, "rtlsdr") != 0 && strcmp(section, "bladerf") != 0 &&
                  strcmp(section, "tracking") != 0 && strcmp(section, "dsp") != 0 &&
-                 strcmp(section, "pvt") != 0 && strcmp(section, "acquisition") != 0 && strcmp(section, "galileo_acquisition") != 0 &&
+                 strcmp(section, "navigation") != 0 && strcmp(section, "pvt") != 0 &&
+                 strcmp(section, "acquisition") != 0 &&
+                 strcmp(section, "galileo_acquisition") != 0 &&
                  strcmp(section, "beidou_acquisition") != 0)) {
                 return NgFail(error, "Unknown section at line %zu", number);
             }
@@ -636,22 +693,29 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
     if (config == NULL) {
         return NgFail(error, "Missing config");
     }
-    if (config->replaySpectrumInverted != 0 && config->replaySpectrumInverted != 1)
+    if (config->replaySpectrumInverted != 0 && config->replaySpectrumInverted != 1) {
         return NgFail(error, "Invalid replay spectrum convention");
+    }
     if (NgAnalysisValidate(&config->analysis, error) != NG_OK) {
         return NG_ERROR;
     }
-    if (NgAcquisitionValidateBeidou(&config->beidouAcquisition, error) != NG_OK)
+    if (NgAcquisitionValidateBeidou(&config->beidouAcquisition, error) != NG_OK) {
         return NG_ERROR;
-    if (NgAcquisitionValidate(&config->galileoAcquisition, error) != NG_OK)
+    }
+    if (NgAcquisitionValidate(&config->galileoAcquisition, error) != NG_OK) {
         return NG_ERROR;
-    if (NgTrackingValidate(&config->tracking, error) != NG_OK) return NG_ERROR;
-    if (NgAcquisitionValidate(&config->acquisition, error) != NG_OK)
+    }
+    if (NgTrackingValidate(&config->tracking, error) != NG_OK) {
         return NG_ERROR;
+    }
+    if (NgAcquisitionValidate(&config->acquisition, error) != NG_OK) {
+        return NG_ERROR;
+    }
     if (config->dcRemoval != 0 ||
         (config->streamFormat != 0 && config->streamFormat != NG_FORMAT_CI8 &&
-         config->streamFormat != NG_FORMAT_CI16))
+         config->streamFormat != NG_FORMAT_CI16)) {
         return NgFail(error, "DC removal is retired or common stream format is invalid");
+    }
     if ((config->dcRemoval != 0 && config->dcRemoval != 1) || config->dcShift < 4 ||
         config->dcShift > 24) {
         return NgFail(error, "DC estimator shift must be 4..24");
@@ -659,8 +723,9 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
     if (config->frontend == NG_FRONTEND_SIGE &&
         (config->sampleRateHz != NG_SIGE_RATE_HZ ||
          config->centerFrequencyHz != NG_SIGE_CENTER_HZ ||
-         config->signalFrequencyHz != NG_SIGE_SIGNAL_HZ || config->bandwidthHz != 0))
+         config->signalFrequencyHz != NG_SIGE_SIGNAL_HZ || config->bandwidthHz != 0)) {
         return NgFail(error, "SiGe native IQ uses immutable rate, RF and IF parameters");
+    }
     if (config->signalFrequencyHz > NG_HACKRF_MAX_FREQUENCY_HZ ||
         (config->signalFrequencyHz != 0 &&
          fabs((double)config->signalFrequencyHz - (double)config->centerFrequencyHz) >=
@@ -719,8 +784,9 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
         bytes = ((uint64_t)config->windowSamples * nativeBytes + 63u) * config->ingressBlocks;
         bytes += ((uint64_t)config->windowSamples * commonBytes + 63u) *
                  (config->ingressBlocks + config->ringBlocks + config->recordingQueueBlocks + 2u);
-        if (config->frontend == NG_FRONTEND_SIGE)
+        if (config->frontend == NG_FRONTEND_SIGE) {
             bytes += 128u * 8192u;
+        }
     }
     if (bytes > UINT64_C(536870912)) {
         return NgFail(error, "Buffer plan exceeds the documented 512 MiB guard");
@@ -836,35 +902,62 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
     fprintf(output, "\n[receiver]\nmode=%s\nrun_seconds=%.17g\nidle_timeout_ms=%u\n",
             (config->recordOnly) != 0 ? "record" : "capture", config->runSeconds,
             config->idleTimeoutMs);
-    fprintf(output,"channels=%u\ngps_reserved=%u\ngalileo_reserved=%u\nbeidou_reserved=%u\nauto_priority=%u\n",
-            config->tracking.channelCount,config->tracking.gpsChannels,
-            config->tracking.galileoChannels,config->tracking.beidouChannels,config->tracking.autoPriority);
-    fprintf(output,"\n[tracking]\nworkers=%u\ntap_count=%u\nspacing_chips=%.17g\n"
-                   "galileo_spacing_slots=%.17g\ndoppler_smoothing_ms=%u\n",config->tracking.workers,
-            config->tracking.tapCount,config->tracking.spacingChips,
-            2.0 * config->tracking.galileoSpacingChips,config->tracking.dopplerSmoothingMs);
-    fprintf(output,"\n[acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\ncpu_budget=%.17g\n",
-            config->acquisition.firstPrn,config->acquisition.lastPrn,config->acquisition.falseAlarmProbability,
-            config->acquisition.cpuBudget);
-    fprintf(output, "\n[beidou_acquisition]\nenabled=%s\nfirst_prn=%u\nlast_prn=%u\n",
-            config->beidouAcquisition.enabled ? "true" : "false",
-            config->beidouAcquisition.firstPrn, config->beidouAcquisition.lastPrn);
-    fprintf(output,"\n[galileo_acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\nfft_size=%u\n",
-            config->galileoAcquisition.firstPrn,config->galileoAcquisition.lastPrn,
-            config->galileoAcquisition.falseAlarmProbability,
-            config->galileoAcquisition.fftSize);
-    fprintf(output,"\n[dsp]\ntracking_fast_carrier=%s\ntracking_square_carrier=%s\n"
-                   "tracking_xor_correlation=%s\ntracking_mixer_bits=%u\n"
-                   "gps_square_carrier=%s\ngps_xor_correlation=%s\n"
-                   "galileo_square_carrier=%s\ngalileo_xor_correlation=%s\n"
-                   "gps_fft=%s\ngalileo_fft=%s\nspectrum_fft=%s\n",
-            config->tracking.fastCarrier?"true":"false",
-            config->tracking.squareCarrier?"true":"false",
-            config->tracking.xorCorrelation?"true":"false",config->tracking.mixerBits,
-            config->acquisition.squareCarrier?"true":"false",
-            config->acquisition.xorCorrelation?"true":"false",
-            config->galileoAcquisition.squareCarrier?"true":"false",
-            config->galileoAcquisition.xorCorrelation?"true":"false",
+    fprintf(
+        output,
+        "channels=%u\ngps_reserved=%u\ngalileo_reserved=%u\nbeidou_reserved=%u\nauto_priority=%u\n",
+        config->tracking.channelCount, config->tracking.gpsChannels,
+        config->tracking.galileoChannels, config->tracking.beidouChannels,
+        config->tracking.autoPriority);
+    fprintf(output, "egnos=%s\n", config->tracking.egnosEnabled ? "true" : "false");
+    fprintf(output,
+            "\n[tracking]\nworkers=%u\ntap_count=%u\nspacing_chips=%.17g\n"
+            "galileo_spacing_slots=%.17g\ndoppler_smoothing_ms=%u\n",
+            config->tracking.workers, config->tracking.tapCount, config->tracking.spacingChips,
+            2.0 * config->tracking.galileoSpacingChips, config->tracking.dopplerSmoothingMs);
+    for (unsigned signal = 0; signal < NG_TRACKING_EGNOS_SIGNAL; ++signal) {
+        for (unsigned loop = 0; loop < NG_LOOP_COUNT; ++loop) {
+            const TNgLoopSettings settings = config->tracking.loops[signal][loop];
+            fprintf(output, "%s_%s_bandwidth_hz=%.17g\n%s_%s_gain=%.17g\n", loopSignals[signal],
+                    loopNames[loop], settings.bandwidthHz, loopSignals[signal], loopNames[loop],
+                    settings.gain);
+        }
+    }
+    fprintf(output, "gps_coherent_ms=%u\ngps_transition_checks=%u\n",
+            config->tracking.gpsCoherentMs, config->tracking.gpsTransitionChecks);
+    fprintf(output,
+            "fll_decision_updates=%u\nfll_decision_interval_ms=%u\nfll_transition_hz=%.17g\n",
+            config->tracking.fllDecisionUpdates, config->tracking.fllDecisionIntervalMs,
+            config->tracking.fllTransitionHz);
+    fprintf(output, "beidou_spacing_chips=%.17g\n", config->tracking.beidouSpacingChips);
+    fprintf(output, "egnos_spacing_chips=%.17g\ncn0_cutoff_db_hz=%.17g\n",
+            config->tracking.egnosSpacingChips, config->tracking.cn0CutoffDbHz);
+    fprintf(output, "\n[navigation]\nbroadcast_ionosphere=%s\n",
+            config->tracking.broadcastIonosphere ? "true" : "false");
+    fprintf(output, "\n[acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\ncpu_budget=%.17g\n",
+            config->acquisition.firstPrn, config->acquisition.lastPrn,
+            config->acquisition.falseAlarmProbability, config->acquisition.cpuBudget);
+    fprintf(output, "\n[beidou_acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\n",
+            config->beidouAcquisition.firstPrn, config->beidouAcquisition.lastPrn,
+            config->beidouAcquisition.falseAlarmProbability);
+    fprintf(output, "\n[galileo_acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\nfft_size=%u\n",
+            config->galileoAcquisition.firstPrn, config->galileoAcquisition.lastPrn,
+            config->galileoAcquisition.falseAlarmProbability, config->galileoAcquisition.fftSize);
+    fprintf(output,
+            "\n[dsp]\ntracking_fast_carrier=%s\ntracking_square_carrier=%s\n"
+            "tracking_xor_correlation=%s\ntracking_mixer_bits=%u\n"
+            "gps_square_carrier=%s\ngps_xor_correlation=%s\n"
+            "galileo_square_carrier=%s\ngalileo_xor_correlation=%s\n"
+            "beidou_square_carrier=%s\nbeidou_xor_correlation=%s\n"
+            "gps_fft=%s\ngalileo_fft=%s\nspectrum_fft=%s\n",
+            config->tracking.fastCarrier ? "true" : "false",
+            config->tracking.squareCarrier ? "true" : "false",
+            config->tracking.xorCorrelation ? "true" : "false", config->tracking.mixerBits,
+            config->acquisition.squareCarrier ? "true" : "false",
+            config->acquisition.xorCorrelation ? "true" : "false",
+            config->galileoAcquisition.squareCarrier ? "true" : "false",
+            config->galileoAcquisition.xorCorrelation ? "true" : "false",
+            config->beidouAcquisition.squareCarrier ? "true" : "false",
+            config->beidouAcquisition.xorCorrelation ? "true" : "false",
             SearchFftName(config->acquisition.fftMode),
             SearchFftName(config->galileoAcquisition.fftMode),
             SearchFftName(config->analysis.fftMode));

@@ -138,6 +138,7 @@ async function replay(executable, profile, capture, directory, seconds, loop, re
           return [name, {searches, active_searches, current_prns}];
         }));
       timeline.push({state: status.state, sample: status.processed_samples,
+        wall_seconds: Number(process.hrtime.bigint() - startWall) / 1e9,
         inputQueuedSamples: status.input_queued_samples, acquisition,
         gaps: status.gap_events, drops: status.known_dropped_samples, tracking, confirmed, pvt: status.pvt});
       assert(status.state !== 'error', status.message);

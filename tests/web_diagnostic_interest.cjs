@@ -14,7 +14,7 @@ const counter = (status, key) => BigInt(status.analysis[key]);
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ngene-interest-')));
   const profile = path.join(root, 'profile');
   const input = path.join(root, 'tone.cs8');
-  const iq = Buffer.alloc(400000);
+  const iq = Buffer.alloc(9600000);
   for (let n = 0; n < iq.length / 2; n++) {
     iq.writeInt8(Math.round(32 * Math.cos(2 * Math.PI * n / 10)), 2 * n);
     iq.writeInt8(Math.round(32 * Math.sin(2 * Math.PI * n / 10)), 2 * n + 1);
@@ -54,7 +54,7 @@ run_seconds=0
 idle_timeout_ms=3000
 [frontend]
 type=file
-sample_rate_hz=100000
+sample_rate_hz=2400000
 center_frequency_hz=1575420000
 signal_frequency_hz=1575420000
 [replay]
@@ -175,6 +175,16 @@ histogram_update_hz=30
     idle.forEach(status => arrays(status, 0));
     stopped(idle, 'sequence_id', 'No initial spectrum subscriber must mean no PSD production');
     stopped(idle, 'histogram_sequence', 'No initial histogram subscriber must mean no histogram production');
+
+    const wavelet = await until('first', 4, status => status.analysis.wavelet?.dbfs.length > 0,
+      'independent wavelet subscription');
+    arrays(wavelet, 4);
+    assert.equal(wavelet.analysis.wavelet.dbfs.length, 96);
+    assert(wavelet.analysis.wavelet.dbfs.every(column => column.length === 32 &&
+      column.every(Number.isFinite)));
+    assert.equal(wavelet.analysis.wavelet.sample_rate_hz, 2400000);
+    assert.equal((await request('first', 0)).analysis.wavelet, undefined);
+    stillReceiving(wavelet, await request('first', 0), 'Wavelet request leaves receiver running');
 
     await until('first', 3, status => counter(status, 'sequence_id') > 0n && counter(status, 'histogram_sequence') > 0n, 'both diagnostic producers active');
     await request('first', 0);

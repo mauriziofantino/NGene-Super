@@ -148,8 +148,9 @@ static void CalibrationWorker(void *context)
     server->calibrationResult = result;
     server->calibrationError = error;
     server->calibrationSeconds = NgMonotonicSeconds() - server->calibrationStarted;
-    if (rc == NG_OK && CalibrationCancelled(server))
+    if (rc == NG_OK && CalibrationCancelled(server)) {
         rc = NG_END;
+    }
     server->calibrationState = rc == NG_OK ? 2 : rc == NG_END ? 4 : 3;
     NgMutexUnlock(&server->commandMutex);
 }
@@ -159,11 +160,13 @@ static void CalibrationWorker(void *context)
 static int StartCalibration(TNgWebServer *server, const TNgConfig *config, uint64_t revision,
                             TNgError *error)
 {
-    if (server->calibrationState == 1)
+    if (server->calibrationState == 1) {
         return NgFail(error, "Gain calibration is already running");
+    }
     if (config->frontend == NG_FRONTEND_FILE || config->frontend == NG_FRONTEND_SIGE ||
-        !NgFrontendAvailable(config->frontend))
+        !NgFrontendAvailable(config->frontend)) {
         return NgFail(error, "Select an available SDR with adjustable gains");
+    }
     if (server->calibrationThreadStarted) {
         NgThreadJoin(server->calibrationThread);
         server->calibrationThreadStarted = 0;
@@ -246,8 +249,9 @@ static cJSON *CalibrationJson(TNgWebServer *server)
     Number(reply, "gain_min_db", result->capabilities.gainMinDb);
     Number(reply, "gain_max_db", result->capabilities.gainMaxDb);
     Number(reply, "gain_step_db", result->capabilities.gainStepDb);
-    for (index = 0; index < result->capabilities.tunerGainCount; ++index)
+    for (index = 0; index < result->capabilities.tunerGainCount; ++index) {
         cJSON_AddItemToArray(gains, cJSON_CreateNumber(result->capabilities.tunerGains[index]));
+    }
     cJSON_AddItemToObject(reply, "tuner_gains_tenths_db", gains);
     return reply;
 }
@@ -286,14 +290,15 @@ static void Counter(cJSON *object, const char *key, uint64_t value)
  */
 static int Headers(struct mg_connection *connection, int status, const char *type, size_t length)
 {
-    return mg_printf(connection,
-                     "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
-                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-                     "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src "
-                     "'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' ws://127.0.0.1:* "
-                     "ws://localhost:*; frame-ancestors 'none'; base-uri 'none'\r\n"
-                     "Connection: close\r\n\r\n",
-                     status, status < 400 ? "OK" : "Error", type, length);
+    return mg_printf(
+        connection,
+        "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+        "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+        "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src "
+        "'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' ws://127.0.0.1:* "
+        "ws://localhost:*; frame-ancestors 'none'; base-uri 'none'\r\n"
+        "Connection: close\r\n\r\n",
+        status, status < 400 ? "OK" : "Error", type, length);
 }
 
 /**
@@ -387,8 +392,10 @@ static cJSON *AnalysisConfigJson(const TNgAnalysisConfig *c)
     cJSON_AddBoolToObject(o, "spectrum_enabled", c->spectrumEnabled);
     cJSON_AddBoolToObject(o, "histogram_enabled", c->histogramEnabled);
     Number(o, "fft_size", (double)c->fftSize);
-    String(o, "fft_mode", c->fftMode == NG_SEARCH_FFT_INTEGER_PRECISE ? "integer_precise" :
-                          c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled" : "float");
+    String(o, "fft_mode",
+           c->fftMode == NG_SEARCH_FFT_INTEGER_PRECISE  ? "integer_precise"
+           : c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled"
+                                                        : "float");
     String(o, "window", NgWindowName(c->window));
     Number(o, "overlap_percent", c->overlapPercent);
     Number(o, "averages", c->averages);
@@ -436,7 +443,7 @@ static cJSON *ComponentJson(const TNgComponentStats *s)
  * Scalar metadata stays available even when arrays are omitted; never sends raw IQ.
  *
  * @param s Read-only by-value diagnostic snapshot.
- * @param mask Requested diagnostic lanes: 1 PSD, 2 histogram, 3 both.
+ * @param mask Requested diagnostic lanes: 1 PSD, 2 histogram, 4 wavelet input.
  *
  * @return New caller-owned cJSON object; release with cJSON_Delete or JsonReply.
  */
@@ -513,6 +520,24 @@ static cJSON *AnalysisJson(const TNgAnalysisSnapshot *s, unsigned mask)
     cJSON_AddItemToObject(o, "dbfs", power);
     cJSON_AddItemToObject(o, "histogram_i", hi);
     cJSON_AddItemToObject(o, "histogram_q", hq);
+    if ((mask & 4u) && s->waveletSequence) {
+        cJSON *wavelet = cJSON_AddObjectToObject(o, "wavelet");
+        Counter(wavelet, "sequence", s->waveletSequence);
+        Counter(wavelet, "epoch", s->waveletEpoch);
+        Counter(wavelet, "first_sample", s->waveletFirst);
+        Number(wavelet, "sample_rate_hz", s->sampleRateHz);
+        Number(wavelet, "first_offset", NG_WAVELET_MARGIN);
+        Number(wavelet, "last_offset", NG_WAVELET_PAIRS - 1 - NG_WAVELET_MARGIN);
+        cJSON *columns = cJSON_AddArrayToObject(wavelet, "dbfs");
+        for (size_t timeIndex = 0; timeIndex < NG_WAVELET_TIMES; ++timeIndex) {
+            cJSON *column = cJSON_CreateArray();
+            cJSON_AddItemToArray(columns, column);
+            for (size_t scaleIndex = 0; scaleIndex < NG_WAVELET_SCALES; ++scaleIndex) {
+                cJSON_AddItemToArray(column,
+                                     cJSON_CreateNumber(s->waveletDbfs[timeIndex][scaleIndex]));
+            }
+        }
+    }
     cJSON_AddItemToObject(o, "config", AnalysisConfigJson(&s->config));
     return o;
 }
@@ -579,12 +604,15 @@ static int ReadAnalysisConfig(cJSON *body, TNgAnalysisConfig *out, TNgError *err
             return NgFail(error, "Expected string: %s", key);
         }
         if (strcmp(key, "fft_mode") == 0) {
-            if (strcmp(v->valuestring, "float") == 0) out->fftMode = NG_SEARCH_FFT_FLOAT;
-            else if (strcmp(v->valuestring, "integer_precise") == 0)
+            if (strcmp(v->valuestring, "float") == 0) {
+                out->fftMode = NG_SEARCH_FFT_FLOAT;
+            } else if (strcmp(v->valuestring, "integer_precise") == 0) {
                 out->fftMode = NG_SEARCH_FFT_INTEGER_PRECISE;
-            else if (strcmp(v->valuestring, "integer_scaled") == 0)
+            } else if (strcmp(v->valuestring, "integer_scaled") == 0) {
                 out->fftMode = NG_SEARCH_FFT_INTEGER_SCALED;
-            else return NgFail(error, "Invalid analysis FFT arithmetic");
+            } else {
+                return NgFail(error, "Invalid analysis FFT arithmetic");
+            }
             continue;
         }
         if (strcmp(key, "window") == 0) {
@@ -640,19 +668,24 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
 {
     static const char *states[] = {"stopped", "starting", "running", "stopping", "error"};
     static const char *recordStates[] = {"off", "starting", "recording", "stopping"};
-    TNgControlStatus status;
+    TNgControlStatus *status = malloc(sizeof(*status));
     cJSON *object = cJSON_CreateObject();
-    TNgAnalysisSnapshot telemetry;
-    NgControlSnapshot(control, &status);
-    /* Deliberate deep copy before telemetry. Snapshot arrays are values, not borrowed pointers. */
+    if (status == NULL || object == NULL) {
+        free(status);
+        cJSON_Delete(object);
+        return NULL;
+    }
+    NgControlSnapshot(control, status);
     {
         unsigned channelIndex;
         cJSON *channels = cJSON_AddArrayToObject(object, "tracking");
-        for (channelIndex = 0; channelIndex < 64; ++channelIndex) {
+        for (channelIndex = 0; channelIndex < NG_TRACKING_EGNOS_CHANNEL; ++channelIndex) {
             unsigned tap;
-            const TNgTrackingSnapshot *t = &status.tracking[channelIndex];
+            const TNgTrackingSnapshot *t = &status->tracking[channelIndex];
             cJSON *row, *taps;
-            if (!t->channelId) continue;
+            if (!t->channelId) {
+                continue;
+            }
             row = cJSON_CreateObject();
             cJSON_AddItemToArray(channels, row);
             Number(row, "channel_id", t->channelId);
@@ -662,18 +695,22 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             cJSON_AddBoolToObject(row, "tow_valid", t->navigation.towValid);
             Number(row, "tow_seconds", t->navigation.towSeconds);
             Number(row, "transmit_time_seconds", t->navigation.transmitTimeSeconds);
-            cJSON_AddBoolToObject(row, "ephemeris_valid", t->navigation.broadcast.ephemeridesReceived);
+            cJSON_AddBoolToObject(row, "ephemeris_valid",
+                                  t->navigation.broadcast.ephemeridesReceived);
             Number(row, "broadcast_week", t->navigation.broadcast.wn);
             Number(row, "subframe_id", t->navigation.subframeId);
             Counter(row, "navigation_symbols", t->navigation.symbols);
             Counter(row, "valid_subframes", t->navigation.validSubframes);
             Counter(row, "navigation_parity_errors", t->navigation.parityErrors);
             Counter(row, "navigation_boundary_sample", t->navigation.boundarySample);
-            cJSON_AddBoolToObject(row,"cn0_valid",t->cn0Valid);
-            if(t->cn0Valid) Number(row,"cn0_db_hz",t->cn0DbHz);
-            else cJSON_AddNullToObject(row,"cn0_db_hz");
-            cJSON_AddBoolToObject(row,"main_peak_verified",t->mainPeakVerified);
-            Number(row,"code_delay_chips",t->codeDelayChips);
+            cJSON_AddBoolToObject(row, "cn0_valid", t->cn0Valid);
+            if (t->cn0Valid) {
+                Number(row, "cn0_db_hz", t->cn0DbHz);
+            } else {
+                cJSON_AddNullToObject(row, "cn0_db_hz");
+            }
+            cJSON_AddBoolToObject(row, "main_peak_verified", t->mainPeakVerified);
+            Number(row, "code_delay_chips", t->codeDelayChips);
             Number(row, "prn", t->prn);
             Number(row, "constellation", t->constellation);
             cJSON_AddBoolToObject(row, "active", t->active);
@@ -685,9 +722,10 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             Counter(row, "integrations", t->integrations);
             Number(row, "doppler_hz", t->dopplerHz);
             Number(row, "code_rate_hz", t->codeRateHz);
+            Number(row, "loop_coherent_ms", t->loopCoherentMs);
             Number(row, "dll_error", t->dllError);
             Number(row, "carrier_error", t->carrierError);
-            Number(row, "sample_rate_hz", status.actualSampleRateHz);
+            Number(row, "sample_rate_hz", status->actualSampleRateHz);
             taps = cJSON_AddArrayToObject(row, "taps");
             for (tap = 0; tap < t->tapCount; ++tap) {
                 cJSON *point = cJSON_CreateObject();
@@ -699,17 +737,22 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         }
     }
     {
-        const TNgPvtSnapshot *s = &status.pvt;
+        const TNgPvtSnapshot *s = &status->pvt;
         cJSON *p = cJSON_AddObjectToObject(object, "pvt");
         cJSON_AddBoolToObject(p, "available", s->available);
         cJSON_AddBoolToObject(p, "velocity_available", s->velocityAvailable);
-        Number(p, "satellites", s->satellites); Number(p, "gps", s->gps); Number(p, "galileo", s->galileo);
+        Number(p, "satellites", s->satellites);
+        Number(p, "gps", s->gps);
+        Number(p, "galileo", s->galileo);
         Number(p, "beidou", s->beidou);
-        Counter(p, "epoch", s->epoch); Counter(p, "sample", s->sample);
+        Counter(p, "epoch", s->epoch);
+        Counter(p, "sample", s->sample);
         Number(p, "tow_seconds", s->towSeconds);
         cJSON_AddBoolToObject(p, "dop_available", s->dopAvailable);
         if (s->dopAvailable) {
-            Number(p, "gdop", s->gdop); Number(p, "hdop", s->hdop); Number(p, "vdop", s->vdop);
+            Number(p, "gdop", s->gdop);
+            Number(p, "hdop", s->hdop);
+            Number(p, "vdop", s->vdop);
         }
         cJSON *sky = cJSON_AddArrayToObject(p, "sky");
         for (unsigned k = 0; k < s->skyCount; ++k) {
@@ -724,44 +767,62 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         if (s->available) {
             Number(p, "latitude_deg", s->latitude * 57.29577951308232);
             Number(p, "longitude_deg", s->longitude * 57.29577951308232);
-            Number(p, "height_m", s->height); Number(p, "residual_rms_m", s->residualRms);
-            Number(p, "clock_gps_m", s->clockGps); Number(p, "clock_galileo_m", s->clockGalileo);
-            if (s->beidou) Number(p, "clock_beidou_m", s->clockBeidou);
-            Number(p, "velocity_x_mps", s->velocity[0]); Number(p, "velocity_y_mps", s->velocity[1]);
-            Number(p, "velocity_z_mps", s->velocity[2]); Number(p, "clock_drift_mps", s->clockDrift);
+            Number(p, "height_m", s->height);
+            Number(p, "residual_rms_m", s->residualRms);
+            Number(p, "clock_gps_m", s->clockGps);
+            Number(p, "clock_galileo_m", s->clockGalileo);
+            if (s->beidou) {
+                Number(p, "clock_beidou_m", s->clockBeidou);
+            }
+            Number(p, "velocity_x_mps", s->velocity[0]);
+            Number(p, "velocity_y_mps", s->velocity[1]);
+            Number(p, "velocity_z_mps", s->velocity[2]);
+            Number(p, "clock_drift_mps", s->clockDrift);
         }
-        String(p, "model", "Broadcast LS; Hopfield troposphere; ionosphere uncorrected; no integrity qualification");
+        cJSON *egnos = cJSON_AddObjectToObject(p, "egnos");
+        Number(egnos, "geo_prn", s->egnosPrn);
+        Number(egnos, "valid_frames", s->egnosFrames);
+        Number(egnos, "corrected_gps", s->available ? s->egnosCorrected : 0);
+        Number(egnos, "ionosphere_gps", s->egnosIonosphereCorrected);
+        cJSON *ionosphere = cJSON_AddObjectToObject(p, "ionosphere_corrected");
+        Number(ionosphere, "gps", s->ionosphereCorrected[0]);
+        Number(ionosphere, "galileo", s->ionosphereCorrected[1]);
+        Number(ionosphere, "beidou", s->ionosphereCorrected[2]);
+        String(p, "model", "Broadcast LS, Hopfield and available broadcast ionosphere delays");
     }
-    telemetry = status.analysis;
-    cJSON_AddItemToObject(object, "analysis", AnalysisJson(&telemetry, mask));
+    cJSON_AddItemToObject(object, "analysis", AnalysisJson(&status->analysis, mask));
     {
         unsigned prn;
         cJSON *acquisition = cJSON_AddObjectToObject(object, "acquisition");
         cJSON *results = cJSON_AddArrayToObject(acquisition, "results");
-        cJSON_AddBoolToObject(acquisition, "enabled", status.acquisition.enabled);
-        cJSON_AddBoolToObject(acquisition, "searching", status.acquisition.searching);
-        Number(acquisition, "current_prn", status.acquisition.currentPrn);
-        Number(acquisition, "active_searches", status.acquisition.activeSearches);
-        Number(acquisition, "parallel_limit", status.acquisition.parallelLimit);
-        Number(acquisition, "parallel_capacity", status.acquisition.parallelCapacity);
-        Number(acquisition, "pool_active", status.acquisition.poolActive);
-        Number(acquisition, "pool_executing", status.acquisition.poolExecuting);
-        Number(acquisition, "execution_limit", status.acquisition.executionLimit);
+        cJSON_AddBoolToObject(acquisition, "enabled", status->acquisition.enabled);
+        cJSON_AddBoolToObject(acquisition, "searching", status->acquisition.searching);
+        Number(acquisition, "current_prn", status->acquisition.currentPrn);
+        Number(acquisition, "active_searches", status->acquisition.activeSearches);
+        Number(acquisition, "parallel_limit", status->acquisition.parallelLimit);
+        Number(acquisition, "parallel_capacity", status->acquisition.parallelCapacity);
+        Number(acquisition, "pool_active", status->acquisition.poolActive);
+        Number(acquisition, "pool_executing", status->acquisition.poolExecuting);
+        Number(acquisition, "execution_limit", status->acquisition.executionLimit);
         {
             cJSON *prns = cJSON_AddArrayToObject(acquisition, "current_prns");
-            for (unsigned lane = 0; lane < NG_ACQUISITION_MAX_PARALLEL; ++lane)
-                if (status.acquisition.currentPrns[lane])
-                    cJSON_AddItemToArray(prns, cJSON_CreateNumber(status.acquisition.currentPrns[lane]));
+            for (unsigned lane = 0; lane < NG_ACQUISITION_MAX_PARALLEL; ++lane) {
+                if (status->acquisition.currentPrns[lane]) {
+                    cJSON_AddItemToArray(prns,
+                                         cJSON_CreateNumber(status->acquisition.currentPrns[lane]));
+                }
+            }
         }
-        Counter(acquisition, "searches", status.acquisition.searches);
-        Counter(acquisition, "skipped_samples", status.acquisition.skippedSamples);
-        Counter(acquisition, "gaps", status.acquisition.gaps);
-        String(acquisition, "message", status.acquisition.message);
+        Counter(acquisition, "searches", status->acquisition.searches);
+        Counter(acquisition, "skipped_samples", status->acquisition.skippedSamples);
+        Counter(acquisition, "gaps", status->acquisition.gaps);
+        String(acquisition, "message", status->acquisition.message);
         for (prn = 0; prn < 32; ++prn) {
-            const TNgAcquisitionResult *found = &status.acquisition.results[prn];
+            const TNgAcquisitionResult *found = &status->acquisition.results[prn];
             cJSON *item;
-            if (found->prn == 0)
+            if (found->prn == 0) {
                 continue;
+            }
             item = cJSON_CreateObject();
             Number(item, "prn", found->prn);
             cJSON_AddBoolToObject(item, "confirmed", found->confirmed);
@@ -778,30 +839,34 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         unsigned prn;
         cJSON *acquisition = cJSON_AddObjectToObject(object, "galileo_acquisition");
         cJSON *results = cJSON_AddArrayToObject(acquisition, "results");
-        cJSON_AddBoolToObject(acquisition, "enabled", status.galileoAcquisition.enabled);
-        cJSON_AddBoolToObject(acquisition, "searching", status.galileoAcquisition.searching);
-        Number(acquisition, "current_prn", status.galileoAcquisition.currentPrn);
-        Number(acquisition, "active_searches", status.galileoAcquisition.activeSearches);
-        Number(acquisition, "parallel_limit", status.galileoAcquisition.parallelLimit);
-        Number(acquisition, "parallel_capacity", status.galileoAcquisition.parallelCapacity);
-        Number(acquisition, "pool_active", status.galileoAcquisition.poolActive);
-        Number(acquisition, "pool_executing", status.galileoAcquisition.poolExecuting);
-        Number(acquisition, "execution_limit", status.galileoAcquisition.executionLimit);
+        cJSON_AddBoolToObject(acquisition, "enabled", status->galileoAcquisition.enabled);
+        cJSON_AddBoolToObject(acquisition, "searching", status->galileoAcquisition.searching);
+        Number(acquisition, "current_prn", status->galileoAcquisition.currentPrn);
+        Number(acquisition, "active_searches", status->galileoAcquisition.activeSearches);
+        Number(acquisition, "parallel_limit", status->galileoAcquisition.parallelLimit);
+        Number(acquisition, "parallel_capacity", status->galileoAcquisition.parallelCapacity);
+        Number(acquisition, "pool_active", status->galileoAcquisition.poolActive);
+        Number(acquisition, "pool_executing", status->galileoAcquisition.poolExecuting);
+        Number(acquisition, "execution_limit", status->galileoAcquisition.executionLimit);
         {
             cJSON *prns = cJSON_AddArrayToObject(acquisition, "current_prns");
-            for (unsigned lane = 0; lane < NG_ACQUISITION_MAX_PARALLEL; ++lane)
-                if (status.galileoAcquisition.currentPrns[lane])
-                    cJSON_AddItemToArray(prns, cJSON_CreateNumber(status.galileoAcquisition.currentPrns[lane]));
+            for (unsigned lane = 0; lane < NG_ACQUISITION_MAX_PARALLEL; ++lane) {
+                if (status->galileoAcquisition.currentPrns[lane]) {
+                    cJSON_AddItemToArray(
+                        prns, cJSON_CreateNumber(status->galileoAcquisition.currentPrns[lane]));
+                }
+            }
         }
-        Counter(acquisition, "searches", status.galileoAcquisition.searches);
-        Counter(acquisition, "skipped_samples", status.galileoAcquisition.skippedSamples);
-        Counter(acquisition, "gaps", status.galileoAcquisition.gaps);
-        String(acquisition, "message", status.galileoAcquisition.message);
+        Counter(acquisition, "searches", status->galileoAcquisition.searches);
+        Counter(acquisition, "skipped_samples", status->galileoAcquisition.skippedSamples);
+        Counter(acquisition, "gaps", status->galileoAcquisition.gaps);
+        String(acquisition, "message", status->galileoAcquisition.message);
         for (prn = 0; prn < 32; ++prn) {
-            const TNgAcquisitionResult *found = &status.galileoAcquisition.results[prn];
+            const TNgAcquisitionResult *found = &status->galileoAcquisition.results[prn];
             cJSON *item;
-            if (found->prn == 0)
+            if (found->prn == 0) {
                 continue;
+            }
             item = cJSON_CreateObject();
             Number(item, "prn", found->prn);
             cJSON_AddBoolToObject(item, "confirmed", found->confirmed);
@@ -815,7 +880,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         }
     }
     {
-        const TNgAcquisitionSnapshot *snapshot = &status.beidouAcquisition;
+        const TNgAcquisitionSnapshot *snapshot = &status->beidouAcquisition;
         cJSON *acquisition = cJSON_AddObjectToObject(object, "beidou_acquisition");
         cJSON *results = cJSON_AddArrayToObject(acquisition, "results");
         cJSON *prns = cJSON_AddArrayToObject(acquisition, "current_prns");
@@ -827,13 +892,16 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         Counter(acquisition, "skipped_samples", snapshot->skippedSamples);
         Counter(acquisition, "gaps", snapshot->gaps);
         String(acquisition, "message", snapshot->message);
-        for (unsigned lane = 0; lane < NG_ACQUISITION_MAX_PARALLEL; ++lane)
-            if (snapshot->currentPrns[lane])
+        for (unsigned lane = 0; lane < NG_ACQUISITION_MAX_PARALLEL; ++lane) {
+            if (snapshot->currentPrns[lane]) {
                 cJSON_AddItemToArray(prns, cJSON_CreateNumber(snapshot->currentPrns[lane]));
+            }
+        }
         for (unsigned prn = 0; prn < NG_SATELLITE_MAX_PRN; ++prn) {
-            const TNgAcquisitionResult *found = &status.beidouResults[prn];
-            if (!found->prn)
+            const TNgAcquisitionResult *found = &status->beidouResults[prn];
+            if (!found->prn) {
                 continue;
+            }
             cJSON *item = cJSON_CreateObject();
             Number(item, "prn", found->prn);
             cJSON_AddBoolToObject(item, "confirmed", found->confirmed);
@@ -846,67 +914,68 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             cJSON_AddItemToArray(results, item);
         }
     }
-    Number(object, "hardware_frequency_hz", (double)status.hardwareFrequencyHz);
-    Number(object, "signal_frequency_hz", (double)status.signalFrequencyHz);
-    Number(object, "digital_if_hz", (double)status.digitalIfHz);
-    Number(object, "actual_sample_rate_hz", status.actualSampleRateHz);
-    String(object, "sample_format", NgSampleFormatName(status.sampleFormat));
-    String(object, "native_format", NgSampleFormatName(status.nativeFormat));
-    Number(object, "adc_bits", status.adcBits);
+    Number(object, "hardware_frequency_hz", (double)status->hardwareFrequencyHz);
+    Number(object, "signal_frequency_hz", (double)status->signalFrequencyHz);
+    Number(object, "digital_if_hz", (double)status->digitalIfHz);
+    Number(object, "actual_sample_rate_hz", status->actualSampleRateHz);
+    String(object, "sample_format", NgSampleFormatName(status->sampleFormat));
+    String(object, "native_format", NgSampleFormatName(status->nativeFormat));
+    Number(object, "adc_bits", status->adcBits);
     String(object, "sample_rate_basis", "device_reported_nominal");
-    String(object, "state", states[status.state]);
-    String(object, "recording_state", recordStates[status.recordingState]);
-    String(object, "message", status.message);
-    String(object, "recording_name", status.recordingName);
-    String(object, "output_directory", status.outputDirectory);
-    Counter(object, "revision", status.revision);
-    Counter(object, "active_revision", status.activeRevision);
-    Counter(object, "run_id", status.runId);
-    Counter(object, "command_id", status.commandId);
-    Counter(object, "completed_command_id", status.completedCommandId);
-    cJSON_AddBoolToObject(object, "command_ok", status.commandOk);
-    Number(object, "wall_seconds", status.receiver.wallSeconds);
-    Number(object, "actual_bandwidth_hz", status.actualBandwidthHz);
-    Counter(object, "received_samples", status.receiver.frontend.receivedSamples);
-    Counter(object, "processed_samples", status.receiver.processedSamples);
-    Counter(object, "windows", status.receiver.windows);
-    Counter(object, "gap_events", status.receiver.gapEvents);
-    Counter(object, "known_dropped_samples", status.receiver.frontend.droppedSamples);
-    Counter(object, "input_queued_samples", status.receiver.frontend.queuedSamples);
-    Counter(object, "input_discarded_on_stop", status.receiver.frontend.discardedOnStop);
-    Counter(object, "ring_high_water", status.receiver.ringHighWater);
-    cJSON_AddBoolToObject(object, "ingress_available", status.receiver.frontend.ingressAvailable);
-    Counter(object, "ingress_capacity_blocks", status.receiver.frontend.ingress.capacityBlocks);
-    Counter(object, "ingress_block_samples", status.receiver.frontend.ingress.blockSamples);
-    Counter(object, "ingress_used_blocks", status.receiver.frontend.ingress.usedBlocks);
-    Counter(object, "ingress_high_water_blocks", status.receiver.frontend.ingress.highWaterBlocks);
-    Counter(object, "ingress_accepted_samples", status.receiver.frontend.ingress.acceptedSamples);
-    Counter(object, "ingress_consumed_samples", status.receiver.frontend.ingress.consumedSamples);
-    Counter(object, "ingress_overflow_events", status.receiver.frontend.ingress.overflowEvents);
-    Number(object, "ingress_occupancy_percent", status.receiver.frontend.ingress.occupancyPercent);
-    Number(object, "ingress_available_ms", status.receiver.frontend.ingress.availableMs);
-    Counter(object, "transport_errors", status.receiver.frontend.transportErrors);
+    String(object, "state", states[status->state]);
+    String(object, "recording_state", recordStates[status->recordingState]);
+    String(object, "message", status->message);
+    String(object, "recording_name", status->recordingName);
+    String(object, "output_directory", status->outputDirectory);
+    Counter(object, "revision", status->revision);
+    Counter(object, "active_revision", status->activeRevision);
+    Counter(object, "run_id", status->runId);
+    Counter(object, "command_id", status->commandId);
+    Counter(object, "completed_command_id", status->completedCommandId);
+    cJSON_AddBoolToObject(object, "command_ok", status->commandOk);
+    Number(object, "wall_seconds", status->receiver.wallSeconds);
+    Number(object, "actual_bandwidth_hz", status->actualBandwidthHz);
+    Counter(object, "received_samples", status->receiver.frontend.receivedSamples);
+    Counter(object, "processed_samples", status->receiver.processedSamples);
+    Counter(object, "windows", status->receiver.windows);
+    Counter(object, "gap_events", status->receiver.gapEvents);
+    Counter(object, "known_dropped_samples", status->receiver.frontend.droppedSamples);
+    Counter(object, "input_queued_samples", status->receiver.frontend.queuedSamples);
+    Counter(object, "input_discarded_on_stop", status->receiver.frontend.discardedOnStop);
+    Counter(object, "ring_high_water", status->receiver.ringHighWater);
+    cJSON_AddBoolToObject(object, "ingress_available", status->receiver.frontend.ingressAvailable);
+    Counter(object, "ingress_capacity_blocks", status->receiver.frontend.ingress.capacityBlocks);
+    Counter(object, "ingress_block_samples", status->receiver.frontend.ingress.blockSamples);
+    Counter(object, "ingress_used_blocks", status->receiver.frontend.ingress.usedBlocks);
+    Counter(object, "ingress_high_water_blocks", status->receiver.frontend.ingress.highWaterBlocks);
+    Counter(object, "ingress_accepted_samples", status->receiver.frontend.ingress.acceptedSamples);
+    Counter(object, "ingress_consumed_samples", status->receiver.frontend.ingress.consumedSamples);
+    Counter(object, "ingress_overflow_events", status->receiver.frontend.ingress.overflowEvents);
+    Number(object, "ingress_occupancy_percent", status->receiver.frontend.ingress.occupancyPercent);
+    Number(object, "ingress_available_ms", status->receiver.frontend.ingress.availableMs);
+    Counter(object, "transport_errors", status->receiver.frontend.transportErrors);
     String(object, "hardware_loss_state",
-           status.receiver.frontend.hardwareLossState == NG_DIAGNOSTIC_VALID   ? "valid"
-           : status.receiver.frontend.hardwareLossState == NG_DIAGNOSTIC_ERROR ? "error"
-           : status.receiver.frontend.hardwareLossState == NG_DIAGNOSTIC_UNAVAILABLE
+           status->receiver.frontend.hardwareLossState == NG_DIAGNOSTIC_VALID   ? "valid"
+           : status->receiver.frontend.hardwareLossState == NG_DIAGNOSTIC_ERROR ? "error"
+           : status->receiver.frontend.hardwareLossState == NG_DIAGNOSTIC_UNAVAILABLE
                ? "unavailable"
                : "unsupported");
     cJSON_AddNullToObject(object, "hardware_lost_samples");
     String(object, "device_continuity_state",
-           status.receiver.frontend.deviceContinuityState == NG_DIAGNOSTIC_VALID ? "valid"
-                                                                                 : "unsupported");
-    if (status.receiver.frontend.deviceContinuityState == NG_DIAGNOSTIC_VALID) {
-        Counter(object, "device_gap_events", status.receiver.frontend.deviceGapEvents);
-        Counter(object, "device_missing_samples", status.receiver.frontend.deviceMissingSamples);
+           status->receiver.frontend.deviceContinuityState == NG_DIAGNOSTIC_VALID ? "valid"
+                                                                                  : "unsupported");
+    if (status->receiver.frontend.deviceContinuityState == NG_DIAGNOSTIC_VALID) {
+        Counter(object, "device_gap_events", status->receiver.frontend.deviceGapEvents);
+        Counter(object, "device_missing_samples", status->receiver.frontend.deviceMissingSamples);
     } else {
         cJSON_AddNullToObject(object, "device_gap_events");
         cJSON_AddNullToObject(object, "device_missing_samples");
     }
-    Counter(object, "written_samples", status.totalWrittenSamples);
-    Counter(object, "session_written_samples", status.recording.samples);
-    Counter(object, "recording_queued_samples", status.recording.queuedSamples);
-    Counter(object, "recording_segments", status.recording.segments);
+    Counter(object, "written_samples", status->totalWrittenSamples);
+    Counter(object, "session_written_samples", status->recording.samples);
+    Counter(object, "recording_queued_samples", status->recording.queuedSamples);
+    Counter(object, "recording_segments", status->recording.segments);
+    free(status);
     return object;
 }
 
@@ -922,12 +991,13 @@ static cJSON *SearchSpaceJson(TNgControl *control, unsigned prn, int galileo, in
         cJSON_Delete(object);
         return NULL;
     }
-    if (beidou)
+    if (beidou) {
         NgControlBeidouSearchSpace(control, prn, space);
-    else if (galileo)
+    } else if (galileo) {
         NgControlGalileoSearchSpace(control, prn, space);
-    else
+    } else {
         NgControlAcquisitionSearchSpace(control, prn, space);
+    }
     cJSON_AddBoolToObject(object, "valid", space->valid);
     if (!space->valid) {
         free(space);
@@ -952,9 +1022,13 @@ static cJSON *SearchSpaceJson(TNgControl *control, unsigned prn, int galileo, in
     for (row = 0; row < space->dopplerBins; ++row) {
         unsigned column;
         cJSON *values = cJSON_CreateArray();
-        cJSON_AddItemToArray(frequencies, cJSON_CreateNumber(beidou ? -5000 + row * 50.0 : galileo ? -5000 + row * 87.0 : row == 15 ? 5000 : -5000 + row * 667.0));
-        for (column = 0; column < NG_ACQUISITION_CODE_BINS; ++column)
+        cJSON_AddItemToArray(frequencies, cJSON_CreateNumber(beidou      ? -5000 + row * 50.0
+                                                             : galileo   ? -5000 + row * 87.0
+                                                             : row == 15 ? 5000
+                                                                         : -5000 + row * 667.0));
+        for (column = 0; column < NG_ACQUISITION_CODE_BINS; ++column) {
             cJSON_AddItemToArray(values, cJSON_CreateNumber(space->power[row][column]));
+        }
         cJSON_AddItemToArray(power, values);
     }
     free(space);
@@ -1091,7 +1165,7 @@ static int FileNameValid(const char *name)
  *
  * @return Nonzero if active, zero if closed.
  */
-static int FileActive(const TNgControlStatus *status, const char *name)
+static int FileActive(const TNgControlLifecycle *status, const char *name)
 {
     size_t n = strlen(status->recordingName);
     if (status->recordingState == NG_REC_STARTING) {
@@ -1106,7 +1180,7 @@ typedef struct {
     /** Request-owned JSON file array; no live file handle is retained. */
     cJSON *files;
     /** Owned copied lifecycle snapshot protected by the controller mutex. */
-    TNgControlStatus status;
+    TNgControlLifecycle status;
     /** Number of file entries added to the bounded response. */
     size_t count;
     /** Nonzero when the directory listing exceeded response capacity. */
@@ -1155,14 +1229,14 @@ static int FileInUse(TNgWebServer *server, const char *full, int includeReaders)
     TNgControl *controllers[1] = {server->control};
     size_t index;
     for (index = 0; index < 1; ++index) {
-        TNgControlStatus status;
+        TNgControlLifecycle status;
         TNgConfig config = {0};
         uint64_t revision;
         char directory[512];
         char candidate[512];
         const char *name = full;
         const char *cursor;
-        NgControlSnapshot(controllers[index], &status);
+        NgControlReadLifecycle(controllers[index], &status);
         for (cursor = full; *cursor != '\0'; ++cursor) {
             if (*cursor == '/' || *cursor == '\\') {
                 name = cursor + 1;
@@ -1309,14 +1383,14 @@ static void AddPickerEntry(void *context, const char *name, uint64_t bytes, int 
 static int PickerBrowse(TNgWebServer *server, struct mg_connection *connection, cJSON *body)
 {
     TNgPickerList list = {0};
-    TNgControlStatus status;
+    TNgControlLifecycle status;
     cJSON *requested = cJSON_GetObjectItemCaseSensitive(body, "path");
     cJSON *filter = cJSON_GetObjectItemCaseSensitive(body, "filter");
     cJSON *reply;
     char parent[512] = "";
     const char *path;
     list.server = server;
-    NgControlSnapshot(server->control, &status);
+    NgControlReadLifecycle(server->control, &status);
     if (requested != NULL && cJSON_IsString(requested) == 0) {
         return Failure(connection, 400, "Expected a receiver-side directory path");
     }
@@ -1387,7 +1461,7 @@ static int PickerInspect(TNgWebServer *server, TNgControl *control,
     cJSON *reply;
     TNgConfig config = {0};
     TNgCaptureMetadata metadata = {0};
-    TNgControlStatus status;
+    TNgControlLifecycle status;
     TNgError error = {{0}};
     uint64_t revision;
     char full[512];
@@ -1396,7 +1470,7 @@ static int PickerInspect(TNgWebServer *server, TNgControl *control,
         NgFileAbsolute(selected->valuestring, full, sizeof(full)) != 0) {
         return Failure(connection, 400, "Select an existing regular file on the receiver computer");
     }
-    NgControlSnapshot(control, &status);
+    NgControlReadLifecycle(control, &status);
     if ((status.state != NG_STOPPED && status.state != NG_FAILED) ||
         FileInUse(server, full, 0) != 0) {
         return Failure(connection, 409,
@@ -1497,7 +1571,8 @@ static int Handle(struct mg_connection *connection, void *context)
             return 200;
         }
         if (strcmp(path, "/acquisition-search-space.js") == 0) {
-            Headers(connection, 200, "text/javascript; charset=utf-8", ngAcquisitionSearchSpaceJsLength);
+            Headers(connection, 200, "text/javascript; charset=utf-8",
+                    ngAcquisitionSearchSpaceJsLength);
             mg_write(connection, ngAcquisitionSearchSpaceJs, ngAcquisitionSearchSpaceJsLength);
             return 200;
         }
@@ -1506,8 +1581,9 @@ static int Handle(struct mg_connection *connection, void *context)
             mg_write(connection, ngFrequencyUnitsJs, ngFrequencyUnitsJsLength);
             return 200;
         }
-        if (strcmp(path, "/api/v1/module-schema") == 0)
+        if (strcmp(path, "/api/v1/module-schema") == 0) {
             return JsonReply(connection, 200, cJSON_Duplicate(server->moduleSchema, 1));
+        }
         if (strcmp(path, "/style.css") == 0) {
             Headers(connection, 200, "text/css; charset=utf-8", ngStyleCssLength);
             mg_write(connection, ngStyleCss, ngStyleCssLength);
@@ -1547,19 +1623,26 @@ static int Handle(struct mg_connection *connection, void *context)
             int galileo, beidou;
             char *end;
             unsigned long prn;
-            if (query == NULL || mg_get_var(query, strlen(query), "prn", value, sizeof(value)) <= 0)
+            if (query == NULL ||
+                mg_get_var(query, strlen(query), "prn", value, sizeof(value)) <= 0) {
                 return Failure(connection, 400, "Expected GPS PRN 1..32");
+            }
             prn = strtoul(value, &end, 10);
-            if (mg_get_var(query, strlen(query), "signal", signal, sizeof(signal)) < 0)
+            if (mg_get_var(query, strlen(query), "signal", signal, sizeof(signal)) < 0) {
                 snprintf(signal, sizeof(signal), "gps");
+            }
             if (strcmp(signal, "gps") != 0 && strcmp(signal, "galileo") != 0 &&
-                strcmp(signal, "beidou") != 0)
+                strcmp(signal, "beidou") != 0) {
                 return Failure(connection, 400, "Expected signal gps, galileo or beidou");
+            }
             galileo = strcmp(signal, "galileo") == 0;
             beidou = strcmp(signal, "beidou") == 0;
-            if (*end != 0 || prn < 1 || prn > (beidou ? NG_SATELLITE_MAX_PRN : 32u))
-                return Failure(connection, 400, beidou ? "Expected BeiDou PRN 1..63" : "Expected PRN 1..32");
-            return JsonReply(connection, 200, SearchSpaceJson(control, (unsigned)prn, galileo, beidou));
+            if (*end != 0 || prn < 1 || prn > (beidou ? NG_SATELLITE_MAX_PRN : 32u)) {
+                return Failure(connection, 400,
+                               beidou ? "Expected BeiDou PRN 1..63" : "Expected PRN 1..32");
+            }
+            return JsonReply(connection, 200,
+                             SearchSpaceJson(control, (unsigned)prn, galileo, beidou));
         }
         if (strcmp(path, "/api/v1/frontend/calibrate") == 0) {
             NgMutexLock(&server->commandMutex);
@@ -1577,7 +1660,7 @@ static int Handle(struct mg_connection *connection, void *context)
             TNgFileList list;
             memset(&list, 0, sizeof(list));
             list.files = cJSON_CreateArray();
-            NgControlSnapshot(control, &list.status);
+            NgControlReadLifecycle(control, &list.status);
             if (NgDirectoryFiles(list.status.outputDirectory, AddFile, &list) != 0) {
                 cJSON_Delete(list.files);
                 return Failure(connection, 500, "Cannot read capture directory");
@@ -1590,7 +1673,7 @@ static int Handle(struct mg_connection *connection, void *context)
             return JsonReply(connection, 200, reply);
         }
         if (strncmp(path, "/api/v1/files/", 14) == 0) {
-            TNgControlStatus status;
+            TNgControlLifecycle status;
             char full[1024];
             char extra[512];
             uint64_t bytes;
@@ -1598,7 +1681,7 @@ static int Handle(struct mg_connection *connection, void *context)
             if (FileNameValid(name) == 0) {
                 return Failure(connection, 400, "Invalid recording filename");
             }
-            NgControlSnapshot(control, &status);
+            NgControlReadLifecycle(control, &status);
             if (FileActive(&status, name) != 0) {
                 return Failure(connection, 409, "Stop recording before downloading its files");
             }
@@ -1671,7 +1754,8 @@ static int Handle(struct mg_connection *connection, void *context)
     }
     if (strcmp(path, "/api/v1/channels/observe") == 0) {
         cJSON *id = cJSON_GetObjectItemCaseSensitive(body, "channel_id");
-        if (!cJSON_IsNumber(id) || id->valuedouble < 0 || id->valuedouble > 64 ||
+        if (!cJSON_IsNumber(id) || id->valuedouble < 0 ||
+            id->valuedouble > NG_TRACKING_EGNOS_CHANNEL ||
             id->valuedouble != (double)id->valueint) {
             code = Failure(connection, 400, "Expected channel_id 0..64");
         } else {
@@ -1686,20 +1770,21 @@ static int Handle(struct mg_connection *connection, void *context)
         if (!cJSON_IsString(job) || strcmp(job->valuestring, id) != 0) {
             code = Failure(connection, 409, "Calibration job changed; refresh its status");
         } else {
-            if (server->calibrationState == 1)
+            if (server->calibrationState == 1) {
                 NgAtomicSet(&server->calibrationCancel, 1);
+            }
             code = JsonReply(connection, 202, CalibrationJson(server));
         }
         NgMutexUnlock(&server->commandMutex);
     } else if (strcmp(path, "/api/v1/frontend/calibrate") == 0) {
-        TNgControlStatus status;
+        TNgControlLifecycle status;
         TNgConfig config = {0};
         TNgError error = {{0}};
         cJSON *ini = cJSON_GetObjectItemCaseSensitive(body, "ini");
         uint64_t revision;
         FILE *input = NULL;
         NgMutexLock(&server->commandMutex);
-        NgControlSnapshot(control, &status);
+        NgControlReadLifecycle(control, &status);
         if (!cJSON_IsString(ini) || !ParseRevision(body, &revision)) {
             code = Failure(connection, 400, "Expected source profile and revision");
         } else if (server->calibrationState == 1) {
@@ -1715,13 +1800,16 @@ static int Handle(struct mg_connection *connection, void *context)
             int result = NG_ERROR;
             if (fwrite(ini->valuestring, 1, strlen(ini->valuestring), input) ==
                     strlen(ini->valuestring) &&
-                fseek(input, 0, SEEK_SET) == 0)
+                fseek(input, 0, SEEK_SET) == 0) {
                 result = NgConfigRead(input, &config, &error);
+            }
             fclose(input);
-            if (result == NG_OK)
+            if (result == NG_OK) {
                 result = NgControlValidate(&config, &error);
-            if (result == NG_OK)
+            }
+            if (result == NG_OK) {
                 result = StartCalibration(server, &config, revision, &error);
+            }
             if (result != NG_OK) {
                 code = Failure(connection, 400,
                                error.message[0] ? error.message : "SDR calibration failed");
@@ -1731,14 +1819,14 @@ static int Handle(struct mg_connection *connection, void *context)
         }
         NgMutexUnlock(&server->commandMutex);
     } else if (strcmp(path, "/api/v1/frontend/capabilities") == 0) {
-        TNgControlStatus status;
+        TNgControlLifecycle status;
         TNgConfig config = {0};
         TNgFrontendCaps caps = {0};
         TNgError error = {{0}};
         cJSON *ini = cJSON_GetObjectItemCaseSensitive(body, "ini");
         FILE *input = NULL;
         NgMutexLock(&server->commandMutex);
-        NgControlSnapshot(control, &status);
+        NgControlReadLifecycle(control, &status);
         if (server->calibrationState == 1) {
             code = Failure(connection, 409,
                            "Wait for gain calibration or cancel it before querying device limits");
@@ -1797,12 +1885,12 @@ static int Handle(struct mg_connection *connection, void *context)
         if (cJSON_IsString(name) == 0 || ParseRevision(body, &revision) == 0) {
             code = Failure(connection, 400, "Expected name and revision strings");
         } else {
-            TNgControlStatus status;
+            TNgControlLifecycle status;
             char candidate[1024];
             char absolute[512];
             int result;
             NgMutexLock(&server->commandMutex);
-            NgControlSnapshot(control, &status);
+            NgControlReadLifecycle(control, &status);
             (void)snprintf(candidate, sizeof(candidate), "%s/%s", status.outputDirectory,
                            name->valuestring);
             if (FileNameValid(name->valuestring) != 0 &&
@@ -1875,13 +1963,14 @@ static int Handle(struct mg_connection *connection, void *context)
             } else {
                 NgMutexLock(&server->commandMutex);
                 if (server->calibrationState == 1 ||
-                    NgControlConfigure(control, &config, revision, &error) != NG_OK)
+                    NgControlConfigure(control, &config, revision, &error) != NG_OK) {
                     code = Failure(connection, 409,
                                    server->calibrationState == 1
                                        ? "Cancel gain calibration before applying a profile"
                                        : error.message);
-                else
+                } else {
                     code = ConfigReply(control, connection);
+                }
                 NgMutexUnlock(&server->commandMutex);
             }
         }
@@ -1928,7 +2017,7 @@ static int Handle(struct mg_connection *connection, void *context)
 struct TNgWebSession {
     /** Monotonic time of the most recent response on this connection. */
     double lastReply;
-    /** Independent PSD/histogram request bits for this client. */
+    /** Independent PSD, histogram and wavelet request bits for this client. */
     unsigned mask;
     /** Next live session; protected by the server JSON mutex. */
     TNgWebSession *next;
@@ -1938,19 +2027,19 @@ struct TNgWebSession {
 static void UpdateDiagnosticInterest(TNgWebServer *server, double now)
 {
     TNgWebSession *session;
-    double until[2] = {0, 0};
+    double until[3] = {0};
     unsigned kind;
     for (session = server->sessions; session != NULL; session = session->next) {
         double expires = session->lastReply + 2.0;
         if (expires > now) {
-            for (kind = 0; kind < 2; ++kind) {
+            for (kind = 0; kind < 3; ++kind) {
                 if ((session->mask & (1u << kind)) != 0 && expires > until[kind]) {
                     until[kind] = expires;
                 }
             }
         }
     }
-    for (kind = 0; kind < 2; ++kind) {
+    for (kind = 0; kind < 3; ++kind) {
         NgControlDiagnosticInterestUntil(server->control, 1u << kind, until[kind]);
     }
 }
@@ -2064,7 +2153,7 @@ static int WsData(struct mg_connection *connection, int bits, char *data, size_t
         return 0;
     }
     if (((bits) & (128)) == 0 || (length != 6 && length != 8) || memcmp(data, "status", 6) != 0 ||
-        (length == 8 && (data[6] != ':' || data[7] < '0' || data[7] > '3'))) {
+        (length == 8 && (data[6] != ':' || data[7] < '0' || data[7] > '7'))) {
         return 0;
     }
     mask = length == 8 ? (unsigned)(data[7] - '0') : 3u;
@@ -2161,9 +2250,10 @@ static cJSON *LoadModuleSchema(TNgError *error)
         text[count] = '\0';
         schema = cJSON_ParseWithOpts(text, NULL, 1);
         free(text);
-    } else
+    } else {
         schema = cJSON_ParseWithLength((const char *)ngModuleParametersJson,
                                        ngModuleParametersJsonLength);
+    }
     if (!schema || !cJSON_IsObject(schema) ||
         cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(schema, "version")) != 1 ||
         !cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(schema, "modules")) ||
@@ -2257,8 +2347,9 @@ int NgWebRun(const TNgConfig *config, unsigned port, const char *outputDirectory
     NgAtomicSet(&server.quit, 1);
     NgAtomicSet(&server.calibrationCancel, 1);
     mg_stop(server.http);
-    if (server.calibrationThreadStarted)
+    if (server.calibrationThreadStarted) {
         NgThreadJoin(server.calibrationThread);
+    }
     cJSON_Delete(server.moduleSchema);
     NgControlDestroy(server.control);
     mg_exit_library();

@@ -26,58 +26,10 @@ const UNAVAILABLE = 'Unavailable';
 const CONSTELLATIONS = {
   1: {name: 'GPS', prefix: 'G', colour: '#69c6f4', acquisition: 'acquisition'},
   2: {name: 'Galileo', prefix: 'E', colour: '#f4bc68', acquisition: 'galileo_acquisition'},
-  3: {name: 'BeiDou B1C', prefix: 'C', colour: '#c8a4ff', acquisition: 'beidou_acquisition'}
+  3: {name: 'BeiDou B1C', prefix: 'C', colour: '#c8a4ff', acquisition: 'beidou_acquisition'},
+  4: {name: 'EGNOS L1', prefix: 'S', colour: '#64d9a2'}
 };
-const previewButton = '<button type="button" data-beidou-preview aria-pressed="false">Preview BeiDou B1C</button>';
-const previewNotice = '<p class="workspace-callout" data-beidou-preview-notice role="status" hidden>BeiDou B1C preview · Synthetic telemetry. Receiver controls still apply to the live session.</p>';
 const beidouAvailability = '<p class="muted" data-beidou-availability hidden>Live BeiDou B1C unavailable in this receiver build.</p>';
-
-/** Presentation fixture. It never enters receiver telemetry or sends observation requests. */
-function createBeidouPreview() {
-  const epoch = '1', sample = '8000000';
-  const beidouSky = [
-    {prn: 24, azimuth_deg: 20, elevation_deg: 58},
-    {prn: 33, azimuth_deg: 106, elevation_deg: 39},
-    {prn: 61, azimuth_deg: 210, elevation_deg: 50},
-    {prn: 63, azimuth_deg: 301, elevation_deg: 27}
-  ].map(sat => ({...sat, constellation: 3, used: true}));
-  const tracking = [12, 44, 35, ...beidouSky.map(sat => sat.prn)].map((prn, index) => {
-    const active = index > 0, decoded = index > 1;
-    return {
-      channel_id: index + 1, constellation: 3, reservation: 0, prn, active,
-      state: active ? 2 : 1, pll: decoded, cn0_valid: active, cn0_db_hz: 36 + index,
-      doppler_hz: 1200 - 220 * index, code_rate_hz: 1023000.5, code_delay_chips: 0,
-      main_peak_verified: decoded, epoch, end_sample: sample, first_sample: '7920000',
-      tracking_start_sample: '7500000',
-      integrations: active ? '1' : '0', sample_rate_hz: 8000000, bit_synchronized: decoded,
-      navigation_symbols: decoded ? '1800' : '0', valid_subframes: decoded ? '3' : '0',
-      tow_valid: decoded, tow_seconds: 12340, ephemeris_valid: index > 2, subframe_id: decoded ? 3 : 0,
-      taps: active ? [{offset_chips: -0.25, i: 0.8, q: 0.4}, {offset_chips: 0, i: 2.0, q: 0.6},
-        {offset_chips: 0.25, i: 0.9, q: 0.3}] : []
-    };
-  });
-  const otherSky = [
-    {prn: 12, constellation: 1, azimuth_deg: 55, elevation_deg: 35, used: true},
-    {prn: 24, constellation: 2, azimuth_deg: 153, elevation_deg: 66, used: true}
-  ];
-  const sky = [...beidouSky, ...otherSky];
-  return {
-    preview: true, state: 'running', run_id: 'beidou-preview',
-    tracking: [...tracking, ...otherSky.map(({prn, constellation}, index) => ({
-      ...tracking[3], channel_id: tracking.length + index + 1, prn, constellation
-    }))],
-    beidou_acquisition: {results: tracking.map(({prn, doppler_hz}) => ({
-      prn, doppler_hz, epoch, confirmed: true, code_phase_chips: 190.125, successes: 3
-    }))},
-    pvt: {available: true, satellites: sky.length, gps: 1, galileo: 1, beidou: beidouSky.length,
-      latitude_deg: 45.07, longitude_deg: 7.69, height_m: 250, residual_rms_m: 1.8,
-      tow_seconds: 12354.08, clock_gps_m: 30.2, clock_galileo_m: 33.5, clock_beidou_m: 27.6,
-      epoch, sample, sky,
-      dop_available: true, gdop: 3.4, hdop: 1.6, vdop: 2.7,
-      model: 'Synthetic GPS, Galileo and BeiDou solution for interface testing.'}
-  };
-}
-
 
 const badge = (text = 'Module unavailable') => `<span class="badge workspace-label">${text}</span>`;
 const field = (name, placeholder = UNAVAILABLE) => `<span data-workspace-field="${name}">${placeholder}</span>`;
@@ -104,17 +56,17 @@ function journeyMarkup() {
 }
 
 function trackingMarkup() {
-  return heading('GNSS / RECEIVER', 'Channels', 'One receiver pool: reserved slots and first-confirmed assignments share the same channel state machine.', settingsButton('receiver', 'Channel allocation') + previewButton) + previewNotice + beidouAvailability +
+  return heading('GNSS / RECEIVER', 'Channels', 'One receiver pool: reserved slots and first-confirmed assignments share the same channel state machine.', settingsButton('receiver', 'Channel allocation')) + beidouAvailability +
     '<section class="card tracking-panel" data-channel-overview><div data-tracking-table></div><p>Select a channel to open its satellite page.</p></section>' +
     '<section data-satellite-view hidden><div class="card tracking-panel"><button type="button" data-channel-back>Back to channels</button><h2 data-satellite-title>Satellite</h2><p data-satellite-stages></p><div class="caf-controls"><label>Channel <select data-tracking-channel aria-label="Tracking channel"></select></label><label>Vertical range (ADC units) <input data-tracking-range type="number" min="0.000001" step="any" aria-label="Correlator vertical range"></label><button type="button" data-tracking-autoscale>Automatic range</button></div><p data-tracking-detail></p><p data-satellite-acquisition></p></div>' +
     '<section class="card tracking-panel"><h2>Acquisition of this satellite</h2><div data-channel-search-space></div></section>' +
     '<div class="workspace-grid"><section class="card tracking-panel"><h2>Measured correlators</h2><p>Magnitude in ADC units per sample, with a range fitted to the channel.</p><svg data-tracking-shape viewBox="0 0 640 260" role="img" aria-label="Measured correlation points"></svg></section><section class="card tracking-panel"><h2>Correlators versus signal time</h2><p>Magnitude over a rolling 20 s window.</p><svg data-tracking-history viewBox="0 0 640 260" role="img" aria-label="Correlation history in signal seconds"></svg></section></div>' +
-    '<div class="workspace-grid"><section class="card tracking-panel"><h2>Prompt I/Q scatter</h2><svg data-tracking-scatter viewBox="0 0 640 260" role="img" aria-label="Prompt I versus Q"></svg></section><section class="card tracking-panel"><h2>Signed prompt correlator versus time</h2><p>Dominant I/Q component over the displayed window.</p><svg data-tracking-prompt viewBox="0 0 640 260" role="img" aria-label="Signed prompt correlator in signal seconds"></svg></section></div></section>';
+    '<div class="workspace-grid"><section class="card tracking-panel"><h2>Prompt I/Q scatter</h2><p>In-phase and quadrature prompt over the displayed window.</p><svg data-tracking-scatter viewBox="0 0 640 260" role="img" aria-label="Prompt I versus Q"></svg></section><section class="card tracking-panel"><h2>Signed prompt correlator versus time</h2><p>Dominant I/Q component over the displayed window.</p><svg data-tracking-prompt viewBox="0 0 640 260" role="img" aria-label="Signed prompt correlator in signal seconds"></svg></section></div></section>';
 }
 function navigationMarkup() {
   return heading('NAVIGATION DATA', 'Broadcast navigation messages',
     'Parity and CRC validate messages. Consistent orbit and clock issues feed common-epoch observables.',
-    settingsButton('navigation','Navigation & PVT settings')+button('tracking','Inspect channels')+button('pvt','PVT solution')+previewButton)+previewNotice+beidouAvailability+
+    settingsButton('navigation','Navigation & PVT settings')+button('tracking','Inspect channels')+button('pvt','PVT solution'))+beidouAvailability+
     '<section class="card tracking-panel"><h2>Broadcast navigation</h2><div class="channel-list-wrap" data-navigation-status></div><p>UTC conversion, authentication and integrity qualification are not available.</p></section>';
 }
 
@@ -125,7 +77,7 @@ function emptySkyplot() {
 function pvtMarkup() {
   return heading('POSITION, VELOCITY & TIME', 'Broadcast PVT',
     'Code and Doppler measurements share one input epoch. Each contributing constellation has its own code clock bias.',
-    settingsButton('navigation', 'Navigation & PVT settings') + button('tracking', 'Inspect channels') + previewButton) + previewNotice + beidouAvailability +
+    settingsButton('navigation', 'Navigation & PVT settings') + button('tracking', 'Inspect channels')) + beidouAvailability +
     '<div class="pvt-overview"><section class="card tracking-panel"><h2 data-pvt-state>No solution available</h2><p data-pvt-counts></p><dl data-pvt-values></dl><p data-pvt-model></p></section>' +
     '<section class="card tracking-panel pvt-sky-panel"><h2>Satellite skyplot</h2><p>GPS in blue, Galileo in amber, BeiDou in violet. The edge is the horizon.</p><div data-pvt-sky></div></section></div>' +
     '<section class="card tracking-panel"><h2>Receiver position and track</h2><div data-pvt-map></div></section>';
@@ -254,20 +206,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
   const previous = tour.querySelector('[data-tour="previous"]'), next = tour.querySelector('[data-tour="next"]');
   let selected = 'rf', guided = false, tourIndex = 0;
   let acquisitionSnapshot = {};
-  const previewStatus = createBeidouPreview();
-  const isPreviewUrl = () => new URL(location.href).searchParams.get('preview') === 'beidou';
-  let beidouPreview = isPreviewUrl();
-  const previewButtons = [...document.querySelectorAll('[data-beidou-preview]')];
-  const previewNotices = [...document.querySelectorAll('[data-beidou-preview-notice]')];
   const availabilityNotices = [...document.querySelectorAll('[data-beidou-availability]')];
-  const mapPanel = document.querySelector('[data-pvt-map]').closest('section');
-  for (const control of previewButtons) control.addEventListener('click', () => {
-    beidouPreview = !beidouPreview;
-    const url = new URL(location.href);
-    if (beidouPreview) url.searchParams.set('preview', 'beidou'); else url.searchParams.delete('preview');
-    history.replaceState(null, '', url);
-    update(acquisitionSnapshot);
-  });
   satelliteSearchSpace = createAcquisitionSearchSpace(document.querySelector('[data-channel-search-space]'));
   const pvtMap = createPvtMap(document.querySelector('[data-pvt-map]'));
   document.querySelector('[data-channel-search-space] select').setAttribute('aria-label','Channel search space satellite');
@@ -301,7 +240,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     updateTour();
     satelliteSearchSpace?.setVisible(view === 'tracking' && /^#tracking[/][0-9]+$/.test(location.hash));
     onViewChange(view);
-    pvtMap.setVisible(view === 'pvt' && !beidouPreview);
+    pvtMap.setVisible(view === 'pvt');
     if(view!=='tracking')onChannelInterest(0);
     if (focus) {
       const panel = document.getElementById(ROUTES[view].id), title = panel?.querySelector('h1,h2');
@@ -310,7 +249,6 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     return true;
   }
   function fromHash() {
-    beidouPreview = isPreviewUrl();
     const requested=location.hash.slice(1).split('/')[0];
     const view=requested==='acquisition'?'tracking':requested;
     show(Object.hasOwn(ROUTES,view)?view:'rf',{},false);
@@ -343,18 +281,20 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     acquisitionSnapshot = snapshot;
     const {status, capabilities, profile = {}, draft = {}, revision, dirty = false, connected = false} = snapshot;
     const live = connected && status ? status : null;
-    const display = beidouPreview ? previewStatus : live;
-    for (const control of previewButtons) {
-      control.setAttribute('aria-pressed', String(beidouPreview));
-      control.textContent = beidouPreview ? 'Exit BeiDou preview' : 'Preview BeiDou B1C';
-    }
-    for (const notice of previewNotices) notice.hidden = !beidouPreview;
+    const display = live;
     for (const notice of availabilityNotices)
-      notice.hidden = !connected || beidouPreview || capabilities?.beidou_b1c_operational === true;
+      notice.hidden = !connected || capabilities?.beidou_b1c_operational === true;
     let channelRows=display?.tracking||[];
     if(!channelRows.length && connected && display?.state==='stopped') {
       const total=Number(profile['receiver.channels']||16),gps=Number(profile['receiver.gps_reserved']||0),gal=Number(profile['receiver.galileo_reserved']||0),bds=Number(profile['receiver.beidou_reserved']||0);
       channelRows=Array.from({length:total},(_,k)=>({channel_id:k+1,reservation:k<gps?1:k<gps+gal?2:k<gps+gal+bds?3:0,state:0,constellation:0,prn:0,active:false,taps:[]}));
+    }
+    if (connected && display?.state === 'stopped') {
+      if (profile['receiver.egnos'] === 'true' && !channelRows.some(t => t.constellation === 4)) {
+        channelRows = [...channelRows, {channel_id:65,reservation:0,constellation:4,state:0,prn:0,active:false,taps:[]}];
+      } else if (profile['receiver.egnos'] !== 'true') {
+        channelRows = channelRows.filter(t => t.constellation !== 4);
+      }
     }
     updateTracking(channelRows, display?.run_id, display);
     const navigationTable=document.querySelector('[data-navigation-status]');navigationTable.replaceChildren();
@@ -368,22 +308,36 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
         : t.valid_subframes || '0';
       for (const value of [t.channel_id, `${system} ${t.prn}`, channelStages(t, display).decoding, parts,
         t.tow_valid ? `${t.tow_seconds}${t.constellation===3 ? ' BDT' : ''}` : 'Unavailable',
-        t.ephemeris_valid ? 'Consistent issue received' : 'Incomplete'])
+        t.constellation === 4 ? '?' : t.ephemeris_valid ? 'Consistent issue received' : 'Incomplete'])
         row.insertCell().textContent=String(value);
     }
     if(!nb.rows.length){const cell=nb.insertRow().insertCell();cell.colSpan=nh.cells.length;cell.textContent='No navigation data available';}
     navigationTable.append(nt);
-    const observed=!beidouPreview&&selected==='tracking'&&live?.state==='running'?location.hash.match(/^#tracking[/]([0-9]+)$/):null;
+    const observed=selected==='tracking'&&live?.state==='running'?location.hash.match(/^#tracking[/]([0-9]+)$/):null;
     onChannelInterest(observed?Number(observed[1]):0);
     const pvt=display?.pvt, pvtState=document.querySelector('[data-pvt-state]');
-    mapPanel.hidden = beidouPreview;
-    pvtMap.setVisible(selected === 'pvt' && !beidouPreview);
+    pvtMap.setVisible(selected === 'pvt');
     pvtMap.update(live?.pvt, live?.run_id, live?.state === 'running');
     renderSkyplot(pvt);
     pvtState.textContent=pvt?.available?'Broadcast least-squares solution':'No solution available';
     document.querySelector('[data-pvt-counts]').textContent=pvt?`${pvt.available?'Used measurements':'Eligible measurements'}: ${pvt.satellites ?? 0} (GPS ${pvt.gps ?? 0}, Galileo ${pvt.galileo ?? 0}, BeiDou ${pvt.beidou ?? 0}) | Epoch ${pvt.epoch ?? '—'}, sample ${pvt.sample ?? '—'}`:'Waiting for receiver';
     document.querySelector('[data-pvt-model]').textContent=pvt?.model||'Waiting for validated navigation data and consistent ephemerides.';
     const pvtValues=document.querySelector('[data-pvt-values]');pvtValues.replaceChildren();
+    if (pvt?.egnos?.geo_prn) {
+      const term = document.createElement('dt');
+      const description = document.createElement('dd');
+      term.textContent = 'EGNOS';
+      description.textContent = `PRN ${pvt.egnos.geo_prn} · ${pvt.egnos.valid_frames} valid frames · ${pvt.egnos.corrected_gps} GPS differential ? ${pvt.egnos.ionosphere_gps ?? 0} GPS ionosphere`;
+      pvtValues.append(term, description);
+    }
+    if (pvt?.available && pvt.ionosphere_corrected) {
+      const {gps, galileo, beidou} = pvt.ionosphere_corrected;
+      const term = document.createElement('dt');
+      const description = document.createElement('dd');
+      term.textContent = 'Ionosphere corrections';
+      description.textContent = `GPS ${gps} · Galileo ${galileo} · BeiDou ${beidou}`;
+      pvtValues.append(term, description);
+    }
     if(pvt?.available) for(const [label,value] of [['Latitude',pvt.latitude_deg.toFixed(8)+' deg'],['Longitude',pvt.longitude_deg.toFixed(8)+' deg'],['Ellipsoidal height',pvt.height_m.toFixed(2)+' m'],['Residual RMS',pvt.residual_rms_m.toFixed(2)+' m'],['Nominal receiver TOW',pvt.tow_seconds.toFixed(6)+' s'],['Velocity ECEF',pvt.velocity_available?[pvt.velocity_x_mps,pvt.velocity_y_mps,pvt.velocity_z_mps].map(v=>v.toFixed(3)).join(', ')+' m/s':'Unavailable']]) {
       const row=document.createElement('div'),term=document.createElement('dt'),description=document.createElement('dd');term.textContent=label;description.textContent=value;row.append(term,description);pvtValues.append(row);
     }
@@ -476,8 +430,12 @@ function channelStages(channel, status) {
     tracking: integrated ? 'Tracking' : channel.active ? 'Starting' : '—',
     decoding: channel.active && (channel.tow_valid || Number(channel.valid_subframes) > 0) ? 'Decoded' :
       channel.bit_synchronized ? 'Demodulating' : '—',
-    pvt: used ? 'Used in PVT' : '—'
+    pvt: channel.constellation===4 ? 'SBAS corrections' : used ? 'Used in PVT' : '—'
   };
+}
+
+function cn0Value(tracking) {
+  return tracking.cn0_valid&&Number.isFinite(tracking.cn0_db_hz)?tracking.cn0_db_hz:null;
 }
 
 function updateTracking(channels, run, status) {
@@ -522,25 +480,26 @@ function updateTracking(channels, run, status) {
     const row=body.insertRow();
     row.dataset.channelId=String(t.channel_id);
     const system=CONSTELLATIONS[t.constellation]?.name || 'Unassigned';
-    const reserved=CONSTELLATIONS[t.reservation] ? `${CONSTELLATIONS[t.reservation].name} reserved` : 'Automatic';
+    const reserved=t.constellation===4 ? 'Auxiliary' : CONSTELLATIONS[t.reservation] ? `${CONSTELLATIONS[t.reservation].name} reserved` : 'Automatic';
     const first=row.insertCell(),link=document.createElement('a');
     link.href=`#tracking/${t.channel_id}`;link.textContent=`CH ${t.channel_id}`;first.append(link);
     const stages=channelStages(t,status);
+    const cn0=cn0Value(t);
     for(const value of [system,t.prn||'—',stages.acquisition,stages.tracking,
-      t.active?(t.pll?'PLL / DLL':'FLL / DLL'):'—',t.cn0_valid?t.cn0_db_hz.toFixed(1):'—',
+      t.active?(t.pll?'PLL / DLL':'FLL / DLL'):'—',cn0?.toFixed(1)??'—',
       t.active?Number(t.doppler_hz).toFixed(1):'—',reserved,stages.decoding,
       t.tow_valid?String(t.tow_seconds):'—',stages.pvt])row.insertCell().textContent=value;
     row.cells[4].classList.toggle('tracking-active', running && stages.tracking === 'Tracking');
     row.onclick=event=>{if(!event.target.closest('a'))open(t.channel_id);};
-  }
-  for(const row of body.rows) {
-    const t=channels.find(t=>String(t.channel_id)===row.dataset.channelId), cell=row.cells[6];
-    const value=cell.textContent;cell.replaceChildren();
-    const meter=document.createElement('meter'),number=document.createElement('span');
-    meter.min=0;meter.max=60;meter.low=25;meter.high=35;meter.optimum=45;
-    meter.value=t.cn0_valid?Math.max(0,Math.min(60,t.cn0_db_hz)):0;
-    meter.setAttribute('aria-label',t.cn0_valid?'C/N0 '+value+' dB-Hz':'C/N0 unavailable');
-    number.textContent=value;cell.className='channel-cn0';cell.append(meter,number);
+    const cell=row.cells[6],value=cell.textContent;
+    const bar=document.createElement('span'),fill=document.createElement('span');
+    const number=document.createElement('span');
+    bar.className='channel-cn0-bar';bar.setAttribute('aria-hidden','true');
+    fill.style.width=`${100*Math.max(0,Math.min(60,cn0??0))/60}%`;
+    bar.append(fill);
+    number.className='channel-cn0-value';number.textContent=value;
+    number.title=cn0===null?'C/N0 unavailable':`${value} dB-Hz`;
+    cell.className='channel-cn0';cell.replaceChildren(bar,number);
   }
   wrap.append(grid);table.append(wrap);
   picker.onchange=()=>open(picker.value);
@@ -590,14 +549,15 @@ function renderTracking(t,history,status) {
   note.textContent=found?`Acquisition: ${found.confirmed?'confirmed':'not confirmed'} | Doppler ${found.doppler_hz.toFixed(2)} Hz | code ${found.code_phase_chips.toFixed(4)} chips | ${found.successes}/4 confirmations`:
     t?.state===1?'Acquisition search/refinement/confirmation in progress.':
       t?.active?'Acquisition confirmed for this assignment.':'No completed acquisition for this assignment.';
-  const showMap=!!t?.prn && !status?.preview;
+  const showMap=!!t?.prn && t.constellation!==4;
   document.querySelector('[data-channel-search-space]').closest('section').hidden=!showMap;
-  satelliteSearchSpace?.update(showMap&&status?{...status,signal:system,acquisition:{...acq,results:found?[found]:t.active?[{prn:t.prn,epoch:t.epoch,confirmed:true}]:[]}}:null);
+  satelliteSearchSpace?.update(showMap&&status?{...status,signal:system,acquisition:{...acq,results:found?[found]:[]}}:null);
   satelliteSearchSpace?.setVisible(showMap);
   if(!t || !t.active || !Number(t.integrations)) {
     detail.textContent=t?`${t.active?'Waiting for first coherent integration':stages.acquisition==='Confirmed'?'Waiting for tracking assignment':t.state===1?'Acquisition in progress':'Waiting for an eligible search'} | C/N0 unavailable`:'No configured channels.';return;
   }
-  detail.textContent=`${status?.state!=='running'?'Receiver stopped; last observation | ':''}${t.pll?'PLL':'FLL pull-in'} / DLL | Doppler ${t.doppler_hz.toFixed(2)} Hz | code ${t.code_rate_hz.toFixed(3)} chip/s | C/N0 ${t.cn0_valid?`${t.cn0_db_hz.toFixed(1)} dB-Hz`:'unavailable'} | ${t.constellation!==1?(t.main_peak_verified?'BOC main peak verified':'BOC peak not yet consistent with the acquisition handoff'):'GPS C/A'} | epoch ${t.epoch}, samples ${t.first_sample}-${t.end_sample}`;
+  const cn0=cn0Value(t);
+  detail.textContent=`${status?.state!=='running'?'Receiver stopped; last observation | ':''}${t.pll?'PLL':'FLL pull-in'} / DLL | Doppler ${t.doppler_hz.toFixed(2)} Hz | code ${t.code_rate_hz.toFixed(3)} chip/s | C/N0 ${cn0===null?'unavailable':`${cn0.toFixed(1)} dB-Hz`} | ${(t.constellation===2||t.constellation===3)?(t.main_peak_verified?'BOC main peak verified':'BOC peak not yet consistent with the acquisition handoff'):t.constellation===4?`EGNOS L1 C/A ? ${t.valid_subframes} valid frames`:'GPS C/A'} | epoch ${t.epoch}, samples ${t.first_sample}-${t.end_sample}`;
   const component='magnitude';
   const key=`${trackingRun}:${t.channel_id}`;
   const manual=trackingRanges.get(key);

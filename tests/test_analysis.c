@@ -70,6 +70,70 @@ static void Submit(TNgAnalysis *a, const TNgIqView *v, int pre)
     CHECK(0);
 }
 
+/** @brief Compare the SIMD FFT-based wavelet result with direct complex correlation. */
+static void WaveletCapture(void)
+{
+    const double tau = 6.28318530717958647692;
+    TNgAnalysisConfig config;
+    TNgError error = {{0}};
+    TNgAnalysis *analysis;
+    TNgIqView input = {data, {0}, NG_FORMAT_CI8};
+    input.meta.count = NG_WAVELET_PAIRS;
+    input.meta.firstSample = 5000;
+    input.meta.epoch = 2;
+    NgAnalysisDefaults(&config);
+    config.spectrumEnabled = config.histogramEnabled = 0;
+    CHECK(NgAnalysisCreate(2400000, &config, &analysis, &error) == NG_OK);
+    for (int direction = -1; direction <= 1; direction += 2) {
+        const double frequency = direction / 64.0;
+        for (size_t pairIndex = 0; pairIndex < NG_WAVELET_PAIRS; ++pairIndex) {
+            const double phase = tau * frequency * (double)pairIndex;
+            data[pairIndex].i = (int8_t)lround(91.0 * cos(phase));
+            data[pairIndex].q = (int8_t)lround(91.0 * sin(phase));
+        }
+        NgAnalysisInterest(analysis, 4, 0);
+        Submit(analysis, &input, 0);
+        NgAnalysisRead(analysis, &snapshot);
+        CHECK(snapshot.waveletSequence == 0);
+        NgAnalysisInterest(analysis, 4, NgMonotonicSeconds() + 3.0);
+        Submit(analysis, &input, 1);
+        NgAnalysisRead(analysis, &snapshot);
+        CHECK(snapshot.waveletSequence == 0);
+        Submit(analysis, &input, 0);
+        for (unsigned pollIndex = 0; pollIndex < 1000; ++pollIndex) {
+            NgAnalysisRead(analysis, &snapshot);
+            if (snapshot.waveletSequence) {
+                break;
+            }
+            NgSleepMs(1);
+        }
+        CHECK(snapshot.waveletSequence && snapshot.waveletFirst == input.meta.firstSample &&
+              snapshot.waveletEpoch == input.meta.epoch);
+        CHECK(snapshot.psdSequence == 0 && snapshot.histogramSequence == 0);
+        const unsigned scale = direction < 0 ? 15 : 16;
+        const unsigned opposite = direction < 0 ? 16 : 15;
+        const double sigma = 6.0 / (tau * fabs(frequency));
+        double real = 0, imaginary = 0, gain = 0;
+        for (int lag = -NG_WAVELET_MARGIN; lag <= NG_WAVELET_MARGIN; ++lag) {
+            const TNgIq8 iq = data[NG_WAVELET_MARGIN + lag];
+            const double normalized = lag / sigma;
+            const double envelope = exp(-0.5 * normalized * normalized);
+            const double phase = -tau * frequency * lag;
+            real += envelope * (iq.i * cos(phase) - iq.q * sin(phase));
+            imaginary += envelope * (iq.i * sin(phase) + iq.q * cos(phase));
+            gain += envelope;
+        }
+        const double reference = 20.0 * log10(hypot(real, imaginary) / (128.0 * gain));
+        CHECK(fabs(snapshot.waveletDbfs[0][scale] - reference) < 0.002);
+        CHECK(snapshot.waveletDbfs[0][opposite] < reference - 45);
+        input.meta.firstSample += NG_WAVELET_PAIRS;
+    }
+    NgAnalysisInterest(analysis, 4, 0);
+    NgAnalysisRead(analysis, &snapshot);
+    CHECK(snapshot.waveletSequence == 0);
+    NgAnalysisDestroy(analysis);
+}
+
 /** @brief Revocation and lease expiry must discard partial PSD observations before resuming. */
 static void DormantCapture(void)
 {
@@ -135,7 +199,7 @@ static void FixedDcHistograms(void)
     unsigned char retained[sizeof(raw)];
     TNgSampleFormat format;
     int pre;
-    for (format = NG_FORMAT_CI8; format <= NG_FORMAT_CI16; format = (TNgSampleFormat)(format + 1))
+    for (format = NG_FORMAT_CI8; format <= NG_FORMAT_CI16; format = (TNgSampleFormat)(format + 1)) {
         for (pre = 0; pre <= 1; ++pre) {
             TNgAnalysisConfig config;
             TNgAnalysis *analysis;
@@ -147,6 +211,7 @@ static void FixedDcHistograms(void)
                                                        : 128;
             int step = limit / 128;
             int offset = limit / 4;
+            int paddedLimit = limit == 128 ? 256 : limit + offset;
             NgAnalysisDefaults(&config);
             config.spectrumEnabled = 0;
             config.histogramPairs = 4096;
@@ -166,7 +231,9 @@ static void FixedDcHistograms(void)
             CHECK(snapshot.removedDcI == offset && snapshot.removedDcQ == -offset);
             CHECK(snapshot.dcEstimatePairs == 4096);
             CHECK(snapshot.statsI.mean == 0 && snapshot.statsQ.mean == 0);
-            CHECK(snapshot.histogramI[127] == 2048 && snapshot.histogramI[129] == 2048);
+            CHECK(snapshot.histogramMin == -paddedLimit);
+            CHECK(snapshot.histogramMax == paddedLimit - 1);
+            CHECK(snapshot.histogramI[127] == 2048 && snapshot.histogramI[128] == 2048);
             CHECK(snapshot.histogramQ[128] == 4096);
             CHECK(!memcmp(retained, raw, sizeof(raw)));
 
@@ -184,7 +251,10 @@ static void FixedDcHistograms(void)
             WaitResult(analysis, 2);
             CHECK(snapshot.removedDcI == offset && snapshot.removedDcQ == -offset);
             CHECK(snapshot.statsI.mean == 3 * step && snapshot.statsQ.mean == -2 * step);
-            CHECK(snapshot.histogramI[131] == 4096 && snapshot.histogramQ[126] == 4096);
+            CHECK(snapshot.histogramMin == -paddedLimit);
+            CHECK(snapshot.histogramMax == paddedLimit - 1);
+            CHECK(snapshot.histogramI[limit == 128 ? 129 : 130] == 4096);
+            CHECK(snapshot.histogramQ[limit == 128 ? 127 : 126] == 4096);
             config.spectrumEnabled = 1;
             config.window = NG_WINDOW_RECT;
             config.averages = 1;
@@ -210,13 +280,33 @@ static void FixedDcHistograms(void)
             WaitResult(analysis, 1);
             CHECK(snapshot.removedDcI == limit / 2 - 1 && snapshot.removedDcQ == -limit / 2);
             CHECK(snapshot.statsI.mean == 0.25 && snapshot.statsQ.mean == -0.25);
-            CHECK(snapshot.histogramMin == -2 * limit && snapshot.histogramMax == 2 * limit - 1);
-            CHECK(snapshot.histogramI[32] == 1024 && snapshot.histogramI[160] == 3072);
-            CHECK(snapshot.histogramQ[223] == 1024 && snapshot.histogramQ[96] == 3072);
+            paddedLimit = limit == 128 ? 256 : 3 * limit / 2;
+            CHECK(snapshot.histogramMin == -paddedLimit);
+            CHECK(snapshot.histogramMax == paddedLimit - 1);
+            CHECK(snapshot.histogramI[limit == 128 ? 32 : 0] == 1024);
+            CHECK(snapshot.histogramI[limit == 128 ? 160 : 170] == 3072);
+            CHECK(snapshot.histogramQ[limit == 128 ? 223 : 255] == 1024);
+            CHECK(snapshot.histogramQ[limit == 128 ? 96 : 85] == 3072);
             CHECK(snapshot.clippedI == 4096 && snapshot.clippedQ == 4096);
             CHECK(fabs(snapshot.peakDbfs - 10 * log10(2 * pow(0.5 - 0.25 / limit, 2))) < 0.03);
+
+            /* A quiet burst after the rails must keep the same axis and bin width. */
+            config.spectrumEnabled = 0;
+            CHECK(NgAnalysisConfigure(analysis, &config, &error) == NG_OK);
+            for (k = 0; k < view.meta.count; ++k) {
+                NgIqStore(raw, format, k, 0, limit / 2 - 1);
+                NgIqStore(raw, format, k, 1, -limit / 2);
+            }
+            view.meta.firstSample += view.meta.count;
+            Submit(analysis, &view, pre);
+            WaitResult(analysis, 2);
+            CHECK(snapshot.histogramMin == -paddedLimit);
+            CHECK(snapshot.histogramMax == paddedLimit - 1);
+            CHECK(snapshot.histogramI[128] == 4096 && snapshot.histogramQ[128] == 4096);
+            CHECK(snapshot.clippedI == 0 && snapshot.clippedQ == 0);
             NgAnalysisDestroy(analysis);
         }
+    }
 }
 
 /**
@@ -327,7 +417,8 @@ int main(void)
     CHECK(snapshot.statsQ.mean == 0 && snapshot.statsQ.std == 0 && snapshot.statsQ.rms == 0);
     CHECK(snapshot.statsI.rms == 1 && snapshot.dcMagnitude == 0);
     CHECK(snapshot.removedDcI == 21 && snapshot.removedDcQ == 12);
-    CHECK(snapshot.histogramI[127] == 2048 && snapshot.histogramI[129] == 2048);
+    CHECK(snapshot.histogramMin == -256 && snapshot.histogramMax == 255);
+    CHECK(snapshot.histogramI[127] == 2048 && snapshot.histogramI[128] == 2048);
     CHECK(fabs(snapshot.peakDbfs - 20 * log10(4.0 / 128)) < 0.01 && snapshot.peakHz == -32768);
     {
         TNgAnalysisSnapshot retained = snapshot;
@@ -421,8 +512,9 @@ int main(void)
         Submit(a, &v, 0);
         for (i = 0; i < 1000; i++) {
             NgAnalysisRead(a, &snapshot);
-            if (snapshot.sequence > previous)
+            if (snapshot.sequence > previous) {
                 break;
+            }
             NgSleepMs(1);
         }
         CHECK(snapshot.sequence > previous);
@@ -440,6 +532,7 @@ int main(void)
     NgAnalysisDestroy(a);
     DormantCapture();
     FixedDcHistograms();
+    WaveletCapture();
     puts("PASS: tone frequency/level, histogram totals/rails, gap reset and runtime "
          "reconfiguration, dormant capture cancellation");
     return 0;

@@ -370,7 +370,7 @@ td a{color:#80dce4}
 @media(max-width:980px){.search-space-grid{grid-template-columns:1fr}}
 @media(max-width:600px){.caf-controls{margin:14px 13px 9px}.caf-views{margin:0 13px 8px;gap:12px}.caf-plot-wrap{height:260px}.caf-details,.caf-cursor{margin-left:13px;margin-right:13px}.caf-cursor{margin-bottom:14px}.search-space-grid{margin:14px 13px 7px;gap:10px}.search-space-panel{padding:11px 8px 8px}.search-space-panel h3{font-size:10px}.search-space-panel p{font-size:8px}.search-space-summary{margin:4px 13px 14px;font-size:9px}}
 
-#waterfall3DWrap{height:500px}@media(max-width:600px){#waterfall3DWrap{height:420px}}
+#waterfall3DWrap{height:clamp(500px,72dvh,1100px)}@media(max-width:600px){#waterfall3DWrap{height:420px}}
 
 /* Status changes must not alter satellite row height or the scroll anchor. */
 [data-acquisition-results] td{white-space:nowrap}
@@ -387,4 +387,19 @@ td a{color:#80dce4}
 .pvt-map-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:14px}.pvt-map-controls button{min-width:38px}.pvt-map-controls [aria-pressed=true]{border-color:#6bcddd}.pvt-map-frame{position:relative;margin:0 14px;height:460px;overflow:hidden;border:1px solid #345469;border-radius:8px}.pvt-map-frame canvas{width:100%;height:100%;touch-action:none;cursor:grab}.pvt-map-frame canvas:active{cursor:grabbing}.pvt-map-attribution{position:absolute;bottom:0;right:0;background:#ffffffeb;color:#17475d;padding:4px 7px;font-size:10px}.pvt-map-controls span{color:#a3c2d3;font-size:12px}[data-pvt-map]>p{margin:12px 14px}@media(max-width:600px){.pvt-map-frame{height:340px}}
 @media(max-width:800px){.pvt-overview{grid-template-columns:minmax(0,1fr)}}
 
-.channel-list{table-layout:fixed;min-width:1280px}.channel-list th,.channel-list td{overflow:hidden;text-overflow:ellipsis;padding:11px 9px}.channel-list th:nth-child(1){width:70px}.channel-list th:nth-child(2){width:115px}.channel-list th:nth-child(3){width:45px}.channel-list th:nth-child(4){width:100px}.channel-list th:nth-child(5){width:85px}.channel-list th:nth-child(6){width:95px}.channel-list th:nth-child(7){width:150px}.channel-list th:nth-child(8){width:110px}.channel-list th:nth-child(9){width:130px}.channel-list th:nth-child(10){width:120px}.channel-list th:nth-child(11){width:90px}.channel-list th:nth-child(12){width:110px}.channel-list td.tracking-active{color:#34d399}.channel-cn0 meter{width:85px;height:12px;margin-right:8px;vertical-align:middle;accent-color:#50cbb3}.channel-cn0 span{display:inline-block;min-width:32px;text-align:right}
+.channel-list{table-layout:fixed;min-width:1280px}.channel-list th,.channel-list td{overflow:hidden;text-overflow:ellipsis;padding:11px 9px}.channel-list th:nth-child(1){width:70px}.channel-list th:nth-child(2){width:115px}.channel-list th:nth-child(3){width:45px}.channel-list th:nth-child(4){width:100px}.channel-list th:nth-child(5){width:85px}.channel-list th:nth-child(6){width:95px}.channel-list th:nth-child(7){width:150px}.channel-list th:nth-child(8){width:110px}.channel-list th:nth-child(9){width:130px}.channel-list th:nth-child(10){width:120px}.channel-list th:nth-child(11){width:90px}.channel-list th:nth-child(12){width:110px}.channel-list td.tracking-active{color:#34d399}.channel-cn0-bar{display:inline-block;width:85px;height:8px;margin-right:8px;vertical-align:middle;border-radius:4px;background:#293e52;overflow:hidden}.channel-cn0-bar>span{display:block;height:100%;background:#50cbb3}.channel-cn0-value{display:inline-block;min-width:32px;text-align:right}
+
+.plot-fullscreen { position: relative; }
+.plot-fullscreen-toggle { position:absolute; top:8px; right:8px; z-index:4; padding:4px 8px; line-height:1; font-size:18px; }
+.plot-fullscreen:is(:fullscreen,.plot-expanded) { background:#0d1928; width:100vw; height:100dvh; max-width:none; max-height:none; box-sizing:border-box; padding:16px; display:flex; flex-direction:column; justify-content:center; }
+.plot-fullscreen.plot-expanded { position:fixed; inset:0; z-index:1000; }
+.plot-fullscreen:is(:fullscreen,.plot-expanded) > :is(canvas,svg) { width:100%; height:100%; flex:1; min-height:0; max-height:none; }
+.plot-fullscreen:is(:fullscreen,.plot-expanded) :is(.pvt-map-frame,[data-pvt-sky]) { flex:1; min-height:0; }
+.plot-fullscreen:is(:fullscreen,.plot-expanded) [data-pvt-sky] > svg { width:100%; height:100%; max-height:none; }
+#waterfall3DWrap:is(:fullscreen,.plot-expanded) { height:100dvh; }
+.workspace-grid:has([data-tracking-scatter]) { align-items:stretch; }
+.workspace-grid:has([data-tracking-scatter]) .tracking-panel:not(:fullscreen):not(.plot-expanded) { display:grid; grid-template-rows:auto 1fr auto; }
+
+.plot-fullscreen-toggle svg { display:block; width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; }
+.plot-fullscreen-toggle[aria-pressed="false"] .fullscreen-exit, .plot-fullscreen-toggle[aria-pressed="true"] .fullscreen-enter { display:none; }
+.plot-fullscreen:is(:fullscreen,.plot-expanded) > svg { height:0; align-self:stretch; }

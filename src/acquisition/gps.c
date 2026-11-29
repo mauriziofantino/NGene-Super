@@ -1,7 +1,26 @@
 /** @file gps.c @brief Classic-derived GPS coarse, Doppler/code refinement and 3-of-4 search.
  * Numerical adaptation: native complex samples, floating PCPS, no legacy FFT gain constants.
- * FalseAlarm's integer-shape gamma survival law and GPS Pfa=1e-9 are retained. */
+ * FalseAlarm's integer-shape gamma survival law and GPS Pfa=1e-9 are retained.
+ *
+ * @details For each Doppler hypothesis mix the native samples by the negative
+ * carrier phase. Correlate each of eight 1-ms periods circularly against the
+ * C/A replica on the PCPS grid. With mixed block \f$x_m\f$ and replica \f$c\f$,
+ * the coarse map is
+ * \f[
+ * P_f[\ell]=\sum_{m=0}^{7}\left|
+ * \operatorname{IFFT}\!\left(\operatorname{FFT}(x_m)
+ *                  \overline{\operatorname{FFT}(c)}\right)[\ell]\right|^2 .
+ * \f]
+ * The detector estimates noise at a wrong Doppler and normalizes the sum by
+ * eight to obtain the mean single-period power. For independent complex
+ * Gaussian noise, \f$P_f/\mu\f$ has a unit-scale gamma law of shape eight,
+ * where \f$\mu\f$ is that mean. The configured Pfa is the per-cell tail.
+ * Refine Doppler, then code phase on the native sample grid. Confirmation
+ * tests three of four independent windows and preserves the capture-origin
+ * code phase and sample index required by tracking.
+ */
 #include "acquisition/workspace.h"
+#include "dsp/egnos_code.h"
 #include "dsp/search_plan.h"
 #include "ngene/dsp/gps_ca.h"
 #include "acquisition/grid.h"
@@ -50,8 +69,9 @@ void NgAcquisitionGpsSearchSpace(void *context, TNgAcquisitionSearchSpace *space
 void NgAcquisitionGpsFree(void *context)
 {
     TNgGpsSearch *search = context;
-    if (search == NULL)
+    if (search == NULL) {
         return;
+    }
     NgSearchFftDestroy(search->fft);
     free(search->baseband);
     free(search->integerBaseband);
@@ -67,27 +87,31 @@ void NgAcquisitionGpsFree(void *context)
 
 /** Allocate all replica/FFT/correlation buffers before reception. */
 int NgAcquisitionGpsWorkspace(const TNgStreamInfo *stream, TNgSearchFftMode mode, void **out,
-                               TNgError *error)
+                              TNgError *error)
 {
     TNgGpsSearch *search;
     unsigned prn;
     size_t capacity;
     *out = NULL;
-    if (stream == NULL || stream->sampleRateHz < 2048000 || stream->sampleRateHz > 20000000)
+    if (stream == NULL || stream->sampleRateHz < 2048000 || stream->sampleRateHz > 20000000) {
         return NgFail(error, "GPS acquisition rate must be 2.048..20 Msps");
+    }
     size_t size = stream->sampleRateHz >= 4096000 ? 4096 : 2048;
-    if (NgAcquisitionValidateGrid("GPS L1 C/A", stream->sampleRateHz, 1, size, error) != NG_OK)
+    if (NgAcquisitionValidateGrid("GPS L1 C/A", stream->sampleRateHz, 1, size, error) != NG_OK) {
         return NG_ERROR;
+    }
     search = calloc(1, sizeof(*search));
-    if (search == NULL)
+    if (search == NULL) {
         return NgFail(error, "GPS workspace allocation failed");
+    }
     search->size = size;
     search->fftMode = mode;
     search->nativeCapacity = (stream->sampleRateHz + 999u) / 1000u;
     capacity = search->nativeCapacity > search->size ? search->nativeCapacity : search->size;
     search->baseband = calloc(search->size * NG_GPS_SEARCH_MS, sizeof(TNgComplex));
-    if (mode != NG_SEARCH_FFT_FLOAT)
+    if (mode != NG_SEARCH_FFT_FLOAT) {
         search->integerBaseband = calloc(2 * search->size * NG_GPS_SEARCH_MS, sizeof(int16_t));
+    }
     search->signal = calloc(search->size * NG_GPS_SUMS, sizeof(TNgComplex));
     search->carrier = calloc(capacity, sizeof(TNgComplex));
     if (mode == NG_SEARCH_FFT_FLOAT) {
@@ -108,16 +132,39 @@ int NgAcquisitionGpsWorkspace(const TNgStreamInfo *stream, TNgSearchFftMode mode
     for (prn = 1; prn <= 32; ++prn) {
         size_t k;
         (void)NgGpsCaGenerate(prn, search->chips[prn - 1], NULL);
-        if (mode != NG_SEARCH_FFT_FLOAT)
+        if (mode != NG_SEARCH_FFT_FLOAT) {
             continue;
+        }
         TNgComplex *spectrum = search->codeFft + (prn - 1) * search->size;
         NgSearchCode(search->code, search->size, search->chips[prn - 1],
                      (double)search->size * 1000, NG_GPS_CA_RATE_HZ, 0);
-        for (k = 0; k < search->size; ++k)
+        for (k = 0; k < search->size; ++k) {
             spectrum[k].i = search->code[k];
+        }
         NgSearchFftExecute(search->fft, spectrum, 0);
     }
     *out = search;
+    return NG_OK;
+}
+
+/** Install GEO L1 C/A replicas in a private two-PRN search workspace. */
+int NgAcquisitionEgnosWorkspace(const TNgStreamInfo *stream, void **out, TNgError *error)
+{
+    if (NgAcquisitionGpsWorkspace(stream, NG_SEARCH_FFT_FLOAT, out, error) != NG_OK) {
+        return NG_ERROR;
+    }
+    TNgGpsSearch *search = *out;
+    for (unsigned slot = 0; slot < 2; ++slot) {
+        NgEgnosCode(slot, search->chips[slot]);
+        TNgComplex *spectrum = search->codeFft + slot * search->size;
+        NgSearchCode(search->code, search->size, search->chips[slot], (double)search->size * 1000,
+                     NG_GPS_CA_RATE_HZ, 0);
+        for (size_t k = 0; k < search->size; ++k) {
+            spectrum[k].i = search->code[k];
+            spectrum[k].q = 0;
+        }
+        NgSearchFftExecute(search->fft, spectrum, 0);
+    }
     return NG_OK;
 }
 
@@ -141,15 +188,16 @@ static int Prepare(TNgGpsSearch *search, const TNgAcquisitionCapture *capture,
     search->meanQ /= (double)capture->count;
     if (capture->stream.digitalIfHz == 0) {
         for (k = 0; k < outputCount; ++k) {
-            size_t begin =
-                (size_t)((uint64_t)k * capture->stream.sampleRateHz / ((uint64_t)search->size * 1000u));
+            size_t begin = (size_t)((uint64_t)k * capture->stream.sampleRateHz /
+                                    ((uint64_t)search->size * 1000u));
             size_t end = (size_t)((uint64_t)(k + 1) * capture->stream.sampleRateHz /
                                   ((uint64_t)search->size * 1000u));
             size_t j;
             double i = 0;
             double q = 0;
-            if ((k % search->size) == 0 && cancel(cancelContext))
+            if ((k % search->size) == 0 && cancel(cancelContext)) {
                 return NG_END;
+            }
             for (j = begin; j < end; ++j) {
                 i += capture->samples[j].i - search->meanI;
                 q += (capture->samples[j].q - search->meanQ) *
@@ -160,8 +208,9 @@ static int Prepare(TNgGpsSearch *search, const TNgAcquisitionCapture *capture,
         }
     } else {
         unsigned ms;
-        if (cancel(cancelContext))
+        if (cancel(cancelContext)) {
             return NG_END;
+        }
         for (ms = 0; ms < NG_GPS_SEARCH_MS; ++ms) {
             size_t begin = (size_t)((uint64_t)ms * capture->stream.sampleRateHz / 1000u);
             size_t end = (size_t)((uint64_t)(ms + 1) * capture->stream.sampleRateHz / 1000u);
@@ -194,8 +243,9 @@ static int Prepare(TNgGpsSearch *search, const TNgAcquisitionCapture *capture,
                 search->baseband[ms * search->size + j].i = (float)(i / (double)(last - first));
                 search->baseband[ms * search->size + j].q = (float)(q / (double)(last - first));
             }
-            if (cancel(cancelContext))
+            if (cancel(cancelContext)) {
                 return NG_END;
+            }
         }
     }
     if (search->fftMode != NG_SEARCH_FFT_FLOAT) {
@@ -225,29 +275,30 @@ static int Coarse(TNgGpsSearch *search, unsigned prn, double doppler, int square
 {
     unsigned ms;
     size_t k;
-    if (fftMode != search->fftMode)
+    if (fftMode != search->fftMode) {
         return NG_ERROR;
-    const TNgComplex *code = fftMode == NG_SEARCH_FFT_FLOAT
-                                ? search->codeFft + (prn - 1) * search->size
-                                : NULL;
+    }
+    const TNgComplex *code =
+        fftMode == NG_SEARCH_FFT_FLOAT ? search->codeFft + (prn - 1) * search->size : NULL;
     memset(search->power, 0, search->size * sizeof(*search->power));
     if (fftMode != NG_SEARCH_FFT_FLOAT &&
         (search->integerCodePrn != prn || search->integerCodeMode != fftMode)) {
         NgSearchCode(search->code, search->size, search->chips[prn - 1],
                      (double)search->size * 1000, NG_GPS_CA_RATE_HZ, 0);
-        if (NgSearchIntegerCode(search->fft, search->code, fftMode, NULL) != NG_OK)
+        if (NgSearchIntegerCode(search->fft, search->code, fftMode, NULL) != NG_OK) {
             return NG_ERROR;
+        }
         search->integerCodePrn = prn;
         search->integerCodeMode = fftMode;
     }
     NgSearchCarrier(search->carrier, search->size, (double)search->size * 1000, doppler, 0, square);
     for (ms = 0; ms < NG_GPS_SUMS; ++ms) {
         if (fftMode != NG_SEARCH_FFT_FLOAT) {
-            if (NgSearchIntegerPcps(search->fft,
-                    search->integerBaseband + 2 * ms * search->size,
-                    search->carrier, search->integerScale, fftMode,
-                    search->power, NULL) != NG_OK)
+            if (NgSearchIntegerPcps(search->fft, search->integerBaseband + 2 * ms * search->size,
+                                    search->carrier, search->integerScale, fftMode, search->power,
+                                    NULL) != NG_OK) {
                 return NG_ERROR;
+            }
             continue;
         }
         memcpy(search->work, search->baseband + ms * search->size,
@@ -360,43 +411,51 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     unsigned bin;
     (void)error;
     memset(result, 0, sizeof(*result));
-    if (capture->displayPrn == prn)
+    if (capture->displayPrn == prn) {
         memset(&search->space, 0, sizeof(search->space));
-    else
+    } else {
         search->space.valid = 0;
+    }
     result->prn = prn;
     result->epoch = capture->origin.epoch;
     result->firstSample = capture->origin.firstSample;
     if (!search->prepared || search->preparedFirst != capture->origin.firstSample ||
         search->preparedEpoch != capture->origin.epoch) {
-        if (Prepare(search, capture, cancel, cancelContext) != NG_OK)
+        if (Prepare(search, capture, cancel, cancelContext) != NG_OK) {
             return NG_END;
+        }
     }
     /* Classic's fake-Doppler population estimates the complex correlation variance.
      * The sum's mean is 8 * (2*variance); the gamma threshold uses single-period power. */
     if (Coarse(search, prn, AcquisitionCoarseNoiseDoppler(), config->squareCarrier,
-               config->fftMode) != NG_OK)
+               config->fftMode) != NG_OK) {
         return NgFail(error, "GPS integer coarse FFT failed");
-    for (k = 0; k < search->size; ++k)
+    }
+    for (k = 0; k < search->size; ++k) {
         noise += search->power[k];
+    }
     noise /= (double)(search->size * NG_GPS_SUMS);
     threshold = noise * factor;
-    if (!(threshold > 0))
+    if (!(threshold > 0)) {
         return NG_OK;
+    }
     /* Same 667 Hz grid as Classic; explicitly cover both search edges. */
     for (bin = 0; bin <= 15; ++bin) {
         double frequency = bin == 15 ? 5000 : -5000 + (double)bin * 667;
-        if (cancel(cancelContext))
+        if (cancel(cancelContext)) {
             return NG_END;
-        if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK)
+        }
+        if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK) {
             return NgFail(error, "GPS integer coarse FFT failed");
+        }
         for (k = 0; k < search->size; ++k) {
             if (capture->displayPrn == prn) {
-                size_t column = ((search->size - k) % search->size) * NG_ACQUISITION_CODE_BINS /
-                                search->size;
+                size_t column =
+                    ((search->size - k) % search->size) * NG_ACQUISITION_CODE_BINS / search->size;
                 float value = (float)(search->power[k] / threshold);
-                if (value > search->space.power[bin][column])
+                if (value > search->space.power[bin][column]) {
                     search->space.power[bin][column] = value;
+                }
             }
             if (search->power[k] > best) {
                 best = search->power[k];
@@ -415,8 +474,9 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     search->space.threshold = threshold;
     search->space.peakDopplerHz = doppler;
     search->space.peakCodePhaseChips = result->codePhaseChips;
-    if (best <= threshold)
+    if (best <= threshold) {
         return NG_OK;
+    }
     /* Doppler refinement: +/-667 Hz, 10 Hz step, eight noncoherent periods. */
     {
         double coarseDoppler = doppler;
@@ -424,8 +484,9 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
         for (bin = 0; bin <= 134; ++bin) {
             double frequency = coarseDoppler - 667 + (bin == 134 ? 1334 : (double)bin * 10);
             double power;
-            if (cancel(cancelContext))
+            if (cancel(cancelContext)) {
                 return NG_END;
+            }
             if (config->squareCarrier) {
                 /* Squared oscillators do not compose across IF and Doppler. Refine
                  * with the complete native-rate carrier, as used in confirmation. */
@@ -450,8 +511,9 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
             double test = coarsePhase +
                           (double)delta * NG_GPS_CA_RATE_HZ / (double)capture->stream.sampleRateHz;
             double power;
-            if (cancel(cancelContext))
+            if (cancel(cancelContext)) {
                 return NG_END;
+            }
             power = NativePower(search, capture, prn, 16, doppler, test, config, &noise, 0);
             if (power > best) {
                 best = power;
@@ -471,25 +533,29 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
         double referenceNoise = 0;
         unsigned reference;
         unsigned startMs = 24 + bin * NG_GPS_SUMS;
-        if (cancel(cancelContext))
+        if (cancel(cancelContext)) {
             return NG_END;
+        }
         power = NativePower(search, capture, prn, startMs, doppler, phase, config, &noise, 0);
         for (reference = 0; reference < 8; ++reference) {
             double offset = AcquisitionNoiseOffset(reference);
-            if (cancel(cancelContext))
+            if (cancel(cancelContext)) {
                 return NG_END;
-            referenceNoise += NativePower(search, capture, prn, startMs, doppler, phase, config,
-                                    &noise, offset);
+            }
+            referenceNoise +=
+                NativePower(search, capture, prn, startMs, doppler, phase, config, &noise, offset);
         }
         referenceNoise /= (double)(8 * NG_GPS_SUMS);
-        if (referenceNoise > 0 && power > referenceNoise * factor)
+        if (referenceNoise > 0 && power > referenceNoise * factor) {
             result->successes++;
+        }
         if (result->successes >= 3) {
             result->confirmed = 1;
             break;
         }
-        if (result->successes + 3 - bin < 3)
+        if (result->successes + 3 - bin < 3) {
             break;
+        }
     }
     return NG_OK;
 }
@@ -497,25 +563,34 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
 /** Public strategy interface; no receiver/controller dependency. */
 /** Build a confirmed satellite's archive after publishing its seed to tracking. */
 int NgAcquisitionGpsDisplay(void *context, unsigned prn, const TNgAcquisitionConfig *config,
-                               TNgAcquisitionCancel cancel, void *cancelContext)
+                            TNgAcquisitionCancel cancel, void *cancelContext)
 {
     TNgGpsSearch *search = context;
-    unsigned bin; size_t k;
-    memset(search->space.power,0,sizeof(search->space.power));
-    search->space.valid=0;
-    if (!(search->space.threshold>0)) return NG_END;
-    for(bin=0;bin<16;++bin) {
-        double frequency=bin == 15 ? 5000 : -5000 + (double)bin * 667;
-        if(cancel(cancelContext)) return NG_END;
-        if (Coarse(search,prn,frequency,config->squareCarrier,config->fftMode) != NG_OK)
+    unsigned bin;
+    size_t k;
+    memset(search->space.power, 0, sizeof(search->space.power));
+    search->space.valid = 0;
+    if (!(search->space.threshold > 0)) {
+        return NG_END;
+    }
+    for (bin = 0; bin < 16; ++bin) {
+        double frequency = bin == 15 ? 5000 : -5000 + (double)bin * 667;
+        if (cancel(cancelContext)) {
             return NG_END;
-        for(k=0;k<search->size;++k) {
-            size_t column=((search->size-k)%search->size)*NG_ACQUISITION_CODE_BINS/search->size;
-            float value=(float)(search->power[k]/search->space.threshold);
-            if(value>search->space.power[bin][column])search->space.power[bin][column]=value;
+        }
+        if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK) {
+            return NG_END;
+        }
+        for (k = 0; k < search->size; ++k) {
+            size_t column =
+                ((search->size - k) % search->size) * NG_ACQUISITION_CODE_BINS / search->size;
+            float value = (float)(search->power[k] / search->space.threshold);
+            if (value > search->space.power[bin][column]) {
+                search->space.power[bin][column] = value;
+            }
         }
     }
-    search->space.valid=1;
+    search->space.valid = 1;
     return NG_OK;
 }
 

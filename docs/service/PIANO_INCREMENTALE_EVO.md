@@ -1,5 +1,23 @@
 # NGene EVO · Piano incrementale e registro di attuazione
 
+## Stato di avanzamento · 28 novembre 2026
+
+- **B0–B7** sono integrati nella catena BeiDou B1C fino al PVT. **B8** ha evidenza
+  end-to-end su replay Windows e confronti RMS a epoche comuni. Restano aperti
+  accuratezza delle pseudorange, ripetibilità in condizioni critiche e la perdita
+  di PLL osservata sul secondo HackRF senza gap I/Q.
+- **B9** è sospeso per una nuova sessione RF perché l'antenna non è disponibile.
+  Le catture RF HackRF già eseguite restano documentate. **B10** è operativo e
+  verificato in browser su Windows. BeiDou si avvia con GPS e Galileo e usa
+  telemetria operativa. Restano le verifiche native Linux e macOS.
+- **EGNOS L1** e ionosfera broadcast sono integrati nel PVT e provati su replay
+  Windows. EDAS rimane sospeso. **F6b**, periodo coerente configurabile per
+  segnale, è il prossimo incremento prioritario sul tracking. La parte GPS è
+  disponibile, mentre Galileo, EGNOS e BeiDou restano da implementare e
+  qualificare.
+- **F7/U2** resta aperto per la copertura completa delle opzioni GUI e per la
+  selezione runtime di tutti i backend DSP qualificati, come previsto a fine piano.
+
 ## Consolidamento delle scelte GNSS · 26 novembre 2026
 
 Riferimento per le decisioni successive: [verifica tecnica e matrice di conformità](CONSOLIDAMENTO_GNSS.md). La verifica riguarda EVO `2ae930f` con le modifiche locali B8–B10 e il sorgente Classic disponibile. Le righe del registro in §13 conservano la copertura delle singole misure.
@@ -195,6 +213,8 @@ BeiDou B1C è una nuova estensione di EVO. Per il primo percorso di acquisizione
 
 ### Piano operativo di verifica BeiDou B1C
 
+27 novembre 2026. B9 è rinviato su indicazione dell'utente per indisponibilità dell'antenna. Eseguire B8 con le catture esistenti, poi completare B10. La sostenibilità in tempo reale è osservata nel replay corrente senza una nuova campagna di ottimizzazione.
+
 Revisione del 27 novembre 2026, basata sui sorgenti EVO `05148ef` e sulle evidenze locali B8. Questo è l'ordine di lavoro per la qualifica B8 dei moduli B2–B7 già integrati. B9 ha una prova RF HackRF accettata e B10 ha la verifica funzionale Windows. Il confronto di posizione usa il solver attuale per tutti i sistemi. Le acquisizioni di sequenze parziali, per dati e pilota, rimangono nella fase successiva già prevista.
 
 **Metodo.** Prima di costruire ogni prova, seguire una misura nel percorso operativo e annotare funzione produttrice e consumatrice, formula, unità, segno, componente, origine dei campioni e condizioni di validità/reset. Derivare il risultato atteso da un riferimento indipendente. Definire la tolleranza in base a quantizzazione del campo, risoluzione temporale o incertezza del riferimento, prima di osservare il risultato. Riutilizzare le fixture che verificano già quella stessa operazione. Se emerge uno scostamento, conservare ingresso e prima uscita divergente, correggere il punto dimostrato e ripetere la stessa prova e la regressione a valle. Un confronto fra due replay misura ripetibilità. Per attribuire accuratezza assoluta occorre un riferimento.
@@ -203,7 +223,7 @@ Revisione del 27 novembre 2026, basata sui sorgenti EVO `05148ef` e sulle eviden
 
 **Operazione.** La ricerca operativa acquisisce il primario **dati**, con coarse su una banda laterale, raffinamenti Doppler e codice al rate nativo, nuova valutazione Doppler e conferma 3 su 4. Il tracker propaga fase e Doppler dal campione della stima al primo campione ricevuto e scarta la prima integrazione parziale. Da lì usa Early/Prompt/Late sul ramo BOC(1,1) del **pilota** e un prompt distinto sui **dati**. Verificare il passaggio fra componenti, il segno dell'IF, il riporto di fase al bordo dei 10 ms e l'effetto di un aggancio a un lobo laterale. Nel ramo B1C `mainPeakVerified` viene impostato a uno senza confronto con i tap a mezzo chip. Il solo stato PLL non identifica il cammino diretto. [Ricerca](../../src/acquisition/galileo.c) · [NgTrackingSeed, NgTrackingProcess e BeidouLoops](../../src/tracking/tracking.c)
 
-**Prova derivata.** Primo caso C32 (BeiDou PRN 32). Riportare le due stime di acquisizione osservate alla stessa origine campione. Sul medesimo I/Q e con inizio tracking fisso variare una sola quantità per volta, fase iniziale o Doppler. Poi variare solo il campione di inizio mantenendo la stessa stima riferita all'origine. Individuare la prima integrazione dove divergono tap, DLL, bordo o fase residua. Confrontare con un segnale B1C con ritardo frazionario e Doppler noti, anche a cavallo del periodo, e con altri PRN su una seconda cattura. Il replay C32 ha già mostrato circa 198 m equivalenti in tempo di trasmissione, ridotti a 6,68 m cambiando la stima a parità di partenza. Entrambi sono differenze fra elaborazioni. Il segnale noto serve a stabilire quale stima segue il ritardo corretto. [Banco isolato](../../benchmarks/tracking/replay.c) · [Evidenza C32](../../development/profiling/B8/README.md#ripetizione-rtl-sdr-con-gap-e-riferimento-lniks)
+**Prova derivata.** Per C32 e un PRN di controllo usare fase e Doppler del risultato effettivo di acquisizione, con il relativo campione di riferimento. Conservare il campione di avvio osservato del tracking. Stimare fase e Doppler con una correlazione pilota indipendente all'intorno di quel campione, mantenendo integrazioni separate per evitare cancellazione al cambio del segno. Misurare i residui in chip e Hz e verificare l'aggancio FLL/DLL e la successiva transizione in PLL. Usare una stima di riferimento nota su sintetico per la risoluzione del banco. Per delimitare una banda di aggancio qualificata occorre un contratto misurato alla dinamica e ai livelli di segnale pertinenti. Se i residui effettivi eccedono il limite qualificato, individuare il passaggio di acquisizione o raffinamento responsabile. [Banco di riferimento pilota](../../development/profiling/B8/pilot-reference.cjs).
 
 **Disponibilità e geometria.** Per ogni epoca contare PRN cercati, confermati, in PLL, con trama valida, con misura ammessa e usati nel fix. Associare a ogni uscita il primo motivo osservabile (attesa di uno slot, perdita di lock, CRC, salute, età, allineamento o rango). Registrare elevazione, azimut, DOP e ridondanza dei satelliti ammessi. Sul caso C11 seguire il ritardo di consegna fino alla prima trama decodificabile. Così si può distinguere una perdita di copertura del cielo da un errore di misura su un canale presente. [Evidenza C11](../../development/profiling/B8/README.md#riproduzione-isolata-del-tracking-c11)
 
@@ -243,7 +263,7 @@ Revisione del 27 novembre 2026, basata sui sorgenti EVO `05148ef` e sulle eviden
 
 **Prova derivata.** Sullo stesso file, finestra e macchina confrontare GPS/Galileo con e senza B1C, fissando configurazione, budget worker e backend. Riportare anche canali effettivi e lavoro per PRN o per secondo di segnale. Misurare tempo per stadio, tempo CPU totale, latenza mediana/P95/massima, campioni arretrati nel tempo e tempo per smaltirli, deadline mancate, gap e perdite. Controllare le decisioni ai campioni comuni. Usare i banchi di sviluppo per le misure per stadio e ripetere il replay con build operativa senza profiling. Questi dati stabiliscono quale operazione costa e se compromette il tracking. La revisione delle aritmetiche è successiva.
 
-**Primo incremento e chiusura.** La prima consegna è la ricostruzione, per C32 e per un PRN di controllo, di fase del seme, primo bordo del pilota, campione SF1 del ramo dati, tempo BDT e pseudorange allo stesso campione PVT. Annotare il primo passaggio divergente e il suo riferimento, quindi costruire la regressione minima su quel passaggio. Per la chiusura ripetere due partenze a freddo e un gap con hash di I/Q, sidecar, profilo e binario, riferimenti, unità e tolleranze fissate prima della prova. Valutare distintamente disponibilità, accuratezza su LNIKS, qualità del Doppler e sostenibilità in tempo reale. I limiti RF/CPU di accettazione vanno esplicitati come requisiti prima della campagna finale. I valori misurati il 27 novembre restano la baseline. Conservare gli I/Q fuori da Git e riportare le verifiche native sulla revisione effettivamente provata. [Banco e registro B8](../../development/profiling/B8/README.md)
+**Primo incremento e chiusura.** La prima consegna è la ricostruzione, per C32 e per un PRN di controllo, della stima di fase di codice e Doppler consegnata al tracking, primo bordo del pilota, campione SF1 del ramo dati, tempo BDT e pseudorange allo stesso campione PVT. Annotare il primo passaggio divergente e il suo riferimento, quindi costruire la regressione minima su quel passaggio. Per la chiusura ripetere due partenze a freddo e un gap con hash di I/Q, sidecar, profilo e binario, riferimenti, unità e tolleranze fissate prima della prova. Valutare distintamente disponibilità, accuratezza su LNIKS, qualità del Doppler e sostenibilità in tempo reale. I limiti RF/CPU di accettazione vanno esplicitati come requisiti prima della campagna finale. I valori misurati il 27 novembre restano la baseline. Conservare gli I/Q fuori da Git e riportare le verifiche native sulla revisione effettivamente provata. [Banco e registro B8](../../development/profiling/B8/README.md)
 
 Per riprendere C32, il manifest locale è `build/b8-rtl-repeat-gap-20261127/inputs.json`. Nella finestra RTL a 2,4 Msps l'offset nel file è 180.000.000 di campioni. L'epoca comune 120.009.600 del replay corrisponde al campione 300.009.600 del file. Usare sempre l'indice assoluto per incrociare le tre tracce C32 con l'I/Q. Il banco isolato attuale assume CI8, IF zero e spettro diretto. Per il successivo controllo SiGe occorre usare il percorso che legge IF e inversione dal sidecar o portare quei parametri nel banco. Per il confronto broadcast associare la data alla settimana e al TOW decodificati e verificare la coerenza con i metadati di registrazione.
 
@@ -411,6 +431,97 @@ Per Q14 e int32 richiedere parità bit per bit con il riferimento della modalit�
 
 Eseguire T1–T3 e i contratti toccati in CI per modifica. Eseguire i confronti temporali su host controllato e RF quando disponibile. Prima di ogni fase fissare input/hash, seed e numero di trial, dimensioni, tolleranze numeriche e criterio di decisione nel registro. Distinguere falsi allarmi per cella e per ricerca. Con 0 eventi in 100 prove indipendenti il limite superiore unilaterale al 95% è circa 0,0295. Una tale campagna non verifica una Pfa di 10⁻⁹.
 
+### 10.1 Requisito prioritario F6b · Integrazione coerente configurabile per segnale
+
+Il periodo coerente dei loop deve essere selezionabile da **GUI**, persistito nel
+profilo **INI** e verificabile via **API** per GPS L1 C/A, Galileo E1, EGNOS L1 e
+BeiDou B1C. Mostrare separatamente il valore richiesto e il periodo effettivo per
+canale. All'avvio e dopo una discontinuità partire con la cadenza di aggancio
+qualificata. Estendere l'integrazione solo dopo il sincronismo richiesto e
+ricalcolare i coefficienti dei loop interessati quando cambia il periodo.
+Preservare cadenza, segno e riferimento in campioni dei prompt di demodulazione e
+delle osservazioni. Conservare le fasi di acquisizione, il passaggio al tracking
+e i relativi riferimenti in chip e campioni.
+
+| Segnale | Stato e lavoro restante |
+|---|---|
+| GPS L1 C/A | Operativo a 1, 2, 4, 5, 10 o 20 ms. FLL e prompt LNAV a 1 ms. PLL e DLL passano al periodo richiesto su gruppi allineati entro un bit dopo il sincronismo. Test Windows a 5 ms eseguito. Completare la qualifica della matrice dei periodi. |
+| Galileo E1 | Partenza a 4 ms. Qualificare gli intervalli estesi gestendo il segno dei simboli E1-B oppure il sincronismo e la rimozione del secondario sul pilota, secondo la componente usata. |
+| EGNOS L1 | Partenza a 1 ms. Qualificare il passaggio a 2 ms sulla fase di simbolo identificata dal decoder, mantenendo il percorso FEC e la validazione CRC. |
+| BeiDou B1C | Partenza a 10 ms. Qualificare i multipli del periodo primario sul pilota dopo sincronismo e compensazione del secondario, mantenendo i prompt dati B-CNAV1. |
+
+#### Accumulo coerente e non coerente, modalità dati/pilota
+
+Classic ha già affrontato le durate di integrazione coerente e non coerente
+per Galileo. Partire dal suo codice e dai profili Galileo per ricostruire la
+cadenza dei blocchi, i vincoli di segno e le prove riutilizzabili. Per le somme
+non coerenti distinguere durata del singolo blocco, numero di blocchi e durata
+totale. Conservare le decisioni dell'acquisizione operativa durante la migrazione.
+
+BeiDou B1C condivide con Galileo E1 la struttura a due componenti dati e pilota.
+Riutilizzare l'architettura di accumulo e selezione dei correlatori, con repliche,
+periodi, modulazione e sincronismo del secondario propri di ciascun segnale.
+
+Integrare il **pilota Galileo E1-C** nel tracking. Esporre in GUI una scelta
+indipendente per **Galileo E1** e **BeiDou B1C**, persistita nel profilo e
+riportata dalla telemetria del canale.
+
+| Modalità | Prompt (P) | Early e Late (E/L) |
+|---|---|---|
+| Solo dati | Galileo E1-B o B1C dati | Stessa componente dati |
+| Dati + pilota | Galileo E1-B o B1C dati | Galileo E1-C o B1C pilota |
+
+In modalità mista il DLL usa E/L del pilota. Il prompt dati resta a disposizione
+dei loop di portante e del decoder alla cadenza prevista. Verificare
+separatamente polarità, allineamento temporale, sincronismo e rimozione del
+secondario del pilota, guadagno del discriminatore DLL, transizione FLL→PLL,
+riaggancio e continuità di decodifica e pseudorange. Confrontare le due
+modalità sugli stessi campioni, con segnali deboli e multipath. La chiusura di
+F6b comprende entrambe le modalità per entrambi i segnali.
+
+#### Cadenza dei prompt dati, aggiornamento dei loop e carico CPU
+
+Separare l'intervallo di lavoro DSP, il periodo di produzione dei prompt dati
+e il periodo di aggiornamento dei loop. Per Galileo E1-B, con integrazione
+coerente richiesta di 16 ms, consegnare al decoder ogni prompt dati da 4 ms,
+in ordine e con il suo riferimento in campioni. Aggiornare i loop una volta
+ogni quattro intervalli da 4 ms e ricalcolare i coefficienti per 16 ms.
+Compensare i cambi di segno dei simboli o del codice secondario nella sola
+somma destinata ai loop, secondo la componente usata. Se il segno non è
+disponibile, mantenere la durata coerente qualificata o usare la combinazione
+non coerente prevista dal profilo.
+
+Sfruttare la linearità della correlazione per sommare i contributi complessi
+su tranche oppure elaborare il blocco in un'unica chiamata se il budget CPU
+e le scadenze lo consentono. Anche nel secondo caso conservare i quattro
+prompt intermedi. Preservare l'avanzamento di fase di codice e portante e
+verificare la parità dei risultati tra blocco unico e tranche.
+
+Applicare lo stesso principio a BeiDou B1C. I prompt dati restano alla
+cadenza di 10 ms del percorso B-CNAV1. Provare gli aggiornamenti dei loop
+su multipli di 10 ms compatibili con la componente, dopo aver verificato
+sincronismo e compensazione del segno. Qualificare le durate su BeiDou
+indipendentemente da quelle di Galileo.
+
+Il **risparmio CPU è un requisito di accettazione**. A parità di cattura,
+canali, backend e configurazione, confrontare il profilo con aggiornamento
+dei loop a ogni prompt, il profilo esteso a tranche e il profilo a blocco
+unico. Misurare tempo CPU per secondo di segnale e per canale, separando
+correlazione, accumulo, demodulazione e aggiornamento dei loop. Registrare
+anche picchi di carico, latenza, scadenze e gap. Per qualificare il risparmio
+dimostrare una riduzione misurabile del costo complessivo mentre i prompt
+arrivano tutti alla cadenza prevista e tracking e PVT rispettano i criteri
+di continuità e accuratezza del piano.
+
+Per chiudere F6b verificare persistenza e valori limite, sincronismo e perdita,
+riaggancio e gap, continuità di portante e codice, transizione FLL→PLL e
+ricalcolo alla durata effettiva. Confrontare decodifica e osservabili agli stessi
+campioni e misurare RMS e continuità dei fix contro un riferimento noto.
+Ripetere su Windows, Linux e macOS. F6b è distinto dallo studio F6a sul Doppler
+di codice e non richiede variazioni delle soglie o delle decisioni di
+acquisizione. La derivazione indipendente dei coefficienti di anello resta
+da qualificare. [Contratto tracking](TRACKING.md#configurable-loop-filters)
+
 ## 11. Ipotesi e decisioni aperte
 
 Per ogni nuovo confronto registrare gli input distribuibili, l'host di misura, il riferimento numerico e le tolleranze per famiglia. Una baseline deterministica sintetica è utilizzabile anche se manca un replay RF con verità nota. In tal caso la qualifica dell'accuratezza di posizione rimane aperta. F2a ha una prova autonoma sul denominatore.
@@ -462,11 +573,14 @@ Durante F4 conservare ricerca coarse, raffinamento Doppler, raffinamento codice 
 | 2026-11-27 | B8 | Diagnosi C11 nel tracker isolato | Windows x64 Release, stessi campioni e semi B8 | Dalla fine della cattura al tracking trascorrono 5,79 s e 13,26 s. Riprodotta una trama al primo avvio e zero al secondo e dopo il gap | Distinguere l'attesa dalla durata della ricerca e localizzare il mancato allineamento o la mancata validazione delle trame successive. [Replay C11](../../development/profiling/B8/README.md#riproduzione-isolata-del-tracking-c11). |
 | 2026-11-27 | B8 | PVT a tre costellazioni su nuove catture | Windows x64 Release, HackRF, RTL-SDR e SiGe | Cinque finestre da 100 s con partenze distinte. 188 fix con GPS, Galileo e BeiDou, zero gap e zero perdite | Ripetere dopo un gap sulle nuove catture e confrontare con un riferimento indipendente. [Confronto](../../development/profiling/B8/README.md#confronto-su-nuove-catture-e-partenze-diverse). |
 | 2026-11-27 | B8 | Ripetibilità e recupero verificati, accuratezza aperta | Windows x64 Release, RTL-SDR e riferimento LNIKS | 49 fix a tre costellazioni in ciascun avvio a freddo, 27 dopo il gap. RMS 3D 12,67/12,64 m a freddo, 256,76 m dopo il gap | Indagare la discrepanza delle osservabili con il tracker isolato e gli errori HackRF rilevati alle epoche comuni. [Risultati](../../development/profiling/B8/README.md#ripetizione-rtl-sdr-con-gap-e-riferimento-lniks). |
+| 2026-11-27 | B8 | Discrepanza C32 riprodotta alla stessa epoca PVT | Windows x64 Release, RTL-SDR, tracker isolato | Circa 197 m di differenza di pseudorange variando solo la fase di codice acquisita, fino a 0,105 m variando solo il Doppler iniziale. | Identificare il picco principale con correlazioni pilota indipendenti ed estendere il confronto al post-gap e a HackRF. [Diagnosi C32](../../development/profiling/B8/README.md#diagnosi-c32-alla-stessa-epoca-pvt). |
+| 2026-11-27 | B8 | Matrice RTL con due avvii e gap eseguita, accuratezza aperta | Windows x64 Release, stime effettive, RTL-SDR e LNIKS | 40/40 fix a tre costellazioni a freddo, 27 dopo il gap, zero perdite. RMS 3D 7,36/59,91 m a freddo, 41,30 m dopo il gap. | Qualificare la banda utile del DLL e isolare il passaggio che lascia lo scarto di codice di circa 0,66 chip osservato in due assegnazioni storiche. [Replay e riferimento](../../development/profiling/B8/README.md#ripetizione-rtl-sulla-revisione-corrente). |
 | 2026-11-26 | F6/B8 | Ripetizione GPS/Galileo con traccia per PRN | Windows x64 Release, stessa cattura RTL | Nei due avvii profilati coincidono le 71 decisioni sulle chiavi comuni. Misurate attesa, coda d'ingresso e prima integrazione osservata. | L'attesa di presa in carico varia tra gli avvii. Resta aperta la causa dell'avvio storico a zero integrazioni. [Traccia per PRN](../../development/profiling/B8/README.md#ripetizione-con-traccia-per-prn). |
 | 2026-11-26 | B9 | Tentativo di apertura RF eseguito | Enumerazione multisdr Windows | Apertura HackRF senza dispositivo disponibile | Cattura e replay della prova RF in attesa. |
 | 2026-11-26 | B10 | Stati e anteprima disponibili | Edge su Windows, telemetria live compatibile e fixture B1C | Stati separati, PRN 63, soluzione mista e layout mobile | Selezione B1C operativa e verifiche native Linux/macOS in attesa. |
 | 2026-11-27 | B9 | Prova RF HackRF acquisita come evidenza | Ricezione diretta Windows e nuove catture HackRF | Avvio RF con B1C attivo e catture verificate. I replay hanno usato B1C nel PVT a tre costellazioni | Su indicazione dell'utente si usa la prova già eseguita. [Evidenza RF](../../development/profiling/B8/README.md#b9--rf-sul-dispositivo). |
 | 2026-11-27 | B10 | Verifica funzionale Windows completata | Edge e servizio operativo | Selezione B1C salvata nell'INI e applicata all'avvio. Stati separati, PRN 63 e PVT misto verificati | La qualifica del replay B8 e le verifiche native Linux/macOS conservano la propria evidenza. |
+| 2026-11-27 | B10 | Verifica funzionale ripetuta dopo B8 | Windows x64 Release, Edge/Playwright | Passate 3 prove GUI su profilo operativo, liste e dettagli canale, PRN 63, stati parziali, PVT misto e mobile. | Evidenza browser Windows. Verifiche Linux/macOS da eseguire sui rispettivi host. [B10](../../development/profiling/B8/README.md#b10--canali-messaggi-e-pvt). |
 | 2026-11-21 | U1–U6 | Proposto | Baseline `970c0dc` | Da eseguire per vista | U2 coordinato con F7. |
 | 2026-11-21 | F1 | Approvato | Baseline `970c0dc` | Riprodotto il difetto del banco PCPS a HEAD | Approvazione limitata alla fase F1. |
 | 2026-11-21 | F1 | Verificato | `970c0dc` → stesso HEAD con patch F1 locale, SHA-256 del driver e del binario nel report | Oracolo indipendente a 8192/16384, 144 ricerche cronometrate, 29/29 CTest Release con ripetizione del contratto di build, build normale verificata. [Report e dati grezzi](../../development/profiling/F1/README.md) | Q14 e int32 fuori tolleranza sulle mappe wrong-Doppler. F2a attende approvazione. |
@@ -493,6 +607,8 @@ Le capacità già presenti nella baseline, compresi PCPS intero, backend SIMD e 
 Le decisioni che beneficiano di una seconda review sono la dimostrazione dei bound e del rounding per SIMD int32 e prodotti stretti (F4/F5), la correlazione circolare B1C e l'ambiguità del pilota (B1/B2), la conformità LDPC/CRC con vettori indipendenti (B4) e la coerenza BDT/GPST/GST con il rango del PVT misto (B6/B7). Per ciascuna presentare la decisione concreta, lo spezzone di codice o modello, un controesempio e la prova che lo copre.
 
 ### Consegna metodologica a fine piano
+
+**Scelta dei backend DSP a fine piano (F7).** Rendere selezionabili a runtime, da GUI/API/INI, i backend disponibili per la CPU e il profilo. La build distribuita deve includere i backend qualificati per la piattaforma senza richiedere una ricompilazione per selezionarli. Mantenere Auto come scelta esplicita accanto a quella manuale, mostrare il backend effettivo e segnalare una selezione indisponibile. Per ora valgono la configurazione e i default presenti.
 
 A fine piano consegnare una spiegazione degli algoritmi effettivamente implementati e delle scelte che li motivano. Descrivere il flusso dai campioni I/Q alle decisioni, i modelli del segnale e della replica, l'uso della periodicità e della linearità, griglie, finestre e associazione delle fasi, accumuli coerenti e non coerenti, ambiguità BOC, criteri di conferma e continuità del tracking. Per ogni alternativa spiegare cosa si conserva o si perde, confrontare costo, latenza e comportamento numerico sulle stesse prove e dichiarare i limiti evidenziati da sintetico, replay e RF. Trattare separatamente le scelte metodologiche e le implementazioni aritmetiche o SIMD.
 

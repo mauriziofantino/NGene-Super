@@ -51,18 +51,38 @@ does not establish RF hardware validation on every platform.
 
 ## Build and launch
 
+Run the same commands from the repository root on Windows, Linux and macOS:
+
+```sh
+cmake -P build.cmake
+cmake -DACTION=clean -P build.cmake
+cmake -DACTION=rebuild -DJOBS=4 -P build.cmake
+```
+
+CMake must be on PATH (4.2 or later on Windows, 3.26 or later elsewhere).
+On Windows a Visual Studio Developer PowerShell normally exposes the bundled CMake.
+The script selects the native architecture and matching DSP backend, builds in Release
+and runs CTest. Outputs go under `build/native-<os>-<arch>/`.
+
+Add `-DMULTISDR=ON` before `-P` to build the native SDR adapters. Use the same
+option to clean that build. On Linux and macOS, install the development libraries
+for libusb, libhackrf, librtlsdr and libbladeRF first.
+After compiling, the script checks the executable's adapter list and prints its
+exact launch command. Use that executable to open the Web UI. The default build
+and the MultiSDR build are in different directories, and each running service
+reports the adapters compiled into its own executable.
+On x86, the report also shows SSE2 and AVX2 support on the current host.
+Native builds probe AVX2 and compile the additional Q14 and INT32 kernels when
+the CPU and OS support it. The required SSE2 fallback remains available on x86-64.
+ARM64 builds include the NEON INT32 kernel. The report shows which kernels are
+compiled and which Q14 FFT backend is active. Use `-DAUTO_SIMD=OFF` before
+`-P` to keep the baseline build. This option leaves the configured FFT arithmetic
+mode in the receiver profile intact.
+
 ### Windows
 
 Install Git, Visual Studio 2026 with the C/C++ workload and Windows SDK, and CMake 4.2 or
-later (the Visual Studio CMake component is supported). From the repository root:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -MultiSdr
-.\build\msvc-x64-multisdr\Release\ngene.exe --web --port 8080
-```
-
-The script configures and builds all four native input adapters and stages their DLLs.
-The first build may download pinned dependencies. USB drivers remain a separate setup
+later (the Visual Studio CMake component is supported). The first build may download pinned dependencies. USB drivers remain a separate setup
 step; the SiGe FX2 firmware is embedded and loaded into RAM when Evo opens the receiver.
 See [Getting started](https://github.com/mauriziofantino/nav-ngene-evo/wiki/Getting-Started) for replay-only
 setup and the first operating session. Additional platform build details are in the

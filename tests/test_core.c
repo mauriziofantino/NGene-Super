@@ -62,7 +62,8 @@ static void TestConfig(void)
     CHECK(Parse("[galileo_acquisition]\nlast_prn=33\n", &c) == NG_ERROR);
     CHECK(Parse("[galileo_acquisition]\nenabled=maybe\n", &c) == NG_ERROR);
     CHECK(Parse("[beidou_acquisition]\nenabled=true\nfirst_prn=33\nlast_prn=63\n"
-                "[receiver]\nbeidou_reserved=4\n", &c) == NG_OK);
+                "[receiver]\nbeidou_reserved=4\n",
+                &c) == NG_OK);
     CHECK(c.beidouAcquisition.enabled && c.beidouAcquisition.firstPrn == 33 &&
           c.beidouAcquisition.lastPrn == 63 && c.tracking.beidouChannels == 4);
     CHECK(Parse("[beidou_acquisition]\nlast_prn=64\n", &c) == NG_ERROR);
@@ -106,6 +107,9 @@ static void TestConfig(void)
         c.galileoAcquisition.lastPrn = 8;
         c.galileoAcquisition.xorCorrelation = 1;
         c.galileoAcquisition.fftSize = 4096;
+        c.beidouAcquisition.falseAlarmProbability = 2e-9;
+        c.beidouAcquisition.squareCarrier = 1;
+        c.beidouAcquisition.xorCorrelation = 1;
         c.acquisition.cpuBudget = c.galileoAcquisition.cpuBudget = 0.5;
         c.tracking.fastCarrier = 1;
         c.tracking.dopplerSmoothingMs = 480;
@@ -119,6 +123,8 @@ static void TestConfig(void)
         CHECK(loaded.galileoAcquisition.enabled == 1 && loaded.acquisition.enabled == 1);
         CHECK(loaded.galileoAcquisition.firstPrn == 7 && loaded.galileoAcquisition.lastPrn == 8);
         CHECK(loaded.galileoAcquisition.xorCorrelation == 1);
+        CHECK(loaded.beidouAcquisition.falseAlarmProbability == 2e-9 &&
+              loaded.beidouAcquisition.squareCarrier && loaded.beidouAcquisition.xorCorrelation);
         CHECK(loaded.galileoAcquisition.fftSize == 4096 && loaded.acquisition.fftSize == 0);
         CHECK(loaded.acquisition.cpuBudget == 0.5 && loaded.galileoAcquisition.cpuBudget == 0.5);
         CHECK(loaded.tracking.fastCarrier == 1);
@@ -136,7 +142,8 @@ static void TestConfig(void)
     CHECK(Parse("[galileo_acquisition]\nfft_size=2048\n", &c) == NG_ERROR);
     CHECK(Parse("[tracking]\nfast_carrier=true\n", &c) == NG_OK && c.tracking.fastCarrier == 1);
     CHECK(Parse("[dsp]\ngps_fft=integer_precise\ngalileo_fft=integer_scaled\n"
-                "spectrum_fft=float\ntracking_mixer_bits=16\n", &c) == NG_OK &&
+                "spectrum_fft=float\ntracking_mixer_bits=16\n",
+                &c) == NG_OK &&
           c.acquisition.fftMode == NG_SEARCH_FFT_INTEGER_PRECISE &&
           c.galileoAcquisition.fftMode == NG_SEARCH_FFT_INTEGER_SCALED &&
           c.analysis.fftMode == NG_SEARCH_FFT_FLOAT && c.tracking.mixerBits == 16);

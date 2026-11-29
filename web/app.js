@@ -2,7 +2,7 @@ import {createReceiverWorkspace} from './workspace.js';
 import {createReceiverConfiguration} from './receiver-config.js';
 import {moduleParameters} from './module-parameters.js';
 import {frequencyUnits, frequencyToHz, frequencyFromHz} from './frequency-units.js';
-import {createWaterfallSurface, createWaterfallScroll, reliefPalette} from './waterfall-relief.js';
+import {createWaterfallSurface, createWaterfallScroll, projectSurfacePoint, reliefPalette} from './waterfall-relief.js';
 
 const selectedSession = 'receiver';
 const sessionPrefix = () => '';
@@ -183,6 +183,15 @@ function parseIni(text) {
       delete parsed[oldKey];
     }
   }
+  delete parsed['beidou_acquisition.enabled'];
+  if (Object.hasOwn(parsed, 'tracking.egnos')) {
+    parsed['receiver.egnos'] ??= parsed['tracking.egnos'];
+    delete parsed['tracking.egnos'];
+  }
+  if (Object.hasOwn(parsed, 'tracking.broadcast_ionosphere')) {
+    parsed['navigation.broadcast_ionosphere'] ??= parsed['tracking.broadcast_ionosphere'];
+    delete parsed['tracking.broadcast_ionosphere'];
+  }
   return parsed;
 }
 function toIni(object) {
@@ -205,11 +214,10 @@ function dirtyState(changed) {
 }
 const settingsTopics = {
   source: ['Front end', 'Choose the live SDR or recorded input, sample format, tuning and gains.', 'Before start'],
-  receiver: ['Receiver & signals', 'Configure execution and common stream buffers. GNSS processing modules are unavailable.', 'Before start'],
-  acquisition: ['Acquisition', 'GPS L1 C/A search, refinement and independent 3-of-4 confirmation.', 'Before start'],
+  receiver: ['Receiver & signals', 'Configure shared channels and reservations for GPS, Galileo and BeiDou.', 'Before start'],
+  acquisition: ['Acquisition', 'Configure the GPS, Galileo and BeiDou searches.', 'Before start'],
   tracking: ['Tracking', 'Configure worker allocation and multi-correlator geometry.', 'Before start'],
-  dsp: ['DSP Arithmetic', 'Choose the arithmetic used by acquisition and tracking.', 'Before start'],
-  navigation: ['Navigation & PVT', 'Configure solution rate, satellite selection, smoothing and navigation corrections.', 'Module unavailable'],
+  navigation: ['Navigation & PVT', 'Configure corrections used by the navigation solution.', 'Before start'],
   recording: ['Capture to disk', 'Choose a name, receiver-side folder and pre/post capture point.', 'Before start'],
   analysis: ['Diagnostic processing', 'NGene computes PSD and histograms. Apply these settings during reception.', 'Runtime'],
   display: ['Plot appearance', 'Adjust axes, colours and history in this browser.', 'Display only'],
@@ -282,7 +290,10 @@ function buildForm() {
       if (input.max !== '') input.max = String(Number(input.max) / scaledFrequency.scale);
     }
     input.id = `config_${key.replaceAll('.', '_')}`;
-    input.value = frequencyFromHz(key, values[key]); input.addEventListener('input', () => {
+    const displayed = frequencyFromHz(key, values[key]);
+    input.value = input.type === 'number' && input.step === 'any' && /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)$/i.test(displayed) &&
+      Number.isFinite(Number(displayed)) ? String(Number(displayed)) : displayed;
+    input.addEventListener('input', () => {
       values[key] = frequencyToHz(key, input.value) ?? input.value.trim();
       if (key === 'rtlsdr.auto_gain' && input.value === 'false' && deviceCaps?.source === 'rtlsdr') {
         const gains = deviceCaps.tuner_gains_tenths_db || [];
@@ -331,7 +342,7 @@ function updateSourceFields() {
   if(tuning){tuning.min=(caps?.frequency_min_hz||0)/1e6;tuning.max=(caps?.frequency_max_hz||(source==='rtlsdr'?4294967295:6000000000))/1e6;}
   for(const key of ['frontend.sample_rate_hz','frontend.center_frequency_hz','frontend.signal_frequency_hz','hackrf.bandwidth_hz']) {const input=document.querySelector(`[name="${key}"]`);if(input)input.disabled=!editable()||source==='sige';}
   const bandwidth=document.querySelector('[name="hackrf.bandwidth_hz"]');if(bandwidth)bandwidth.closest('.field')?.classList.toggle('hidden',source==='sige');
-  $('sigeInfo').classList.toggle('hidden',source!=='sige');
+  $('sigeInfo').classList.toggle('hidden',source!=='sige'||selectedSettings!=='source');
   for (const group of document.querySelectorAll('[data-group]')) {
     const kind = {'HackRF':'hackrf','RTL-SDR':'rtlsdr','bladeRF':'bladerf','File replay':'file'}[group.dataset.group];
     group.classList.toggle('hidden', Boolean(kind && source !== kind));
@@ -533,6 +544,7 @@ async function connect() {
 const analysisFields = [
   ['spectrum_enabled','Spectrum enabled',['true','false']],
   ['histogram_enabled','Histogram enabled',['true','false']],
+  ['fft_mode','Spectrum FFT arithmetic',['float','integer_precise','integer_scaled']],
   ['fft_size','FFT size',[256,512,1024,2048,4096,8192,16384]],
   ['window','Window',['rectangular','hann','hamming','blackman','blackman_harris']],
   ['overlap_percent','FFT overlap (%)',null,0,99,1],
@@ -554,14 +566,89 @@ const waterfallScroll=createWaterfallScroll(waterfallScrollDuration);
 let initialDisplayFit=false, displayRangeTouched=false;
 let analysisConfigRevision='0', plotConfigBusy=false, lastSpectrumComputation=null;
 const plotIds=['spectrum','waterfall','waterfall3D'];
+const waveletIds=['scalogram','scalogram3D'];
+const waveletToggle=id=>$('show'+id[0].toUpperCase()+id.slice(1));
+const hasWavelet=()=>waveletIds.some(id=>waveletToggle(id).checked);
+let waveletFrame=null,waveletIdentity='',waveletSurface=null;
+const waveletBitmap=document.createElement('canvas'),wavelet3DBitmap=document.createElement('canvas');
+
+function acceptWavelet(frame,revision){
+  if(!(diagnosticInterest()&4)||!frame?.dbfs?.length||!(frame.sample_rate_hz>0))return;
+  const identity=[revision,frame.epoch,frame.sequence].join(':');
+  if(identity===waveletIdentity)return;
+  // The 3D renderer uses the first and last sequence to invalidate its cached mesh.
+  const columns=frame.dbfs.map(values=>({values,sequence:identity})),rate=frame.sample_rate_hz;
+  const times=columns.map((_,index)=>Math.round(frame.first_offset+
+    index*(frame.last_offset-frame.first_offset)/(columns.length-1)));
+  const half=columns[0].values.length/2;
+  const frequencies=columns[0].values.map((_,scale)=>{
+    const band=scale>=half?scale-half:half-1-scale;
+    return (scale>=half?1:-1)*rate*2**(4*band/(half-1))/64;
+  });
+  waveletFrame={columns,times,rate,frequencies};
+  waveletIdentity=identity;
+  drawWavelets();
+}
+function drawWavelets(){
+  if(!(diagnosticMask()&4))return;
+  for(const id of waveletIds){
+    if(!waveletToggle(id).checked)continue;
+    const area=surface(id);
+    if(!area)continue;
+    const {ctx,left,top,bottom}=area,right=area.right-42;
+    if(!waveletFrame){ctx.fillStyle='#8fa6ba';ctx.fillText('Waiting for I/Q',left,top+20);continue;}
+    const {columns,times,rate,frequencies}=waveletFrame,lo=-80,hi=0;
+    const width=right-left,height=bottom-top;
+    let projection;
+    if(id==='scalogram3D'){
+      try{
+        waveletSurface??=createWaterfallSurface(wavelet3DBitmap);
+        const geometry=waveletSurface.draw([...columns].reverse(),frequencies.length,columns.length,
+          lo,hi,Math.max(1,Math.round(width)),Math.max(1,Math.round(height)));
+        projection=geometry.projection;
+        ctx.drawImage(wavelet3DBitmap,left,top,width,height);
+      }catch(error){ctx.fillStyle='#ffb4b8';ctx.fillText(error.message,left,top+20);continue;}
+    }else{
+      waveletBitmap.width=columns.length;waveletBitmap.height=frequencies.length;
+      const bitmap=waveletBitmap.getContext('2d'),image=bitmap.createImageData(columns.length,frequencies.length);
+      for(let col=0;col<columns.length;col++)for(let row=0;row<frequencies.length;row++){
+        const level=Math.max(0,Math.min(255,Math.round(255*(columns[col].values[row]-lo)/(hi-lo))));
+        const offset=4*((frequencies.length-1-row)*columns.length+col);
+        image.data.set([...waterfallPalette[level],255],offset);
+      }
+      bitmap.putImageData(image,0,0);
+      ctx.imageSmoothingEnabled=false;
+      ctx.drawImage(waveletBitmap,left,top,width,height);
+    }
+    drawColourBar({...area,right},projection?reliefPalette:waterfallPalette,lo,hi,true);
+    ctx.fillStyle='#a5bbce';
+    ctx.textAlign='right';
+    for(const index of [0,7,15,16,24,31]){
+      const axis=2*index/(frequencies.length-1)-1;
+      const y=projection
+        ? top+(1-projectSurfacePoint(axis,0,1,{matrix:projection}).y)*height/2
+        : bottom-(index+0.5)/frequencies.length*height;
+      const khz=frequencies[index]/1000;
+      ctx.fillText(khz.toFixed(Math.abs(khz)>=100?0:Math.abs(khz)>=1?1:2),left-7,y+4);
+    }
+    const milliseconds=times.at(-1)/rate>=0.001;
+    for(let i=0;i<=4;i++){
+      const column=Math.round(i*(times.length-1)/4);
+      const position=projection?column/(times.length-1):(column+0.5)/times.length;
+      const time=times[column]*(milliseconds?1e3:1e6)/rate;
+      ctx.textAlign=i===0?'left':i===4?'right':'center';
+      ctx.fillText(time.toFixed(milliseconds?2:1)+(milliseconds?' ms':' µs'),left+position*width,bottom+18);
+    }
+  }
+}
 const plotToggle=id=>$(id==='spectrum'?'showSpectrum':id==='waterfall'?'showWaterfall':'showWaterfall3D');
 const plotSelection=()=>Object.fromEntries(plotIds.map(id=>[id,plotToggle(id).checked]));
 const anyPlotEnabled=()=>plotIds.some(id=>plotToggle(id).checked);
 let previousPlotSelection=plotSelection();
 const plotWork={spectrum:0,waterfall:0,waterfall3D:0};
 let waterfall3DRender={mode:'3d',style:'mesh',rows:0,columns:0};
-function diagnosticVisibility(){return document.hidden||activeWorkspaceView!=='rf'?0:(anyPlotEnabled()?1:0)|($('showHistogram').checked?2:0);}
-function diagnosticEnabled(name){const value=analysisConfig?.[name]??savedValues[`analysis.${name}`];return value!==false&&value!=='false';}
+function diagnosticVisibility(){return document.hidden||activeWorkspaceView!=='rf'?0:(anyPlotEnabled()?1:0)|($('showHistogram').checked?2:0)|(hasWavelet()?4:0);}
+function diagnosticEnabled(name){const value=analysisConfig?.[name]??savedValues[analysisProfileKey(name)];return value!==false&&value!=='false';}
 function plotEnabled(id){return diagnosticEnabled('spectrum_enabled')&&plotToggle(id).checked;}
 function syncPlotVisibility(){
   const computation=diagnosticEnabled('spectrum_enabled');
@@ -584,20 +671,21 @@ function syncPlotVisibility(){
 }
 function diagnosticMask(){
   const visible=diagnosticVisibility();
-  return (visible&1&&diagnosticEnabled('spectrum_enabled')?1:0)|(visible&2&&diagnosticEnabled('histogram_enabled')?2:0);
+  return (visible&1&&diagnosticEnabled('spectrum_enabled')?1:0)|(visible&2&&diagnosticEnabled('histogram_enabled')?2:0)|(visible&4);
 }
 function diagnosticInterest(){return paused?0:diagnosticMask();}
 /** Apply current server settings without replacing unrelated profile or diagnostic drafts. */
+function analysisProfileKey(name){return name==='fft_mode'?'dsp.spectrum_fft':`analysis.${name}`;}
 function acceptAnalysisConfig(result){
   const iniDraft=$('iniEditor').value,customIni=iniDraft!==toIni(values);
   revision=result.revision;analysisConfigRevision=revision;
   for(const [name,value] of Object.entries(result.analysis)){
-    const key=`analysis.${name}`,previous=savedValues[key],next=String(value),input=$(`analysis_${name}`);
+    const key=analysisProfileKey(name),previous=savedValues[key],next=String(value),input=$(`analysis_${name}`);
     if(name==='spectrum_enabled'||values[key]===previous)values[key]=next;
     if(input&&(name==='spectrum_enabled'||input.value===previous))input.value=next;
     savedValues[key]=next;
   }
-  analysisDirty=analysisFields.some(([name])=>$(`analysis_${name}`)?.value!==savedValues[`analysis.${name}`]);
+  analysisDirty=analysisFields.some(([name])=>$(`analysis_${name}`)?.value!==savedValues[analysisProfileKey(name)]);
   analysisErrors.delete('spectrum_enabled');fieldFeedback($('analysis_spectrum_enabled'),'');
   dirtyState(true);if(customIni)$('iniEditor').value=iniDraft;resetAnalysis(result.analysis);
 }
@@ -634,7 +722,7 @@ function buildAnalysisForm() {
     const input=document.createElement(options?'select':'input');input.id=`analysis_${name}`;input.name=name;
     if(options)for(const value of options){const option=document.createElement('option');option.value=String(value);option.textContent=String(value);input.append(option);}
     else {input.type='number';input.min=min;input.max=max;input.step=step;}
-    input.value=savedValues[`analysis.${name}`] ?? '';input.addEventListener('input',()=>{analysisDirty=true;setAnalysisNotice(analysisHelp);refreshAnalysisErrors();});
+    input.value=savedValues[analysisProfileKey(name)] ?? '';input.addEventListener('input',()=>{analysisDirty=true;setAnalysisNotice(analysisHelp);refreshAnalysisErrors();});
     input.addEventListener('blur',()=>{analysisTouched.add(name);refreshAnalysisErrors();});label.append(input);attachFieldFeedback(input,label);$('analysisFields').append(label);
   }
   syncPlotVisibility();controls();
@@ -665,18 +753,21 @@ $('analysisForm').addEventListener('submit',async event=>{
   event.preventDefault();
   if(!refreshAnalysisErrors(true)){ $(`analysis_${analysisErrors.keys().next().value}`).focus();return; }
   const body={revision};
-  for(const [name] of analysisFields){const value=$(`analysis_${name}`).value;body[name]=name.endsWith('_enabled')?value==='true':['window','temporal','units','spectrum_source','histogram_source'].includes(name)?value:Number(value);}
+  for (const name of ['spectrum_source','histogram_source']) {
+    if (savedValues[analysisProfileKey(name)]) body[name]=savedValues[analysisProfileKey(name)];
+  }
+  for(const [name] of analysisFields){const value=$(`analysis_${name}`).value;body[name]=name.endsWith('_enabled')?value==='true':['fft_mode','window','temporal','units','spectrum_source','histogram_source'].includes(name)?value:Number(value);}
   httpBusy=true;controls();
   try {
     const result=await api('analysis/config',body);revision=result.revision;analysisConfigRevision=revision;
-    for(const [name,value] of Object.entries(result.analysis)){savedValues[`analysis.${name}`]=String(value);values[`analysis.${name}`]=String(value);}
+    for(const [name,value] of Object.entries(result.analysis)){savedValues[analysisProfileKey(name)]=String(value);values[analysisProfileKey(name)]=String(value);}
     analysisDirty=false;dirtyState(true);resetAnalysis(result.analysis);
     setAnalysisNotice('Applied to this session. Use Apply & save in Receiver configuration while stopped to persist the full profile.');
     log('Analysis parameters applied without restarting the receiver.');requestStatus();
   } catch(error){setAnalysisNotice(error.message,true);log(error.message,true);}
   finally{httpBusy=false;controls();}
 });
-function resetAnalysis(config=null){analysisSnapshot=null;analysisConfig=config;analysisSequence='0';histogramSequence='';analysisRevision='';waterfallHistory=[];waterfallTime=-Infinity;waterfallScroll.reset();skippedDisplay=0;rejectedFrames=0;syncPlotVisibility();drawAnalysis();}
+function resetAnalysis(config=null){waveletFrame=null;waveletIdentity='';analysisSnapshot=null;analysisConfig=config;analysisSequence='0';histogramSequence='';analysisRevision='';waterfallHistory=[];waterfallTime=-Infinity;waterfallScroll.reset();skippedDisplay=0;rejectedFrames=0;syncPlotVisibility();drawAnalysis();}
 function psdIntegrity(a){
   if(!Array.isArray(a.dbfs)||a.dbfs.length>1024||a.dbfs.length!==Math.min(a.fft_size,1024))return false;
   let hash=2166136261,sum=0,min=Infinity,max=-Infinity;
@@ -695,6 +786,7 @@ function renderAnalysis(a,configRevision=null){
   analysisConfig=a.config;
   syncPlotVisibility();
   if(paused)return;
+  acceptWavelet(a.wavelet,a.revision);
   const mask=diagnosticMask();
   if(!mask)return;
   if(a.sequence==='0'){if(analysisSequence!=='0')resetAnalysis(a.config);return;}
@@ -794,13 +886,22 @@ const waterfallPalette=Array.from({length:256},(_,n)=>{
 const waterfall3DBitmap=document.createElement('canvas');
 let waterfallSurface=null;
 let waterfallRender={mode:'2d',rows:0,columns:0};
-function drawColourBar(s,palette,lo,hi){
+function drawColourBar(s,palette,lo,hi,graduated=false){
   const {ctx,top,bottom,right}=s,x=right+4,width=8,height=bottom-top;
   for(let j=0;j<height;j++){
     const colour=palette[Math.round(255*(1-j/Math.max(1,height-1)))];
     ctx.fillStyle=`rgb(${colour.join(',')})`;ctx.fillRect(x,top+j,width,1);
   }
-  ctx.fillStyle='#9eb6c9';ctx.fillText(String(hi),right-30,top-4);ctx.fillText(String(lo),right-65,top-4);
+  ctx.fillStyle='#9eb6c9';
+  if(graduated){
+    ctx.fillText('dBFS',x,top-5);
+    for(let step=0;step<=4;step++){
+      const label=hi-(hi-lo)*step/4;
+      ctx.fillText(String(label),x+width+4,top+4+step*(height-4)/4);
+    }
+  }else{
+    ctx.fillText(String(hi),right-30,top-4);ctx.fillText(String(lo),right-65,top-4);
+  }
 }
 function waterfallAxes(s,frequencyScale=1){
   const {ctx,left,right,top,bottom}=s,[lo,hi]=frequencyRange();
@@ -882,7 +983,9 @@ function animateWaterfallScroll(){
 function drawHistogram(id,data,color){
   if(!(diagnosticMask()&2))return;
   const s=surface(id);if(!s)return;const {ctx,w,h,left,right,top,bottom}=s;const percent=$('histScale').value==='percent',count=analysisSnapshot?.histogram_count||1;
-  const values=(data||[]).map(v=>percent?100*v/count:v),max=Number($('histMax').value)>0?Number($('histMax').value):Math.max(1,...values);
+  const values=(data||[]).map(v=>percent?100*v/count:v);
+  const peak=Math.max(0,...(analysisSnapshot?.histogram_i||[]),...(analysisSnapshot?.histogram_q||[]),...(data||[]));
+  const max=Number($('histMax').value)>0?Number($('histMax').value):Math.max(1,Math.ceil(1.15*peak)*(percent?100/count:1));
   ctx.fillStyle='#8fa6ba';ctx.fillText(percent?'%':'count',4,11);
   for(let j=0;j<=2;j++){const y=top+j*(bottom-top)/2;ctx.strokeStyle='#233446';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText((max*(1-j/2)).toFixed(percent?1:0),4,y+4);}
   const dw=(right-left)/(values.length||1);ctx.fillStyle=color;
@@ -900,11 +1003,15 @@ function drawHistogram(id,data,color){
   const mean=analysisSnapshot?.[id==='histogramI'?'stats_i':'stats_q']?.mean;
   if(Number.isFinite(mean)){
     ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(amplitudeX(mean),top);ctx.lineTo(amplitudeX(mean),bottom);ctx.stroke();
-    ctx.textAlign='right';ctx.fillStyle=color;ctx.fillText(`Mean ${mean.toFixed(4)} · ${(span/(values.length||1)).toFixed(0)} counts/bin`,right,11);
+    const countsPerBin=Number((span/(values.length||1)).toFixed(2));
+    ctx.textAlign='right';ctx.fillStyle=color;ctx.fillText(`Mean ${mean.toFixed(4)} · ${countsPerBin} counts/bin`,right,11);
+  }
+  if(values.some(v=>v>max)){
+    ctx.textAlign='left';ctx.fillStyle='#f1ba72';ctx.fillText('Above Y maximum',left+6,top+14);
   }
   ctx.restore();
 }
-function drawAnalysis(){const offset=waterfallScroll.offset(performance.now());drawSpectrum();drawWaterfall(offset);drawWaterfall3D(offset);drawHistogram('histogramI',analysisSnapshot?.histogram_i,'#39d5b0');drawHistogram('histogramQ',analysisSnapshot?.histogram_q,'#62a6ff');}
+function drawAnalysis(){const offset=waterfallScroll.offset(performance.now());drawWavelets();drawSpectrum();drawWaterfall(offset);drawWaterfall3D(offset);drawHistogram('histogramI',analysisSnapshot?.histogram_i,'#39d5b0');drawHistogram('histogramQ',analysisSnapshot?.histogram_q,'#62a6ff');}
 let plotDrawPending=false;
 function schedulePlotDraw(){if(plotDrawPending||!diagnosticMask())return;plotDrawPending=true;requestAnimationFrame(()=>{plotDrawPending=false;drawAnalysis();});}
 function clearWaterfallHistory(){waterfallHistory=[];waterfallTime=-Infinity;waterfallScroll.reset();drawWaterfall();drawWaterfall3D();}
@@ -1043,13 +1150,21 @@ $('showHistogram').addEventListener('change',()=>{syncHistogramVisibility();
   if($('showHistogram').checked&&!paused&&status)renderAnalysis(status.analysis,status.revision);
   requestStatus();});
 syncHistogramVisibility();
+for(const id of waveletIds){
+  waveletToggle(id).addEventListener('change',()=>{
+    $(id+'Body').classList.toggle('hidden',!waveletToggle(id).checked);
+    if(!hasWavelet()){waveletFrame=null;waveletIdentity='';}
+    drawWavelets();
+    requestStatus();
+  });
+}
 document.addEventListener('visibilitychange',requestStatus);
 $('hackrfPreset').addEventListener('click', () => { Object.assign(values, {'frontend.type':'hackrf','frontend.stream_format':'auto','frontend.sample_rate_hz':'16000000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'16000','hackrf.bandwidth_hz':'0','hackrf.lna_gain_db':'16','hackrf.vga_gain_db':'20','hackrf.rf_amp':'false','hackrf.antenna_power':'false','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'}); buildForm(); dirtyState(true); });
 $('exit').addEventListener('click', async () => { if (!confirm('Stop the receiver, finish recording and close the local NGene service?')) return; try { await api('shutdown', {}); quitting = true; notice('NGene is closing. Restart ngene --web to reconnect.'); } catch (error) { notice(error.message, true); } });
 setInterval(() => { if (waiting && performance.now() - lastRequest > 4000) socket?.close(); else if (statusRequestPending||performance.now() - lastRequest >= Number($('refresh').value)) requestStatus(); }, 10);
 
 const plotResizeObserver=new ResizeObserver(schedulePlotDraw);
-for(const id of ['spectrum','waterfall','waterfall3D','histogramI','histogramQ'])plotResizeObserver.observe($(id));
+for(const id of ['spectrum','waterfall','waterfall3D','histogramI','histogramQ',...waveletIds])plotResizeObserver.observe($(id));
 let observedChannelId=0,observedSent=0,observedPending=false;
 receiverWorkspace = createReceiverWorkspace({
   onChannelInterest(id) {
@@ -1169,3 +1284,72 @@ $('pickerUse').addEventListener('click', () => {
   notice(replaySelection.metadata_available ? 'Replay metadata loaded into the draft. Review, Apply & save, then Start receiver.' : 'File selected. Set sampling rate and RF parameters, then Apply & save.');
   $('replayFileDialog').close();
 });
+
+/** Fullscreen keeps the original plot mounted so live updates and controls retain their state. */
+function addPlotFullscreen() {
+  const plots = document.querySelectorAll(
+    '.plot-wrap canvas, .histogram-grid canvas, .caf-view canvas, .tracking-panel > svg, [data-pvt-sky], [data-pvt-map]'
+  );
+  let expanded = null;
+  const update = () => {
+    for (const button of document.querySelectorAll('.plot-fullscreen-toggle')) {
+      const active = button.parentElement === document.fullscreenElement || button.parentElement === expanded;
+      button.setAttribute('aria-pressed', String(active));
+      button.title = button.getAttribute('aria-label').replace(/^(?:Exit fullscreen|Fullscreen)/, active ? 'Exit fullscreen' : 'Fullscreen');
+      button.setAttribute('aria-label', button.title);
+      const scatter = button.parentElement.querySelector('[data-tracking-scatter]');
+      if (scatter) scatter.setAttribute('viewBox', active ? '185 0 270 260' : '0 0 640 260');
+    }
+  };
+  document.addEventListener('fullscreenchange', update);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && expanded) {
+      const button = expanded.querySelector('.plot-fullscreen-toggle');
+      expanded.classList.remove('plot-expanded');
+      expanded = null;
+      update();
+      button.focus();
+    }
+  });
+  for (const plot of plots) {
+    const panel = plot.matches('[data-pvt-map]') ? plot : plot.parentElement;
+    if (panel.classList.contains('plot-fullscreen')) continue;
+    panel.classList.add('plot-fullscreen');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'plot-fullscreen-toggle';
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    for (const [state, shape] of [['enter','M9 4H4V9 M15 4H20V9 M4 15V20H9 M20 15V20H15'],
+                                  ['exit','M4 9H9V4 M20 9H15V4 M9 20V15H4 M15 20V15H20']]) {
+      const path = document.createElementNS(icon.namespaceURI, 'path');
+      path.setAttribute('d', shape);
+      path.setAttribute('class', 'fullscreen-' + state);
+      icon.append(path);
+    }
+    button.append(icon);
+    button.setAttribute('aria-label', 'Fullscreen ' + (plot.getAttribute('aria-label') ||
+      (plot.matches('[data-pvt-map]') ? 'position map' : 'sky plot')));
+    button.addEventListener('click', async () => {
+      if (document.fullscreenElement === panel) {
+        await document.exitFullscreen();
+      } else if (expanded === panel) {
+        panel.classList.remove('plot-expanded');
+        expanded = null;
+      } else {
+        try {
+          await panel.requestFullscreen();
+        } catch {
+          expanded?.classList.remove('plot-expanded');
+          expanded = panel;
+          panel.classList.add('plot-expanded');
+        }
+      }
+      update();
+    });
+    panel.append(button);
+  }
+  update();
+}
+addPlotFullscreen();

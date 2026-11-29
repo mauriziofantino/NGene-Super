@@ -47,7 +47,6 @@
 <button type="button" data-settings="receiver" aria-pressed="false">02 · Receiver &amp; signals</button>
 <button type="button" data-settings="acquisition" aria-pressed="false">03 · Acquisition</button>
 <button type="button" data-settings="tracking" aria-pressed="false">04 · Tracking</button>
-<button type="button" data-settings="dsp" aria-pressed="false">DSP Arithmetic</button>
 <button type="button" data-settings="navigation" aria-pressed="false">05 · Navigation &amp; PVT</button>
 <button type="button" data-settings="recording" aria-pressed="false">06 · Recording</button>
 <button type="button" data-settings="analysis" aria-pressed="false">07 · RF diagnostics</button>
@@ -81,7 +80,7 @@
   <div class="workspace-hero"><div><span class="eyebrow">STAGE 02 / SIGNAL MONITOR</span><h1 id="rfWorkspaceTitle">RF observation and I/Q health</h1><p>Inspect the live spectrum, 2D or 3D waterfall and native I/Q distribution before following the signal through the receiver.</p></div><div class="workspace-actions"><button type="button" data-open-settings="analysis">Analysis settings</button><button type="button" class="quiet" data-open-settings="display">Display settings</button></div></div>
 <div class="diagnostic-toolbar"><label><input type="checkbox" id="showHistogram" checked> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div><section class="metrics" aria-label="Live counters"><article class="metric card"><span>PROCESSED I/Q PAIRS</span><strong id="processed">0</strong><small id="windows">0 common windows</small></article><article class="metric card"><span>INPUT DELIVERY RATE</span><strong id="rate">—</strong><small id="elapsed">Elapsed 00:00</small></article><article class="metric card"><span>I/Q WRITTEN</span><strong id="written">0 B</strong><small id="recordState">Recording off</small></article><article class="metric card"><span>KNOWN INPUT LOSSES</span><strong id="dropped">0</strong><small id="gaps">0 gap events</small></article></section>
 <section id="spectrumPanel" class="card spectrum-card" aria-labelledby="plotsTitle">
-<div class="panel-heading"><div><span class="eyebrow">FREQUENCY DOMAIN</span><h2 id="plotsTitle">Spectrum &amp; waterfall</h2></div><div class="plot-controls"><span id="fftBackend" class="badge">Integer FFT</span><label>Refresh <select id="refresh"><option value="33">30 Hz</option><option value="50">20 Hz</option><option value="100">10 Hz</option><option value="250" selected>4 Hz</option><option value="500">2 Hz</option><option value="1000">1 Hz</option></select></label><button id="pausePlot" class="quiet">Pause plots</button></div></div>
+<div class="panel-heading"><div><span class="eyebrow">FREQUENCY DOMAIN</span><h2 id="plotsTitle">Spectrum &amp; waterfall</h2></div><div class="plot-controls"><span id="fftBackend" class="badge">Integer FFT</span><label>Refresh <select id="refresh"><option value="33">30 Hz</option><option value="50">20 Hz</option><option value="100">10 Hz</option><option value="250" selected>4 Hz</option><option value="500">2 Hz</option><option value="1000">1 Hz</option></select></label><button type="button" data-open-settings="analysis" class="quiet">Spectrum settings</button><button id="pausePlot" class="quiet">Pause plots</button></div></div>
 <p id="plotNotice" class="plot-disabled error hidden" role="alert"></p>
 <section class="plot-section" aria-labelledby="spectrumTitle"><div class="panel-heading plot-heading"><h2 id="spectrumTitle">Signal spectrum</h2><label class="plot-toggle"><input type="checkbox" id="showSpectrum" checked aria-controls="spectrumBody" aria-label="Enable spectrum"><span>Enable</span></label></div>
 <p id="spectrumDisabled" class="plot-disabled muted hidden">Spectrum disabled.</p><div id="spectrumBody">
@@ -98,6 +97,17 @@
 <div class="plot-size-controls waterfall-tools"><span>3D power surface</span><button id="clearWaterfall3D" class="quiet" title="Clear the shared 2D and relief history">Clear shared history</button></div>
 <div id="waterfall3DWrap" class="plot-wrap waterfall-wrap"><canvas id="waterfall3D" aria-label="3D spectrum history surface: time across, frequency on the vertical axis with power relief"></canvas></div>
 <div class="plot-footer"><span id="waterfall3DInfo">3D surface &middot; synchronized with 2D &middot; height = power</span><span>Frequency / time / power</span></div></div></section></section>
+<section class="card" aria-labelledby="waveletTitle">
+<div class="panel-heading"><h2 id="waveletTitle">Wavelet analysis</h2></div>
+<section class="plot-section">
+<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 2D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram" aria-controls="scalogramBody" aria-label="Enable 2D scalogram"><span>Enable</span></label></div>
+<div id="scalogramBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram" aria-label="Morlet wavelet map of time and signed baseband frequency"></canvas></div>
+<div class="plot-footer"><span>Complex Morlet · signed baseband frequency (kHz) · colour −80 to 0 dBFS</span></div></div></section>
+<section class="plot-section">
+<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 3D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram3D" aria-controls="scalogram3DBody" aria-label="Enable 3D scalogram"><span>Enable</span></label></div>
+<div id="scalogram3DBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram3D" aria-label="Morlet wavelet power surface over time and signed baseband frequency"></canvas></div>
+<div class="plot-footer"><span>Complex Morlet · time × signed baseband frequency (kHz) · height and colour −80 to 0 dBFS</span></div></div></section>
+</section>
 <section id="histogramPanel" class="card histogram-card"><div class="panel-heading"><div><span class="eyebrow">AMPLITUDE DISTRIBUTION</span><h2>I/Q histograms</h2></div><span id="histogramInfo" class="badge">Waiting</span></div><div class="histogram-grid"><div><h3><i class="i-line"></i>In-phase · I</h3><canvas id="histogramI" aria-label="Histogram of I sample amplitudes"></canvas></div><div><h3><i class="q-line"></i>Quadrature · Q</h3><canvas id="histogramQ" aria-label="Histogram of Q sample amplitudes"></canvas></div></div><div class="stats-grid"><div id="statsI"></div><div id="statsQ"></div></div><p id="dcMagnitude" class="table-note muted">DC magnitude: —</p><div class="plot-footer"><span id="histogramRails">Common stream rail counts: —</span><span id="analysisCost">Worker: —</span></div></section>
 </div>
 <div id="recordingView" class="hidden" data-workspace-view="record" role="region" aria-label="Recording and replay">

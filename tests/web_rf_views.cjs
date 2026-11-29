@@ -8,7 +8,14 @@ async function until(fn,label,attempts=160){for(let i=0;i<attempts;i++){const r=
  const exe=path.resolve(process.env.NGENE_EXECUTABLE||'build/ngene'),port=Number(process.env.NGENE_TEST_PORT||8117),base='http://127.0.0.1:'+port;
  const probe=net.createServer();await new Promise((r,j)=>{probe.once('error',j);probe.listen(port,'127.0.0.1',r);});await new Promise(r=>probe.close(r));
  const root=fs.mkdtempSync(path.resolve('build/rf-views-validation-')),input=path.join(root,'tone.cs8');
- const iq=Buffer.alloc(400000);for(let n=0;n<iq.length/2;n++){iq.writeInt8(Math.round(32*Math.cos(2*Math.PI*n/10)),2*n);iq.writeInt8(Math.round(32*Math.sin(2*Math.PI*n/10)),2*n+1);}fs.writeFileSync(input,iq);
+ const iq=Buffer.alloc(400000);
+ for(let n=0;n<iq.length/2;n++){
+   const frequency=Math.floor(n/6000)%2===0 ? 1/10 : -1/16;
+   const phase=2*Math.PI*n*frequency;
+   iq.writeInt8(Math.round(32*Math.cos(phase)),2*n);
+   iq.writeInt8(Math.round(32*Math.sin(phase)),2*n+1);
+ }
+ fs.writeFileSync(input,iq);
  const child=spawn(exe,['--web','--port',String(port),'--output-dir',path.join(root,'profile')],{stdio:['ignore','pipe','pipe']});let log='';child.stdout.on('data',b=>log+=b);child.stderr.on('data',b=>log+=b);const exit=new Promise(r=>child.once('exit',r));let browser;
  try{
   const bootstrap=await until(async()=>{if(child.exitCode!==null)throw Error(log);try{return await(await fetch(base+'/api/v1/bootstrap')).json();}catch{return false;}},'startup');
@@ -55,8 +62,45 @@ async function until(fn,label,attempts=160){for(let i=0;i<attempts;i++){const r=
     if(!bits){assert.equal(statusAfter.analysis.sequence_id,statusBefore.analysis.sequence_id,'no PSD/FFT with all three views off');assert(BigInt(statusAfter.analysis.histogram_sequence)>BigInt(statusBefore.analysis.histogram_sequence),'histogram remains independent');}
     assert(BigInt(statusAfter.processed_samples)>BigInt(statusBefore.processed_samples),'receiver must keep processing');
   }
+  for(const [id,toggle] of [['scalogram','showScalogram'],['scalogram3D','showScalogram3D']]){
+    assert.equal(await page.locator('#'+id+'Body').isVisible(),false);
+    await page.evaluate(plot=>{
+      window.scalogramFrames=new Set();
+      window.scalogramLabels=new Set();
+      const canvas=document.getElementById(plot);
+      const context=canvas.getContext('2d');
+      const draw=context.drawImage;
+      const label=context.fillText;
+      context.fillText=function(text,...args){
+        window.scalogramLabels.add(text);
+        return label.call(this,text,...args);
+      };
+      let dimensions='';
+      context.drawImage=function(...args){
+        const result=draw.apply(this,args);
+        const currentDimensions=canvas.width+'x'+canvas.height;
+        if(currentDimensions!==dimensions){window.scalogramFrames.clear();dimensions=currentDimensions;}
+        if(window.scalogramFrames.size<2)window.scalogramFrames.add(canvas.toDataURL());
+        return result;
+      };
+    },id);
+    await page.locator('#'+toggle).check();
+    await until(()=>page.evaluate(()=>window.scalogramFrames.size===2),id+' rendered two different wavelet frames');
+    const labels=await page.evaluate(()=>Array.from(window.scalogramLabels));
+    for(const label of ['-25.0','25.0','1.84 ms','8.39 ms','dBFS','0','-40','-80'])
+      assert(labels.includes(label),id+' scale label '+label);
+    const fullscreen=page.locator('#'+id+'Body .plot-fullscreen-toggle');
+    await fullscreen.click();
+    await until(async()=>await fullscreen.getAttribute('aria-pressed')==='true',id+' fullscreen');
+    await fullscreen.click();
+    await page.locator('#'+toggle).uncheck();
+    assert.equal(await page.locator('#'+id+'Body').isVisible(),false);
+    const before=(await snapshot()).calls[id];
+    await delay(340);
+    assert.equal((await snapshot()).calls[id],before,id+' canvas stays idle when disabled');
+  }
   await page.setViewportSize({width:390,height:844});await page.locator('#waterfall3D').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(root,'mobile.png'),fullPage:true});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile overflow');assert.deepEqual(errors,[]);
-  await post('shutdown',{});assert.equal(await exit,0);console.log('PASS: record-only CI8 replay; all eight plot combinations; disabled canvases idle; synchronized 2D/relief history; all-off FFT stopped while histogram and receiver advance; desktop/mobile. Evidence: '+root);
+  await post('shutdown',{});assert.equal(await exit,0);console.log('PASS: live CI8 replay; independent RF toggles; changing 2D and 3D wavelet frames, axis labels and fullscreen; desktop/mobile. Evidence: '+root);
  }finally{if(browser)await browser.close();if(child.exitCode===null){child.kill('SIGTERM');await exit;}}
 })().catch(e=>{console.error(e);process.exitCode=1;});
 

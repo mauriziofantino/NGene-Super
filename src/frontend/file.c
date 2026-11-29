@@ -29,6 +29,8 @@ typedef struct {
     uint64_t epoch;
     /** Monotonic pacing-clock origin; unrelated to RF or GNSS time. */
     double startTime;
+    /** Optional platform timer owned by this reader. */
+    TNgPacingTimer pacingTimer;
     /** Nonzero after transport start and before a successful stop. */
     int started;
     /** Nonzero while the sole reader owns a borrowed view. */
@@ -115,11 +117,12 @@ static int Acquire(void *context, TNgIqView *view, unsigned timeoutMs, TNgError 
             source->startTime + (double)(source->produced + count) / source->config.sampleRateHz;
         double wait = due - NgMonotonicSeconds();
         if (wait > (double)timeoutMs / NG_MILLISECONDS_PER_SECOND) {
-            NgSleepMs(timeoutMs);
+            NgPacingTimerWait(source->pacingTimer, timeoutMs);
             return NG_TIMEOUT;
         }
         if (wait > 0.0) {
-            NgSleepMs((unsigned)ceil(wait * NG_MILLISECONDS_PER_SECOND));
+            NgPacingTimerWait(source->pacingTimer,
+                              (unsigned)ceil(wait * NG_MILLISECONDS_PER_SECOND));
         }
     }
     if (fread(source->buffer, NgSampleBytes(source->config.replayFormat), count, source->input) !=
@@ -190,6 +193,7 @@ static void Destroy(void *context)
         if (source->input != NULL) {
             (void)fclose(source->input);
         }
+        NgPacingTimerDestroy(source->pacingTimer);
         free(source->buffer);
         free(source);
     }
@@ -244,6 +248,9 @@ int NgFileOpen(const TNgConfig *config, TNgFrontend *frontend, TNgError *error)
     if (source->buffer == NULL || RewindRange(source) != NG_OK) {
         Destroy(source);
         return NgFail(error, "Cannot allocate or position the replay window");
+    }
+    if (config->replayRealtime != 0) {
+        source->pacingTimer = NgPacingTimerCreate();
     }
     memset(frontend, 0, sizeof(*frontend));
     frontend->ops = &operations;

@@ -54,6 +54,10 @@ if ($ShowPlan) {
 if ($env:OS -ne 'Windows_NT') { throw 'This entry point requires native Windows/MSVC. Use the Linux/macOS CMake presets on those hosts.' }
 if ($Action -eq 'Test') {
     $hostArchitecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    if ([string]::IsNullOrWhiteSpace($hostArchitecture)) {
+        $hostArchitecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+        if ($hostArchitecture -eq 'X64') { $hostArchitecture = 'AMD64' }
+    }
     $expectedHost = if ($Architecture -eq 'x64') { 'AMD64' } else { 'ARM64' }
     if ($hostArchitecture -ne $expectedHost) { throw 'Cross-builds are supported; runtime tests require a native target host.' }
 }

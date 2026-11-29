@@ -207,8 +207,8 @@ static void CheckAcquisitionGrid(const char *path)
                   "sample_rate_hz=2048000\ncenter_frequency_hz=1575381500\n"
                   "signal_frequency_hz=1575420000\ndigital_if_hz=38500\n"
                   "spectrum_inverted=1\nconditioning=bypass\nrecording_point=post_conditioning\n"
-                  "data_file=%s\n[result]\ncomplete=true\nwritten_samples=%d\n", path,
-                  NG_TEST_PAIRS) > 0);
+                  "data_file=%s\n[result]\ncomplete=true\nwritten_samples=%d\n",
+                  path, NG_TEST_PAIRS) > 0);
     CHECK(fclose(file) == 0);
 
     NgConfigDefaults(&config);
@@ -224,14 +224,43 @@ static void CheckAcquisitionGrid(const char *path)
     CHECK(frontend.info.nativeFormat == NG_FORMAT_CI8 && frontend.info.format == NG_FORMAT_CI16);
     CHECK(frontend.info.spectrumInverted == 1);
     CHECK(NgAcquisitionCreateGalileo(&config.galileoAcquisition, &frontend.info, &search, &channel,
-                                     &error) == NG_ERROR && search == NULL);
+                                     &error) == NG_ERROR &&
+          search == NULL);
     CHECK(strstr(error.message, "Effective rate is 2048000") != NULL);
     config.galileoAcquisition.fftSize = 0;
     CHECK(NgAcquisitionCreateGalileo(&config.galileoAcquisition, &frontend.info, &search, &channel,
-                                     &error) == NG_OK && search != NULL);
+                                     &error) == NG_OK &&
+          search != NULL);
     NgAcquisitionDestroy(search);
     NgFrontendDestroy(&frontend);
     CHECK(remove(sidecar) == 0);
+}
+
+/** @brief Verify paced delivery and reuse of the timer after stop/start.
+ * @param path Existing immutable test vector.
+ */
+static void CheckPacedReplay(const char *path)
+{
+    TNgConfig config;
+    TNgFrontend frontend;
+    TNgIqView view;
+    TNgError error = {{0}};
+    NgConfigDefaults(&config);
+    CHECK(snprintf(config.replayPath, sizeof(config.replayPath), "%s", path) > 0);
+    config.windowSamples = 4;
+    config.sampleRateHz = 100;
+    config.replayRealtime = 1;
+    CHECK(NgFrontendOpenNative(&config, &frontend, &error) == NG_OK);
+    for (unsigned runIndex = 0; runIndex < 2; ++runIndex) {
+        const double beforeStart = NgMonotonicSeconds();
+        CHECK(frontend.ops->start(frontend.context, &error) == NG_OK);
+        CHECK(frontend.ops->acquire(frontend.context, &view, 1000, &error) == NG_OK);
+        CHECK(NgMonotonicSeconds() - beforeStart >= 0.039);
+        CHECK(view.meta.firstSample == 0 && view.meta.count == 4);
+        frontend.ops->release(frontend.context);
+        CHECK(frontend.ops->stop(frontend.context, &error) == NG_OK);
+    }
+    NgFrontendDestroy(&frontend);
 }
 
 /** @brief Run file-source contract tests and release all temporary fixtures.
@@ -248,6 +277,7 @@ int main(void)
     CheckAcquisitionGrid(path);
     CheckIndependentSources(path);
     CheckLoopAndValidation(path);
+    CheckPacedReplay(path);
     CHECK(remove(path) == 0);
     puts("PASS: independent replay buffers/ranges, leases, EOF, loop gaps and signed CI8");
     return EXIT_SUCCESS;

@@ -13,6 +13,46 @@
 #ifdef __APPLE__
 #include <pthread/qos.h>
 #endif
+
+TNgPacingTimer NgPacingTimerCreate(void)
+{
+#ifdef _WIN32
+    /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, also when targeting an older Windows SDK. */
+    const DWORD highResolution = 0x00000002u;
+    return CreateWaitableTimerExW(NULL, NULL, highResolution, TIMER_MODIFY_STATE | SYNCHRONIZE);
+#else
+    return NULL;
+#endif
+}
+
+void NgPacingTimerDestroy(TNgPacingTimer timer)
+{
+#ifdef _WIN32
+    if (timer != NULL) {
+        (void)CloseHandle(timer);
+    }
+#else
+    (void)timer;
+#endif
+}
+
+void NgPacingTimerWait(TNgPacingTimer timer, unsigned milliseconds)
+{
+#ifdef _WIN32
+    if (timer != NULL && milliseconds != 0) {
+        LARGE_INTEGER dueTime;
+        dueTime.QuadPart = -(LONGLONG)milliseconds * 10000;
+        if (SetWaitableTimer(timer, &dueTime, 0, NULL, NULL, FALSE) &&
+            WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0) {
+            return;
+        }
+    }
+#else
+    (void)timer;
+#endif
+    NgSleepMs(milliseconds);
+}
+
 /** Query the process CPU allowance without binding workers to particular processors. */
 unsigned NgLogicalProcessorCount(void)
 {
@@ -20,9 +60,16 @@ unsigned NgLogicalProcessorCount(void)
     DWORD_PTR available = 0, systemMask = 0;
     unsigned count = 0;
     if (GetProcessAffinityMask(GetCurrentProcess(), &available, &systemMask)) {
-        while (available) { count += (unsigned)(available & 1); available >>= 1; }
+        while (available) {
+            count += (unsigned)(available & 1);
+            available >>= 1;
+        }
     }
-    if (!count) { SYSTEM_INFO info; GetSystemInfo(&info); count = (unsigned)info.dwNumberOfProcessors; }
+    if (!count) {
+        SYSTEM_INFO info;
+        GetSystemInfo(&info);
+        count = (unsigned)info.dwNumberOfProcessors;
+    }
     return count ? count : 1u;
 #else
     long count = sysconf(_SC_NPROCESSORS_ONLN);
@@ -36,8 +83,9 @@ unsigned NgLogicalProcessorCount(void)
 void NgThreadSchedulingPriority(int priority)
 {
 #ifdef _WIN32
-    (void)SetThreadPriority(GetCurrentThread(), priority > 0 ? THREAD_PRIORITY_ABOVE_NORMAL :
-                           priority < 0 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL);
+    (void)SetThreadPriority(GetCurrentThread(), priority > 0   ? THREAD_PRIORITY_ABOVE_NORMAL
+                                                : priority < 0 ? THREAD_PRIORITY_BELOW_NORMAL
+                                                               : THREAD_PRIORITY_NORMAL);
 #elif defined(__APPLE__)
     (void)pthread_set_qos_class_self_np(priority > 0   ? QOS_CLASS_USER_INTERACTIVE
                                         : priority < 0 ? QOS_CLASS_UTILITY
@@ -45,8 +93,9 @@ void NgThreadSchedulingPriority(int priority)
                                         0);
 #elif defined(__linux__)
     /* NPTL keeps the nice value per thread; who = 0 names the calling thread. */
-    if (priority < 0)
+    if (priority < 0) {
         (void)setpriority(PRIO_PROCESS, 0, 10);
+    }
 #else
     (void)priority;
 #endif
@@ -57,15 +106,17 @@ double NgThreadCpuSeconds(void)
 {
 #ifdef _WIN32
     FILETIME creation, exited, kernel, user;
-    if (!GetThreadTimes(GetCurrentThread(), &creation, &exited, &kernel, &user))
+    if (!GetThreadTimes(GetCurrentThread(), &creation, &exited, &kernel, &user)) {
         return 0;
+    }
     return ((double)(((uint64_t)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) +
             (double)(((uint64_t)user.dwHighDateTime << 32) | user.dwLowDateTime)) *
            1e-7;
 #else
     struct timespec now;
-    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0)
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0) {
         return 0;
+    }
     return (double)now.tv_sec + (double)now.tv_nsec * 1e-9;
 #endif
 }

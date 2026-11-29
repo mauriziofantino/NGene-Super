@@ -7,18 +7,8 @@
         {
           "title": "Channel allocation",
           "topic": "receiver",
-          "note": "Choose total channels and reservations. Fixed 6 GPS + 4 Galileo: total 10, GPS 6, Galileo 4. Automatic pool: total 12, both reservations 0. Preference applies when confirmed results compete for shared capacity.",
+          "note": "Reserve slots per constellation or leave them shared. Preference resolves competition for shared slots.",
           "fields": [
-            {
-              "key": "beidou_acquisition.enabled",
-              "label": "BeiDou B1C",
-              "type": "select",
-              "default": "false",
-              "options": [
-                {"value": "false", "label": "Disabled"},
-                {"value": "true", "label": "Enabled · B1C"}
-              ]
-            },
             {
               "key": "receiver.channels",
               "label": "Total receiver channels",
@@ -73,7 +63,10 @@
                   "value": "2",
                   "label": "Prefer Galileo"
                 },
-                {"value": "3", "label": "Prefer BeiDou"}
+                {
+                  "value": "3",
+                  "label": "Prefer BeiDou"
+                }
               ]
             }
           ]
@@ -103,7 +96,7 @@
         {
           "title": "Tracking correlators",
           "topic": "tracking",
-          "note": "GPS 1 ms / Galileo E1-B BOC(1,1) 4 ms. Extra taps observe the shape; DLL uses the adjacent E/L pair. Square carrier is approximate and introduces harmonic images.",
+          "note": "GPS and EGNOS integrate over 1 ms, Galileo E1-B over 4 ms and BeiDou B1C over 10 ms. The DLL uses the adjacent early and late taps.",
           "fields": [
             {
               "key": "tracking.workers",
@@ -135,13 +128,428 @@
             },
             {
               "key": "tracking.galileo_spacing_slots",
-              "label": "Galileo adjacent tap spacing (slots, ? chip)",
+              "label": "Galileo adjacent tap spacing (half-chip slots)",
               "type": "number",
               "default": 0.4,
               "min": 0.002,
               "max": 0.666666666,
               "exclusiveMax": true,
               "step": 0.01
+            },
+            {
+              "key": "tracking.beidou_spacing_chips",
+              "label": "BeiDou B1C adjacent tap spacing (chips)",
+              "type": "number",
+              "default": 0,
+              "min": 0,
+              "max": 0.3333333333333333,
+              "exclusiveMax": true,
+              "hint": "Zero uses the Galileo spacing. Enter a positive spacing to configure BeiDou independently."
+            },
+            {
+              "key": "tracking.egnos_spacing_chips",
+              "label": "EGNOS adjacent tap spacing (chips)",
+              "type": "number",
+              "default": 0.4,
+              "min": 0.001,
+              "max": 1
+            }
+          ]
+        },
+        {
+          "title": "Tracking carrier and correlation",
+          "topic": "tracking",
+          "fields": [
+            {
+              "key": "dsp.tracking_fast_carrier",
+              "label": "Four-lane carrier recurrence (CI8)",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "Disabled"
+                },
+                {
+                  "value": "true",
+                  "label": "Enabled (double arithmetic)"
+                }
+              ],
+              "hint": "Only affects CI8 tracking. This is not an integer carrier implementation."
+            },
+            {
+              "key": "dsp.tracking_square_carrier",
+              "label": "Carrier rotation",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "Precise sinusoidal"
+                },
+                {
+                  "value": "true",
+                  "label": "Square carrier"
+                }
+              ],
+              "hint": "C/N0 uses a sinusoidal reference prompt with square or quantized tracking mixers."
+            },
+            {
+              "key": "dsp.tracking_xor_correlation",
+              "label": "Correlation product",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "Precise SIMD products"
+                },
+                {
+                  "value": "true",
+                  "label": "Fast exact sign XOR"
+                }
+              ]
+            },
+            {
+              "key": "dsp.tracking_mixer_bits",
+              "label": "Tracking mixer result width",
+              "type": "select",
+              "default": "0",
+              "options": [
+                {
+                  "value": "0",
+                  "label": "Precise floating point"
+                },
+                {
+                  "value": "16",
+                  "label": "8-bit ? 8-bit, signed 16-bit products"
+                },
+                {
+                  "value": "8",
+                  "label": "8-bit ? 8-bit, rounded 8-bit output"
+                },
+                {
+                  "value": "4",
+                  "label": "Input shifted to 4-bit, signed 8-bit products"
+                }
+              ],
+              "hint": "Byte modes require a CI8 common stream. Quantized carrier may reduce PVT accuracy."
+            }
+          ]
+        },
+        {
+          "title": "GPS loop filters",
+          "topic": "tracking",
+          "note": "Coefficients are recalculated for the coherent period when the channel is assigned.",
+          "fields": [
+            {
+              "key": "tracking.gps_dll_bandwidth_hz",
+              "label": "DLL bandwidth (Hz)",
+              "type": "number",
+              "default": 2,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.gps_dll_gain",
+              "label": "DLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            },
+            {
+              "key": "tracking.gps_fll_bandwidth_hz",
+              "label": "FLL bandwidth (Hz)",
+              "type": "number",
+              "default": 15,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.gps_fll_gain",
+              "label": "FLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            },
+            {
+              "key": "tracking.gps_pll_bandwidth_hz",
+              "label": "PLL bandwidth (Hz)",
+              "type": "number",
+              "default": 15,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.gps_pll_gain",
+              "label": "PLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            }
+          ]
+        },
+        {
+          "title": "Galileo loop filters",
+          "topic": "tracking",
+          "note": "Coefficients are recalculated for the coherent period when the channel is assigned.",
+          "fields": [
+            {
+              "key": "tracking.galileo_dll_bandwidth_hz",
+              "label": "DLL bandwidth (Hz)",
+              "type": "number",
+              "default": 2,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.galileo_dll_gain",
+              "label": "DLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            },
+            {
+              "key": "tracking.galileo_fll_bandwidth_hz",
+              "label": "FLL bandwidth (Hz)",
+              "type": "number",
+              "default": 15,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.galileo_fll_gain",
+              "label": "FLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            },
+            {
+              "key": "tracking.galileo_pll_bandwidth_hz",
+              "label": "PLL bandwidth (Hz)",
+              "type": "number",
+              "default": 15,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.galileo_pll_gain",
+              "label": "PLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            }
+          ]
+        },
+        {
+          "title": "BeiDou B1C loop filters",
+          "topic": "tracking",
+          "note": "BeiDou scales its 10-ms loop coefficients relative to the nominal bandwidth settings.",
+          "fields": [
+            {
+              "key": "tracking.beidou_dll_bandwidth_hz",
+              "label": "DLL bandwidth (Hz)",
+              "type": "number",
+              "default": 2,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.beidou_dll_gain",
+              "label": "DLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            },
+            {
+              "key": "tracking.beidou_fll_bandwidth_hz",
+              "label": "FLL bandwidth (Hz)",
+              "type": "number",
+              "default": 15,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.beidou_fll_gain",
+              "label": "FLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            },
+            {
+              "key": "tracking.beidou_pll_bandwidth_hz",
+              "label": "PLL bandwidth (Hz)",
+              "type": "number",
+              "default": 15,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.beidou_pll_gain",
+              "label": "PLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            }
+          ]
+        },
+        {
+          "title": "EGNOS loop filters",
+          "topic": "tracking",
+          "note": "Coefficients are recalculated for the coherent period when the channel is assigned.",
+          "fields": [
+            {
+              "key": "tracking.egnos_dll_bandwidth_hz",
+              "label": "DLL bandwidth (Hz)",
+              "type": "number",
+              "default": 2,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.egnos_dll_gain",
+              "label": "DLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            },
+            {
+              "key": "tracking.egnos_fll_bandwidth_hz",
+              "label": "FLL bandwidth (Hz)",
+              "type": "number",
+              "default": 15,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.egnos_fll_gain",
+              "label": "FLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            },
+            {
+              "key": "tracking.egnos_pll_bandwidth_hz",
+              "label": "PLL bandwidth (Hz)",
+              "type": "number",
+              "default": 15,
+              "min": 0.1,
+              "max": 50
+            },
+            {
+              "key": "tracking.egnos_pll_gain",
+              "label": "PLL gain",
+              "type": "number",
+              "default": 1,
+              "min": 0.1,
+              "max": 20
+            }
+          ]
+        },
+        {
+          "title": "FLL to PLL transition",
+          "topic": "tracking",
+          "note": "Applies to GPS, Galileo and EGNOS. BeiDou uses its B1C transition logic.",
+          "fields": [
+            {
+              "key": "tracking.fll_decision_updates",
+              "label": "FLL / PLL decision filter length (updates)",
+              "type": "number",
+              "default": 20,
+              "integer": true,
+              "min": 1,
+              "max": 1000
+            },
+            {
+              "key": "tracking.fll_decision_interval_ms",
+              "label": "FLL / PLL decision interval (ms)",
+              "type": "number",
+              "default": 100,
+              "integer": true,
+              "min": 4,
+              "max": 2000
+            },
+            {
+              "key": "tracking.fll_transition_hz",
+              "label": "FLL / PLL transition threshold (Hz)",
+              "type": "number",
+              "default": 1,
+              "min": 0.01,
+              "max": 100
+            }
+          ]
+        },
+        {
+          "title": "Lock quality",
+          "topic": "tracking",
+          "fields": [
+            {
+              "key": "tracking.cn0_cutoff_db_hz",
+              "label": "C/N0 cutoff (dB-Hz)",
+              "type": "number",
+              "default": 0,
+              "min": 0,
+              "max": 60,
+              "hint": "Zero disables the cutoff. With a valid estimate, sustained low C/N0 releases the channel."
+            }
+          ]
+        },
+        {
+          "title": "GPS coherent loop integration",
+          "topic": "tracking",
+          "note": "Pull-in and LNAV use 1 ms prompts. The configured PLL and DLL interval starts after bit synchronization.",
+          "fields": [
+            {
+              "key": "tracking.gps_coherent_ms",
+              "label": "GPS coherent loop integration (ms)",
+              "type": "select",
+              "default": "1",
+              "options": [
+                {
+                  "value": "1",
+                  "label": "1"
+                },
+                {
+                  "value": "2",
+                  "label": "2"
+                },
+                {
+                  "value": "4",
+                  "label": "4"
+                },
+                {
+                  "value": "5",
+                  "label": "5"
+                },
+                {
+                  "value": "10",
+                  "label": "10"
+                },
+                {
+                  "value": "20",
+                  "label": "20"
+                }
+              ]
+            },
+            {
+              "key": "tracking.gps_transition_checks",
+              "label": "GPS bit synchronization transition checks",
+              "type": "number",
+              "default": 5,
+              "min": 1,
+              "max": 100,
+              "integer": true
             }
           ]
         }
@@ -164,6 +572,63 @@
               "min": 0,
               "max": 10000,
               "hint": "Zero disables smoothing; the setting applies to tracking observations."
+            }
+          ]
+        }
+      ],
+      "rules": []
+    },
+    {
+      "id": "pvt-broadcast-ionosphere",
+      "groups": [
+        {
+          "title": "Ionospheric corrections",
+          "topic": "navigation",
+          "fields": [
+            {
+              "key": "navigation.broadcast_ionosphere",
+              "label": "Broadcast ionosphere correction",
+              "type": "select",
+              "default": "true",
+              "options": [
+                {
+                  "value": "true",
+                  "label": "Enabled"
+                },
+                {
+                  "value": "false",
+                  "label": "Disabled"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rules": []
+    },
+    {
+      "id": "receiver-egnos",
+      "groups": [
+        {
+          "title": "SBAS constellation",
+          "topic": "receiver",
+          "note": "Enable the EGNOS L1 GEO channel. It appears in Channels as auxiliary channel 65.",
+          "fields": [
+            {
+              "key": "receiver.egnos",
+              "label": "EGNOS L1",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "Disabled"
+                },
+                {
+                  "value": "true",
+                  "label": "Receive from GEO"
+                }
+              ]
             }
           ]
         }
@@ -215,6 +680,60 @@
               "integer": true,
               "min": 1,
               "max": 32
+            },
+            {
+              "key": "dsp.gps_square_carrier",
+              "label": "Local carrier",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "Sinusoidal"
+                },
+                {
+                  "value": "true",
+                  "label": "Squared sin/cos"
+                }
+              ]
+            },
+            {
+              "key": "dsp.gps_xor_correlation",
+              "label": "Code correlation",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "SIMD products"
+                },
+                {
+                  "value": "true",
+                  "label": "SIMD sign XOR"
+                }
+              ],
+              "hint": "XOR reverses the sign for ±1 code chips and preserves ADC amplitudes."
+            },
+            {
+              "key": "dsp.gps_fft",
+              "label": "GPS coarse FFT arithmetic",
+              "type": "select",
+              "default": "float",
+              "options": [
+                {
+                  "value": "float",
+                  "label": "Float SIMD"
+                },
+                {
+                  "value": "integer_precise",
+                  "label": "Integer precise (unscaled int32)"
+                },
+                {
+                  "value": "integer_scaled",
+                  "label": "Integer Q14 (stage rescaled SIMD)"
+                }
+              ],
+              "hint": "FFT scale is restored before power and threshold calculations."
             }
           ]
         }
@@ -238,7 +757,7 @@
         {
           "title": "Galileo acquisition",
           "topic": "acquisition",
-          "note": "Galileo E1-B: coarse 87 Hz, eight 4-ms periods, Doppler/code refinement, confirmation 3 of 4. BOC(1,1) replica; tracking is not integrated.",
+          "note": "Galileo E1-B uses a BOC(1,1) replica, Doppler and code refinement, and 3-of-4 confirmation.",
           "fields": [
             {
               "key": "galileo_acquisition.first_prn",
@@ -292,112 +811,6 @@
               "integer": true,
               "min": 1,
               "max": 32
-            }
-          ]
-        }
-      ],
-      "rules": [
-        {
-          "kind": "lessEqual",
-          "keys": [
-            "galileo_acquisition.first_prn",
-            "galileo_acquisition.last_prn"
-          ],
-          "left": "galileo_acquisition.first_prn",
-          "right": "galileo_acquisition.last_prn",
-          "message": "First Galileo PRN must not exceed last Galileo PRN."
-        }
-      ]
-    },
-    {
-      "id": "dsp-arithmetic",
-      "groups": [
-        {
-          "title": "DSP Arithmetic",
-          "topic": "dsp",
-          "note": "Arithmetic choices for acquisition and tracking. Integer FFT modes restore float-domain scaling before search decisions.",
-          "fields": [
-            {
-              "key": "dsp.tracking_fast_carrier",
-              "label": "Four-lane carrier recurrence (CI8)",
-              "type": "select",
-              "default": "false",
-              "options": [
-                {
-                  "value": "false",
-                  "label": "Disabled"
-                },
-                {
-                  "value": "true",
-                  "label": "Enabled (double arithmetic)"
-                }
-              ],
-              "hint": "Only affects CI8 tracking. This is not an integer carrier implementation."
-            },
-            {
-              "key": "dsp.tracking_square_carrier",
-              "label": "Carrier rotation",
-              "type": "select",
-              "default": "false",
-              "options": [
-                {
-                  "value": "false",
-                  "label": "Precise sinusoidal"
-                },
-                {
-                  "value": "true",
-                  "label": "Fast square (experimental)"
-                }
-              ]
-            },
-            {
-              "key": "dsp.tracking_xor_correlation",
-              "label": "Correlation product",
-              "type": "select",
-              "default": "false",
-              "options": [
-                {
-                  "value": "false",
-                  "label": "Precise SIMD products"
-                },
-                {
-                  "value": "true",
-                  "label": "Fast exact sign XOR"
-                }
-              ]
-            },
-            {
-              "key": "dsp.gps_square_carrier",
-              "label": "Local carrier",
-              "type": "select",
-              "default": "false",
-              "options": [
-                {
-                  "value": "false",
-                  "label": "Sinusoidal"
-                },
-                {
-                  "value": "true",
-                  "label": "Squared sin/cos"
-                }
-              ]
-            },
-            {
-              "key": "dsp.gps_xor_correlation",
-              "label": "Code correlation",
-              "type": "select",
-              "default": "false",
-              "options": [
-                {
-                  "value": "false",
-                  "label": "SIMD products"
-                },
-                {
-                  "value": "true",
-                  "label": "SIMD sign XOR"
-                }
-              ],
-              "hint": "XOR reverses the sign for ±1 code chips and preserves ADC amplitudes."
             },
             {
               "key": "dsp.galileo_square_carrier",
@@ -433,52 +846,6 @@
               "hint": "XOR reverses the sign for ±1 code chips and preserves ADC amplitudes."
             },
             {
-              "key": "dsp.tracking_mixer_bits",
-              "label": "Tracking mixer result width",
-              "type": "select",
-              "default": "0",
-              "options": [
-                {
-                  "value": "0",
-                  "label": "Precise floating point"
-                },
-                {
-                  "value": "16",
-                  "label": "8-bit ? 8-bit, signed 16-bit products"
-                },
-                {
-                  "value": "8",
-                  "label": "8-bit ? 8-bit, rounded 8-bit output"
-                },
-                {
-                  "value": "4",
-                  "label": "Input shifted to 4-bit, signed 8-bit products"
-                }
-              ],
-              "hint": "Byte modes require a CI8 common stream. Quantized carrier may reduce PVT accuracy."
-            },
-            {
-              "key": "dsp.gps_fft",
-              "label": "GPS coarse FFT arithmetic",
-              "type": "select",
-              "default": "float",
-              "options": [
-                {
-                  "value": "float",
-                  "label": "Float SIMD"
-                },
-                {
-                  "value": "integer_precise",
-                  "label": "Integer precise (unscaled int32)"
-                },
-                {
-                  "value": "integer_scaled",
-                  "label": "Integer Q14 (stage rescaled SIMD)"
-                }
-              ],
-              "hint": "FFT scale is restored before power and threshold calculations."
-            },
-            {
               "key": "dsp.galileo_fft",
               "label": "Galileo coarse FFT arithmetic",
               "type": "select",
@@ -498,32 +865,106 @@
                 }
               ],
               "hint": "FFT scale is restored before power and threshold calculations."
-            },
-            {
-              "key": "dsp.spectrum_fft",
-              "label": "Spectrum FFT arithmetic",
-              "type": "select",
-              "default": "integer_scaled",
-              "options": [
-                {
-                  "value": "float",
-                  "label": "Float SIMD"
-                },
-                {
-                  "value": "integer_precise",
-                  "label": "Integer precise (unscaled int32)"
-                },
-                {
-                  "value": "integer_scaled",
-                  "label": "Integer Q14 (stage rescaled SIMD)"
-                }
-              ],
-              "hint": "Spectrum display only; does not affect acquisition or PVT."
             }
           ]
         }
       ],
-      "rules": []
+      "rules": [
+        {
+          "kind": "lessEqual",
+          "keys": [
+            "galileo_acquisition.first_prn",
+            "galileo_acquisition.last_prn"
+          ],
+          "left": "galileo_acquisition.first_prn",
+          "right": "galileo_acquisition.last_prn",
+          "message": "First Galileo PRN must not exceed last Galileo PRN."
+        }
+      ]
+    },
+    {
+      "id": "beidou-b1c",
+      "groups": [
+        {
+          "title": "BeiDou B1C acquisition",
+          "topic": "acquisition",
+          "fields": [
+            {
+              "key": "beidou_acquisition.first_prn",
+              "label": "First BeiDou PRN",
+              "type": "number",
+              "default": 1,
+              "integer": true,
+              "min": 1,
+              "max": 63
+            },
+            {
+              "key": "beidou_acquisition.last_prn",
+              "label": "Last BeiDou PRN",
+              "type": "number",
+              "default": 63,
+              "integer": true,
+              "min": 1,
+              "max": 63
+            },
+            {
+              "key": "beidou_acquisition.pfa",
+              "label": "BeiDou false alarm probability per cell",
+              "type": "number",
+              "default": 1e-9,
+              "min": 1e-15,
+              "max": 0.01,
+              "step": 1e-9,
+              "hint": "This directly changes the BeiDou detection threshold."
+            },
+            {
+              "key": "dsp.beidou_square_carrier",
+              "label": "Local carrier",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "Sinusoidal"
+                },
+                {
+                  "value": "true",
+                  "label": "Squared sin/cos"
+                }
+              ]
+            },
+            {
+              "key": "dsp.beidou_xor_correlation",
+              "label": "Code correlation",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "SIMD products"
+                },
+                {
+                  "value": "true",
+                  "label": "SIMD sign XOR"
+                }
+              ],
+              "hint": "XOR reverses the sign for ±1 code chips and preserves ADC amplitudes."
+            }
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "kind": "lessEqual",
+          "keys": [
+            "beidou_acquisition.first_prn",
+            "beidou_acquisition.last_prn"
+          ],
+          "left": "beidou_acquisition.first_prn",
+          "right": "beidou_acquisition.last_prn",
+          "message": "First BeiDou PRN must not exceed last BeiDou PRN."
+        }
+      ]
     }
   ],
   "references": {
@@ -735,274 +1176,6 @@
             "label": "Required successes (M)",
             "value": "3",
             "unit": "",
-            "hint": "",
-            "options": null
-          }
-        ],
-        "note": ""
-      }
-    ],
-    "tracking": [
-      {
-        "title": "GPS tracking loops",
-        "fields": [
-          {
-            "key": "GPS userIntperiod",
-            "label": "Coherent integration period",
-            "value": "1",
-            "unit": "ms",
-            "hint": "",
-            "options": [
-              [
-                "1",
-                "1"
-              ],
-              [
-                "2",
-                "2"
-              ],
-              [
-                "4",
-                "4"
-              ],
-              [
-                "5",
-                "5"
-              ],
-              [
-                "10",
-                "10"
-              ],
-              [
-                "20",
-                "20"
-              ]
-            ]
-          },
-          {
-            "key": "GPS DLLbandwidth",
-            "label": "DLL bandwidth",
-            "value": "2",
-            "unit": "Hz",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "GPS DLLgain",
-            "label": "DLL gain",
-            "value": "1",
-            "unit": "",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "GPS FLLbandwidth",
-            "label": "FLL bandwidth",
-            "value": "15",
-            "unit": "Hz",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "GPS FLLgain",
-            "label": "FLL gain",
-            "value": "1",
-            "unit": "",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "GPS PLLbandwidth",
-            "label": "PLL bandwidth",
-            "value": "15",
-            "unit": "Hz",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "GPS PLLgain",
-            "label": "PLL gain",
-            "value": "1",
-            "unit": "",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "GPS spacing",
-            "label": "Early–late spacing",
-            "value": "0.8",
-            "unit": "chip",
-            "hint": "Total distance between Early and Late; original range is greater than 0 and at most 2 chips.",
-            "options": null
-          }
-        ],
-        "note": ""
-      },
-      {
-        "title": "Galileo tracking loops",
-        "fields": [
-          {
-            "key": "Galileo DLLbandwidth",
-            "label": "DLL bandwidth",
-            "value": "2",
-            "unit": "Hz",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "Galileo DLLgain",
-            "label": "DLL gain",
-            "value": "1",
-            "unit": "",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "Galileo FLLbandwidth",
-            "label": "FLL bandwidth",
-            "value": "15",
-            "unit": "Hz",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "Galileo FLLgain",
-            "label": "FLL gain",
-            "value": "1",
-            "unit": "",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "Galileo PLLbandwidth",
-            "label": "PLL bandwidth",
-            "value": "15",
-            "unit": "Hz",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "Galileo PLLgain",
-            "label": "PLL gain",
-            "value": "1",
-            "unit": "",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "Galileo spacing",
-            "label": "Early–late spacing",
-            "value": "0.4",
-            "unit": "chip",
-            "hint": "Total distance between Early and Late; original range is greater than 0 and at most 2 chips.",
-            "options": null
-          }
-        ],
-        "note": "The original Galileo tracking integration period is fixed at 4 ms."
-      },
-      {
-        "title": "Lock and integration control",
-        "fields": [
-          {
-            "key": "CN0 cutoff",
-            "label": "C/N₀ cutoff",
-            "value": "30",
-            "unit": "dB-Hz",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "FLLPLLChoiceFilter Length",
-            "label": "FLL / PLL decision filter length",
-            "value": "20",
-            "unit": "updates",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "FLLPLLChoiceFilterUpdateTime",
-            "label": "FLL / PLL decision interval",
-            "value": "100",
-            "unit": "ms",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "PLLFLLthreshold",
-            "label": "FLL / PLL transition threshold",
-            "value": "1",
-            "unit": "Hz",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "changePeriodCtrlLength",
-            "label": "Integration transition checks",
-            "value": "5",
-            "unit": "transitions",
-            "hint": "Checks valid data transitions before switching to the requested integration period.",
-            "options": null
-          },
-          {
-            "key": "EGNOS userIntperiod",
-            "label": "EGNOS integration period",
-            "value": "1",
-            "unit": "ms",
-            "hint": "EGNOS reuses the GPS tracking loop parameters.",
-            "options": null
-          }
-        ],
-        "note": ""
-      },
-      {
-        "title": "Additional correlators",
-        "fields": [
-          {
-            "key": "Multiple Correlators Flag",
-            "label": "Enable multiple correlators",
-            "value": "0",
-            "unit": "",
-            "hint": "",
-            "options": [
-              [
-                "0",
-                "Disabled"
-              ],
-              [
-                "1",
-                "Enabled"
-              ]
-            ]
-          },
-          {
-            "key": "Number Of Multiple Correlators",
-            "label": "Number of correlators",
-            "value": "5",
-            "unit": "",
-            "hint": "The original parser uses an odd count of at least three.",
-            "options": null
-          },
-          {
-            "key": "Multiple Correlators GPS Spacing",
-            "label": "GPS correlator spacing",
-            "value": "4",
-            "unit": "samples",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "Multiple Correlators Galileo Spacing",
-            "label": "Galileo correlator spacing",
-            "value": "2",
-            "unit": "samples",
-            "hint": "",
-            "options": null
-          },
-          {
-            "key": "Multiple Correlators EGNOS Spacing",
-            "label": "EGNOS correlator spacing",
-            "value": "4",
-            "unit": "samples",
             "hint": "",
             "options": null
           }

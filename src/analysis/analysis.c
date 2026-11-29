@@ -1,4 +1,17 @@
-/** @file analysis.c @brief Selected contiguous bursts, integer FFT/power/histogram worker. */
+/** @file analysis.c @brief Selected contiguous bursts, integer FFT/power/histogram worker.
+ *
+ * @details The receiver copies selected native bursts into a bounded
+ * worker queue. Each spectral burst is divided into overlapping
+ * windowed segments. Form the FFT power spectrum of each segment and
+ * average in linear power before logarithmic conversion. A spectrum in
+ * dBFS per hertz also accounts for bin width. Histogram counts use
+ * independent burst cadence and native ADC amplitudes.
+ *
+ * The producer owns input slots only until publication. The worker
+ * owns the published burst until it releases the slot. Subscriber
+ * interest and receiver load can suppress diagnostic work, leaving
+ * sample continuity and navigation processing to the receiver.
+ */
 #include "ngene/analysis.h"
 #include "ngene/dsp/fft.h"
 #include "ngene/dsp/sample_ops.h"
@@ -20,7 +33,7 @@ typedef struct {
 
     /** Native representation of this copied observation. */
     TNgSampleFormat format;
-    /** Diagnostic producer selector: zero PSD, one histogram. */
+    /** Diagnostic producer selector: zero PSD, one histogram, two wavelet input. */
     int kind;
     /** Slot ownership state: free, filling, ready, or worker-owned. */
     int state;
@@ -70,15 +83,15 @@ struct TNgAnalysis {
     /** Once set, prevents sample-rate changes racing with calculation. */
     int offered;
     /** Independent next capture deadlines for PSD and histogram, in monotonic seconds. */
-    double nextCapture[2];
+    double nextCapture[3];
     /** Subscriber-interest expiry for each optional producer, in monotonic seconds. */
-    double interestUntil[2];
+    double interestUntil[3];
     /** Atomic cancellation generations checked between optional calculation stages. */
-    TNgAtomicInt generation[2];
+    TNgAtomicInt generation[3];
     /** Slot index currently being filled by each producer; -1 means none. */
-    int filling[2];
-    /** Four owned input slots shared under mutex, two per diagnostic kind. */
-    TNgBurst buffers[4];
+    int filling[3];
+    /** Six owned input slots shared under mutex, two per diagnostic kind. */
+    TNgBurst buffers[6];
     /** Revision of the current temporal PSD history. */
     uint64_t temporalRevision;
     /** Input epoch of the current temporal PSD history. */
@@ -86,7 +99,7 @@ struct TNgAnalysis {
     /** Local continuity generation of temporal PSD history. */
     uint64_t temporalContinuity;
     /** Local discontinuity generation used to reject incoherent temporal history. */
-    uint64_t continuity[2];
+    uint64_t continuity[3];
     /** Number of populated linear-power temporal observations. */
     unsigned temporalCount;
     /** Next circular temporal-history insertion index. */
@@ -107,6 +120,11 @@ struct TNgAnalysis {
     TNgFftPlan *plan;
     TNgSearchFft *searchPlan; /**< Worker-private float/int32 alternative FFT. */
     size_t searchPlanSize;
+    /** Lazy, worker-owned FFT plan and cached Morlet spectra. */
+    TNgSearchFft *waveletPlan;
+    TNgComplex (*waveletKernels)[NG_WAVELET_PAIRS];
+    /** Worker scratch for one forward transform and the per-scale inverse transforms. */
+    TNgComplex waveletInput[NG_WAVELET_PAIRS], waveletWork[NG_WAVELET_PAIRS];
     /** FFT length associated with cached window coefficients. */
     size_t cachedSize;
     /** Window family associated with cached coefficients. */
@@ -206,8 +224,7 @@ int NgAnalysisValidate(const TNgAnalysisConfig *config, TNgError *error)
 {
     if (config == NULL || config->fftSize < NG_SPECTRUM_MIN_FFT_SIZE ||
         config->fftSize > NG_FFT_MAX_SIZE || ((config->fftSize) & (config->fftSize - 1)) != 0 ||
-        config->fftMode < NG_SEARCH_FFT_FLOAT ||
-        config->fftMode > NG_SEARCH_FFT_INTEGER_SCALED ||
+        config->fftMode < NG_SEARCH_FFT_FLOAT || config->fftMode > NG_SEARCH_FFT_INTEGER_SCALED ||
         config->window < NG_WINDOW_RECT || config->window > NG_WINDOW_BLACKMAN_HARRIS ||
         config->overlapPercent > NG_SPECTRUM_MAX_OVERLAP_PERCENT || config->averages < 1 ||
         config->averages > NG_SPECTRUM_MAX_AVERAGES || isfinite(config->updateHz) == 0 ||
@@ -251,12 +268,15 @@ int NgAnalysisValidate(const TNgAnalysisConfig *config, TNgError *error)
  * Configuration has already passed validation.
  *
  * @param c Validated diagnostic settings.
- * @param kind 0 for PSD, 1 for histogram.
+ * @param kind 0 for PSD, 1 for histogram, 2 for wavelet input.
  *
  * @return Required number of complex pairs.
  */
 static size_t Required(const TNgAnalysisConfig *c, int kind)
 {
+    if (kind == 2) {
+        return NG_WAVELET_PAIRS;
+    }
     return (kind) != 0
                ? c->histogramPairs
                : c->fftSize + (c->averages - 1) * (c->fftSize * (100 - c->overlapPercent) / 100);
@@ -339,6 +359,96 @@ static int BurstCurrent(TNgAnalysis *a, const TNgBurst *b)
            NgAtomicGet(&a->generation[b->kind]) == b->generation;
 }
 
+/** @brief Cache the FFT of each unit-gain, truncated complex Morlet impulse response.
+ * @details Scales cover signed baseband from ±Fs/64 to ±Fs/4. With normalized frequency
+ * f, the Gaussian standard deviation is 6/(2*pi*abs(f)) samples. Retain ±3 sigma.
+ * Negative lags wrap to the end of the FFT buffer. Displayed centers are interior to
+ * all kernels, so circular convolution equals linear convolution at those centers.
+ */
+static int PrepareWavelet(TNgAnalysis *analysis, const TNgBurst *burst)
+{
+    const double tau = 6.28318530717958647692;
+    if (analysis->waveletKernels != NULL) {
+        return 1;
+    }
+    TNgComplex(*kernels)[NG_WAVELET_PAIRS] = calloc(NG_WAVELET_SCALES, sizeof(*kernels));
+    if (kernels == NULL) {
+        return 0;
+    }
+    if (analysis->waveletPlan == NULL &&
+        NgSearchFftCreate(NG_WAVELET_PAIRS, &analysis->waveletPlan, NULL) != NG_OK) {
+        free(kernels);
+        return 0;
+    }
+    for (unsigned scaleIndex = 0; scaleIndex < NG_WAVELET_SCALES; ++scaleIndex) {
+        if (!BurstCurrent(analysis, burst)) {
+            free(kernels);
+            return 0;
+        }
+        const int halfScales = NG_WAVELET_SCALES / 2;
+        const int frequencyIndex = (int)scaleIndex - halfScales;
+        const int bandIndex = frequencyIndex >= 0 ? frequencyIndex : -1 - frequencyIndex;
+        const double magnitude = exp2(4.0 * bandIndex / (halfScales - 1)) / 64.0;
+        const double frequency = frequencyIndex >= 0 ? magnitude : -magnitude;
+        const double sigma = 6.0 / (tau * magnitude);
+        const int radius = (int)ceil(3.0 * sigma);
+        double gain = 0;
+        for (int lag = -radius; lag <= radius; ++lag) {
+            const double normalizedLag = lag / sigma;
+            const double envelope = exp(-0.5 * normalizedLag * normalizedLag);
+            const double phase = tau * frequency * lag;
+            const int index = (lag + NG_WAVELET_PAIRS) % NG_WAVELET_PAIRS;
+            kernels[scaleIndex][index].i = (float)(envelope * cos(phase));
+            kernels[scaleIndex][index].q = (float)(envelope * sin(phase));
+            gain += envelope;
+        }
+        for (int lag = -radius; lag <= radius; ++lag) {
+            const int index = (lag + NG_WAVELET_PAIRS) % NG_WAVELET_PAIRS;
+            kernels[scaleIndex][index].i /= (float)gain;
+            kernels[scaleIndex][index].q /= (float)gain;
+        }
+        NgSearchFftExecute(analysis->waveletPlan, kernels[scaleIndex], 0);
+    }
+    analysis->waveletKernels = kernels;
+    return 1;
+}
+
+/** @brief Evaluate the CWT with one forward FFT and one inverse per scale. */
+static int CalculateWavelet(TNgAnalysis *analysis, const TNgBurst *burst, const TNgIqView *input,
+                            TNgAnalysisSnapshot *snapshot, int adcLimit)
+{
+    if (!PrepareWavelet(analysis, burst)) {
+        return 0;
+    }
+    const float inverseFullScale = 1.0f / (float)adcLimit;
+    for (size_t pairIndex = 0; pairIndex < NG_WAVELET_PAIRS; ++pairIndex) {
+        analysis->waveletInput[pairIndex].i =
+            (float)NgIqComponent(input, pairIndex, 0) * inverseFullScale;
+        analysis->waveletInput[pairIndex].q =
+            (float)NgIqComponent(input, pairIndex, 1) * inverseFullScale;
+    }
+    NgSearchFftExecute(analysis->waveletPlan, analysis->waveletInput, 0);
+    for (unsigned scaleIndex = 0; scaleIndex < NG_WAVELET_SCALES; ++scaleIndex) {
+        if (!BurstCurrent(analysis, burst)) {
+            return 0;
+        }
+        memcpy(analysis->waveletWork, analysis->waveletInput, sizeof(analysis->waveletWork));
+        NgSearchMix(analysis->waveletWork, analysis->waveletKernels[scaleIndex], NG_WAVELET_PAIRS);
+        NgSearchFftExecute(analysis->waveletPlan, analysis->waveletWork, 1);
+        for (unsigned timeIndex = 0; timeIndex < NG_WAVELET_TIMES; ++timeIndex) {
+            const unsigned intervals = NG_WAVELET_TIMES - 1;
+            const unsigned span = NG_WAVELET_PAIRS - 1 - 2 * NG_WAVELET_MARGIN;
+            const unsigned center =
+                NG_WAVELET_MARGIN + (timeIndex * span + intervals / 2) / intervals;
+            const TNgComplex value = analysis->waveletWork[center];
+            const double power = (double)value.i * value.i + (double)value.q * value.q;
+            snapshot->waveletDbfs[timeIndex][scaleIndex] =
+                (float)(10.0 * log10(fmax(1e-10, power)));
+        }
+    }
+    return 1;
+}
+
 /** @brief Cancel queued/partial work for one lane while holding its publication mutex. */
 static void CancelLane(TNgAnalysis *a, unsigned kind)
 {
@@ -348,6 +458,9 @@ static void CancelLane(TNgAnalysis *a, unsigned kind)
     a->filling[kind] = -1;
     a->nextCapture[kind] = 0;
     ++a->continuity[kind];
+    if (kind == 2) {
+        a->snapshot.waveletSequence = 0;
+    }
     for (k = (int)kind * 2; k < (int)kind * 2 + 2; ++k) {
         if (a->buffers[k].state != 3) {
             a->buffers[k].state = 0;
@@ -393,10 +506,18 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
     native.samples = (const TNgIq8 *)(const void *)b->data.native;
     native.format = b->format;
     native.meta.count = b->count;
+    if (b->kind == 2) {
+        s->waveletEpoch = b->epoch;
+        s->waveletFirst = b->first;
+        s->sampleRateHz = a->sampleRate;
+        s->revision = b->revision;
+        return CalculateWavelet(a, b, &native, s, adcLimit);
+    }
     if (!a->dcKnown[source] || a->dcFormat[source] != b->format) {
         if (NgIqCenterBlock(&native, a->centered, removedDc, &error) != NG_OK ||
-            BurstCurrent(a, b) == 0)
+            BurstCurrent(a, b) == 0) {
             return 0;
+        }
         a->dcOffset[source][0] = removedDc[0];
         a->dcOffset[source][1] = removedDc[1];
         a->dcFormat[source] = b->format;
@@ -406,8 +527,9 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
         removedDc[0] = a->dcOffset[source][0];
         removedDc[1] = a->dcOffset[source][1];
         if (NgIqSubtractDc(&native, a->centered, removedDc, &error) != NG_OK ||
-            BurstCurrent(a, b) == 0)
+            BurstCurrent(a, b) == 0) {
             return 0;
+        }
     }
     memset(s, 0, sizeof(*s));
     s->histogramMin = -adcLimit;
@@ -425,7 +547,16 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
         int64_t sums[2] = {0, 0};
         uint64_t squares[2] = {0, 0};
         unsigned rawClipping[2] = {0, 0};
-        int histogramLimit = adcLimit;
+        const int offsetMagnitudeI = abs(removedDc[0]);
+        const int offsetMagnitudeQ = abs(removedDc[1]);
+        /* The ADC limit is positive and each offset magnitude is nonnegative. */
+        const unsigned adcLimitWithDc =
+            (unsigned)(adcLimit +
+                       (offsetMagnitudeI > offsetMagnitudeQ ? offsetMagnitudeI : offsetMagnitudeQ));
+        /* Pad the fixed ADC range so each bin contains the same number of integer levels. */
+        const unsigned halfBins = c->histogramBins / 2;
+        const unsigned levelsPerBin = (adcLimitWithDc + halfBins - 1) / halfBins;
+        const int histogramLimit = (int)(levelsPerBin * halfBins);
         TNgComponentStats *stats[2] = {&s->statsI, &s->statsQ};
         s->histogramBins = c->histogramBins;
         s->histogramCount = (uint32_t)c->histogramPairs;
@@ -450,21 +581,16 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
                 }
                 stats[j]->zeros += v == 0;
                 rawClipping[j] += (unsigned)(raw == -adcLimit || raw == adcLimit - 1);
-                if (v < -adcLimit || v >= adcLimit)
-                    histogramLimit = 2 * adcLimit;
             }
         }
-        /* Widen the displayed axis only when subtracting the mean exceeds the
-         * original ADC range. Never clip centered samples into an end bin. */
         s->histogramMin = -histogramLimit;
         s->histogramMax = histogramLimit - 1;
         for (k = 0; k < c->histogramPairs; ++k) {
-            if (k % 1024 == 0 && BurstCurrent(a, b) == 0)
+            if (k % 1024 == 0 && BurstCurrent(a, b) == 0) {
                 return 0;
-            ++s->histogramI[(unsigned)(a->centered[2 * k] + histogramLimit) * c->histogramBins /
-                            (unsigned)(2 * histogramLimit)];
-            ++s->histogramQ[(unsigned)(a->centered[2 * k + 1] + histogramLimit) * c->histogramBins /
-                            (unsigned)(2 * histogramLimit)];
+            }
+            ++s->histogramI[(unsigned)(a->centered[2 * k] + histogramLimit) / levelsPerBin];
+            ++s->histogramQ[(unsigned)(a->centered[2 * k + 1] + histogramLimit) / levelsPerBin];
         }
         for (j = 0; j < 2; ++j) {
             double power = (double)squares[j] / (double)c->histogramPairs;
@@ -486,15 +612,17 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             NgSearchFftDestroy(a->searchPlan);
             a->searchPlan = NULL;
             a->searchPlanSize = 0;
-            if (NgSearchFftCreate(n, &a->searchPlan, &error) != NG_OK)
+            if (NgSearchFftCreate(n, &a->searchPlan, &error) != NG_OK) {
                 return 0;
+            }
             a->searchPlanSize = n;
         }
         /* Offset subtraction can extend beyond the ADC range. Keep every FFT
          * component inside its Q14 contract, then restore power normalization. */
         for (k = 0; k < 2 * b->count; ++k) {
-            if (k % 2048 == 0 && BurstCurrent(a, b) == 0)
+            if (k % 2048 == 0 && BurstCurrent(a, b) == 0) {
                 return 0;
+            }
             if (a->centered[k] < -adcLimit || a->centered[k] > adcLimit) {
                 fftAttenuated = 1;
                 break;
@@ -538,44 +666,50 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             if (BurstCurrent(a, b) == 0) {
                 return 0;
             }
-            if (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED)
-            for (k = 0; k < n; ++k) {
-                int iValue, qValue;
-                iValue = a->centered[2 * (offset + k)];
-                qValue = a->centered[2 * (offset + k) + 1];
-                {
-                    int32_t product = (int32_t)iValue * fftScale * a->window[k];
-                    if (b->format == NG_FORMAT_CI16)
-                        product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
-                    if (fftAttenuated)
-                        product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
-                    a->input[2 * k] = (int16_t)Shift15(product);
-                }
-                {
-                    int32_t product = (int32_t)qValue * fftScale * a->window[k];
-                    if (b->format == NG_FORMAT_CI16)
-                        product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
-                    if (fftAttenuated)
-                        product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
-                    a->input[2 * k + 1] = (int16_t)Shift15(product);
+            if (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED) {
+                for (k = 0; k < n; ++k) {
+                    int iValue, qValue;
+                    iValue = a->centered[2 * (offset + k)];
+                    qValue = a->centered[2 * (offset + k) + 1];
+                    {
+                        int32_t product = (int32_t)iValue * fftScale * a->window[k];
+                        if (b->format == NG_FORMAT_CI16) {
+                            product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
+                        }
+                        if (fftAttenuated) {
+                            product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
+                        }
+                        a->input[2 * k] = (int16_t)Shift15(product);
+                    }
+                    {
+                        int32_t product = (int32_t)qValue * fftScale * a->window[k];
+                        if (b->format == NG_FORMAT_CI16) {
+                            product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
+                        }
+                        if (fftAttenuated) {
+                            product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
+                        }
+                        a->input[2 * k + 1] = (int16_t)Shift15(product);
+                    }
                 }
             }
             if (BurstCurrent(a, b) == 0) {
                 return 0;
             }
             if (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED) {
-                if (NgFftExecute(a->plan, n, a->input, a->output, &error) != NG_OK)
+                if (NgFftExecute(a->plan, n, a->input, a->output, &error) != NG_OK) {
                     return 0;
+                }
                 NgPowerAccumulate(a->output, a->power, n);
             } else {
                 /* Preserve the centered/windowed input before int16 narrowing. */
                 double scale = (double)fftScale * (b->format == NG_FORMAT_CI16 ? 0.5 : 1.0) *
                                (fftAttenuated ? 0.5 : 1.0) / 32768.0;
                 for (k = 0; k < n; ++k) {
-                    a->alternateInput[k].i = (float)((double)a->centered[2 * (offset + k)] *
-                                                      scale * a->window[k]);
-                    a->alternateInput[k].q = (float)((double)a->centered[2 * (offset + k) + 1] *
-                                                      scale * a->window[k]);
+                    a->alternateInput[k].i =
+                        (float)((double)a->centered[2 * (offset + k)] * scale * a->window[k]);
+                    a->alternateInput[k].q =
+                        (float)((double)a->centered[2 * (offset + k) + 1] * scale * a->window[k]);
                 }
                 NgSearchFftExecuteMode(a->searchPlan, a->alternateInput, 0, c->fftMode);
                 for (k = 0; k < n; ++k) {
@@ -593,8 +727,8 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             a->temporalContinuity = b->continuity;
         }
         for (k = 0; k < n; ++k) {
-            double value = (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED ?
-                            (double)a->power[k] : a->alternatePower[k]) *
+            double value = (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED ? (double)a->power[k]
+                                                                       : a->alternatePower[k]) *
                            (fftAttenuated ? 4.0 : 1.0) /
                            ((double)c->averages * 16384 * 16384 * gain * gain);
             if (c->density != 0) {
@@ -668,13 +802,13 @@ static void Worker(void *context)
         double now;
         NgMutexLock(&a->mutex);
         now = NgMonotonicSeconds();
-        for (k = 0; k < 2; ++k) {
+        for (k = 0; k < 3; ++k) {
             if (a->interestUntil[k] != 0 && now > a->interestUntil[k]) {
                 a->interestUntil[k] = 0;
                 CancelLane(a, (unsigned)k);
             }
         }
-        for (k = 0; k < 4; ++k) {
+        for (k = 0; k < 6; ++k) {
             if (a->buffers[k].state == 2 &&
                 (NgAtomicGet(&a->paused) || a->buffers[k].revision != a->revision ||
                  now > a->interestUntil[a->buffers[k].kind])) {
@@ -687,7 +821,7 @@ static void Worker(void *context)
         }
         /* Latest-ready wins; stale diagnostics never form a producer backlog. */
         if (index >= 0) {
-            for (k = 0; k < 4; ++k) {
+            for (k = 0; k < 6; ++k) {
                 if (k != index && a->buffers[k].state == 2 &&
                     a->buffers[k].kind == a->buffers[index].kind) {
                     a->buffers[k].state = 0;
@@ -729,6 +863,15 @@ static void Worker(void *context)
                 d->peakHz = s->peakHz;
                 d->peakDbfs = s->peakDbfs;
                 d->capturedSeconds = s->capturedSeconds;
+            } else if (a->buffers[index].kind == 2) {
+                d->waveletSequence = s->sequence;
+                d->waveletFirst = s->waveletFirst;
+                d->waveletEpoch = s->waveletEpoch;
+                d->sampleRateHz = s->sampleRateHz;
+                memcpy(d->waveletDbfs, s->waveletDbfs, sizeof(d->waveletDbfs));
+                a->buffers[index].state = 0;
+                NgMutexUnlock(&a->mutex);
+                continue;
             } else {
                 d->histogramSequence++;
                 d->histogramFirst = s->histogramFirst;
@@ -813,7 +956,7 @@ int NgAnalysisCreate(uint32_t sampleRate, const TNgAnalysisConfig *config, TNgAn
     a->revision = 1;
     a->snapshot.revision = a->revision;
     a->snapshot.config = *config;
-    a->filling[0] = a->filling[1] = -1;
+    a->filling[0] = a->filling[1] = a->filling[2] = -1;
     if (NgThreadStart(&a->thread, Worker, a) != 0) {
         NgFftDestroy(a->plan);
         NgSearchFftDestroy(a->searchPlan);
@@ -845,6 +988,8 @@ void NgAnalysisDestroy(TNgAnalysis *analysis)
         NgThreadJoin(analysis->thread);
         NgFftDestroy(analysis->plan);
         NgSearchFftDestroy(analysis->searchPlan);
+        NgSearchFftDestroy(analysis->waveletPlan);
+        free(analysis->waveletKernels);
         NgConditionDestroy(&analysis->ready);
         NgMutexDestroy(&analysis->mutex);
         free(analysis);
@@ -875,6 +1020,7 @@ int NgAnalysisConfigure(TNgAnalysis *analysis, const TNgAnalysisConfig *config, 
     ++analysis->revision;
     CancelLane(analysis, 0);
     CancelLane(analysis, 1);
+    CancelLane(analysis, 2);
     memset(&analysis->snapshot, 0, sizeof(analysis->snapshot));
     analysis->snapshot.revision = analysis->revision;
     analysis->snapshot.config = *config;
@@ -892,7 +1038,7 @@ int NgAnalysisConfigure(TNgAnalysis *analysis, const TNgAnalysisConfig *config, 
  * Does not alter receiver dispatch.
  *
  * Parameter analysis: Live diagnostic worker.
- * Parameter mask: Interest mask: 1 PSD, 2 histogram, 3 both.
+ * Parameter mask: Interest mask: 1 PSD, 2 histogram, 4 wavelet input.
  * Parameter expiresSeconds: Absolute monotonic deadline in seconds; zero deactivates selected
  * lanes.
  */
@@ -905,7 +1051,7 @@ void NgAnalysisInterest(TNgAnalysis *analysis, unsigned mask, double expiresSeco
     }
     NgMutexLock(&analysis->mutex);
     now = NgMonotonicSeconds();
-    for (kind = 0; kind < 2; ++kind) {
+    for (kind = 0; kind < 3; ++kind) {
         if (((mask) & ((1u) << (kind))) != 0) {
             if (expiresSeconds <= now || analysis->interestUntil[kind] < now) {
                 CancelLane(analysis, kind);
@@ -933,13 +1079,16 @@ void NgAnalysisInterest(TNgAnalysis *analysis, unsigned mask, double expiresSeco
  */
 void NgAnalysisPause(TNgAnalysis *analysis, int paused)
 {
-    if (!analysis || NgAtomicGet(&analysis->paused) == (paused != 0))
+    if (!analysis || NgAtomicGet(&analysis->paused) == (paused != 0)) {
         return;
-    if (paused)
+    }
+    if (paused) {
         NgAtomicSet(&analysis->paused, 1);
+    }
     if (NgMutexTryLock(&analysis->mutex)) {
         CancelLane(analysis, 0);
         CancelLane(analysis, 1);
+        CancelLane(analysis, 2);
         NgAtomicSet(&analysis->paused, paused != 0);
         NgConditionSignal(&analysis->ready);
         NgMutexUnlock(&analysis->mutex);
@@ -953,8 +1102,9 @@ int NgAnalysisSubmitAt(TNgAnalysis *analysis, const TNgIqView *view, int preCond
     if (analysis == NULL || view == NULL || view->meta.count == 0) {
         return NG_OK;
     }
-    if (NgAtomicGet(&analysis->paused))
+    if (NgAtomicGet(&analysis->paused)) {
         return NG_OK;
+    }
     if (view->samples == NULL || NgSampleBytes(view->format) == 0) {
         return NG_ERROR;
     }
@@ -967,14 +1117,17 @@ int NgAnalysisSubmitAt(TNgAnalysis *analysis, const TNgIqView *view, int preCond
     }
     analysis->offered = 1;
     now = NgMonotonicSeconds();
-    for (kind = 0; kind < 2; ++kind) {
+    for (kind = 0; kind < 3; ++kind) {
         TNgBurst *b;
         size_t copy;
         int k;
         int start = kind * 2;
-        int enabled =
-            (kind) != 0 ? analysis->config.histogramEnabled : analysis->config.spectrumEnabled;
-        int source = (kind) != 0 ? analysis->config.histogramPre : analysis->config.spectrumPre;
+        int enabled = kind == 2   ? 1
+                      : kind == 1 ? analysis->config.histogramEnabled
+                                  : analysis->config.spectrumEnabled;
+        int source = kind == 2   ? 0
+                     : kind == 1 ? analysis->config.histogramPre
+                                 : analysis->config.spectrumPre;
         if (analysis->interestUntil[kind] != 0 && now > analysis->interestUntil[kind]) {
             analysis->interestUntil[kind] = 0;
             CancelLane(analysis, (unsigned)kind);
@@ -1007,7 +1160,8 @@ int NgAnalysisSubmitAt(TNgAnalysis *analysis, const TNgIqView *view, int preCond
                 }
             }
             analysis->nextCapture[kind] =
-                now + 1.0 / ((kind) != 0 ? analysis->config.histogramUpdateHz
+                now + 1.0 / (kind == 2   ? 4.0
+                             : kind == 1 ? analysis->config.histogramUpdateHz
                                          : analysis->config.updateHz);
             if (analysis->filling[kind] < 0) {
                 ++analysis->skipped;
