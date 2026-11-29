@@ -911,44 +911,53 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
 }
 
 /** Serialize one explicitly requested completed map; never add arrays to status broadcasts. */
-static cJSON *SearchSpaceJson(TNgControl *control, unsigned prn, int galileo)
+static cJSON *SearchSpaceJson(TNgControl *control, unsigned prn, int galileo, int beidou)
 {
-    TNgAcquisitionSearchSpace space;
+    TNgAcquisitionSearchSpace *space = malloc(sizeof(*space));
     cJSON *object = cJSON_CreateObject();
     cJSON *frequencies;
     cJSON *power;
     unsigned row;
-    if (galileo)
-        NgControlGalileoSearchSpace(control, prn, &space);
+    if (!space) {
+        cJSON_Delete(object);
+        return NULL;
+    }
+    if (beidou)
+        NgControlBeidouSearchSpace(control, prn, space);
+    else if (galileo)
+        NgControlGalileoSearchSpace(control, prn, space);
     else
-        NgControlAcquisitionSearchSpace(control, prn, &space);
-    cJSON_AddBoolToObject(object, "valid", space.valid);
-    if (!space.valid)
+        NgControlAcquisitionSearchSpace(control, prn, space);
+    cJSON_AddBoolToObject(object, "valid", space->valid);
+    if (!space->valid) {
+        free(space);
         return object;
-    Number(object, "prn", space.result.prn);
-    cJSON_AddBoolToObject(object, "confirmed", space.result.confirmed);
-    Counter(object, "epoch", space.result.epoch);
-    Counter(object, "first_sample", space.result.firstSample);
-    Number(object, "peak_ratio", space.result.peakRatio);
-    Number(object, "peak_doppler_hz", space.peakDopplerHz);
-    Number(object, "peak_code_phase_chips", space.peakCodePhaseChips);
-    Number(object, "threshold", space.threshold);
-    Number(object, "fft_size", space.fftSize);
+    }
+    Number(object, "prn", space->result.prn);
+    cJSON_AddBoolToObject(object, "confirmed", space->result.confirmed);
+    Counter(object, "epoch", space->result.epoch);
+    Counter(object, "first_sample", space->result.firstSample);
+    Number(object, "peak_ratio", space->result.peakRatio);
+    Number(object, "peak_doppler_hz", space->peakDopplerHz);
+    Number(object, "peak_code_phase_chips", space->peakCodePhaseChips);
+    Number(object, "threshold", space->threshold);
+    Number(object, "fft_size", space->fftSize);
     Number(object, "code_bins", NG_ACQUISITION_CODE_BINS);
-    Number(object, "code_period_chips", space.codePeriodChips);
-    String(object, "signal", galileo ? "galileo_e1b" : "gps_l1ca");
+    Number(object, "code_period_chips", space->codePeriodChips);
+    String(object, "signal", beidou ? "beidou_b1c" : galileo ? "galileo_e1b" : "gps_l1ca");
     String(object, "units", "power / coarse threshold");
     String(object, "reduction", "maximum per code-phase cell");
     frequencies = cJSON_AddArrayToObject(object, "doppler_hz");
     power = cJSON_AddArrayToObject(object, "power");
-    for (row = 0; row < space.dopplerBins; ++row) {
+    for (row = 0; row < space->dopplerBins; ++row) {
         unsigned column;
         cJSON *values = cJSON_CreateArray();
-        cJSON_AddItemToArray(frequencies, cJSON_CreateNumber(galileo ? -5000 + row * 87.0 : row == 15 ? 5000 : -5000 + row * 667.0));
+        cJSON_AddItemToArray(frequencies, cJSON_CreateNumber(beidou ? -5000 + row * 50.0 : galileo ? -5000 + row * 87.0 : row == 15 ? 5000 : -5000 + row * 667.0));
         for (column = 0; column < NG_ACQUISITION_CODE_BINS; ++column)
-            cJSON_AddItemToArray(values, cJSON_CreateNumber(space.power[row][column]));
+            cJSON_AddItemToArray(values, cJSON_CreateNumber(space->power[row][column]));
         cJSON_AddItemToArray(power, values);
     }
+    free(space);
     return object;
 }
 
@@ -1535,20 +1544,22 @@ static int Handle(struct mg_connection *connection, void *context)
             const char *query = mg_get_request_info(connection)->query_string;
             char value[8];
             char signal[32] = "gps";
-            int galileo;
+            int galileo, beidou;
             char *end;
             unsigned long prn;
             if (query == NULL || mg_get_var(query, strlen(query), "prn", value, sizeof(value)) <= 0)
                 return Failure(connection, 400, "Expected GPS PRN 1..32");
             prn = strtoul(value, &end, 10);
-            if (*end != 0 || prn < 1 || prn > 32)
-                return Failure(connection, 400, "Expected GPS PRN 1..32");
             if (mg_get_var(query, strlen(query), "signal", signal, sizeof(signal)) < 0)
                 snprintf(signal, sizeof(signal), "gps");
-            if (strcmp(signal, "gps") != 0 && strcmp(signal, "galileo") != 0)
-                return Failure(connection, 400, "Expected signal gps or galileo");
+            if (strcmp(signal, "gps") != 0 && strcmp(signal, "galileo") != 0 &&
+                strcmp(signal, "beidou") != 0)
+                return Failure(connection, 400, "Expected signal gps, galileo or beidou");
             galileo = strcmp(signal, "galileo") == 0;
-            return JsonReply(connection, 200, SearchSpaceJson(control, (unsigned)prn, galileo));
+            beidou = strcmp(signal, "beidou") == 0;
+            if (*end != 0 || prn < 1 || prn > (beidou ? NG_SATELLITE_MAX_PRN : 32u))
+                return Failure(connection, 400, beidou ? "Expected BeiDou PRN 1..63" : "Expected PRN 1..32");
+            return JsonReply(connection, 200, SearchSpaceJson(control, (unsigned)prn, galileo, beidou));
         }
         if (strcmp(path, "/api/v1/frontend/calibrate") == 0) {
             NgMutexLock(&server->commandMutex);

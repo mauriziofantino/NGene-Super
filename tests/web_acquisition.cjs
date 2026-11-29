@@ -121,6 +121,8 @@ async function until(fn, label) {
     assert.equal(space.valid,true);assert.equal(space.confirmed,true);
     assert.equal(space.power.length,16);assert.equal(space.power[0].length,1024);
     assert.equal((await fetch(base+'/api/v1/acquisition/search-space?prn=33')).status,400);
+    assert.equal((await get('acquisition/search-space?signal=beidou&prn=63')).valid,false);
+    assert.equal((await fetch(base+'/api/v1/acquisition/search-space?signal=beidou&prn=64')).status,400);
     await post('receiver/stop',{revision:config.revision});
     await until(async ()=>(await get('status')).state==='stopped','stop');
     assert.equal((await get('acquisition/search-space?prn=7')).valid,true,'completed map survives stop');

@@ -13,4 +13,7 @@ extern const TNgAcquisitionStrategy ngGpsAcquisitionStrategy;
 extern const TNgAcquisitionStrategy ngGalileoAcquisitionStrategy;
 int NgAcquisitionBeidouWorkspace(const TNgStreamInfo *stream, void **out, TNgError *error);
 extern const TNgAcquisitionStrategy ngBeidouAcquisitionStrategy;
+/** Copy the completed Galileo or BeiDou coarse display grid from its workspace. */
+void NgAcquisitionGalileoSearchSpace(void *context, TNgAcquisitionSearchSpace *space);
+
 #endif

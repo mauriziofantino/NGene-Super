@@ -454,7 +454,7 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
         if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK)
             return NgFail(error, "Galileo integer coarse FFT failed");
         for (k = 0; k < search->size; ++k) {
-            if (search->periodsPerSecond != 100 && capture->displayPrn == prn) {
+            if (capture->displayPrn == prn) {
                 size_t column = ((search->size - k) % search->size) * NG_ACQUISITION_CODE_BINS / search->size;
                 float value = (float)(search->power[k] / threshold);
                 if (value > search->space.power[bin][column])
@@ -471,8 +471,8 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     result->dopplerHz = doppler;
     result->codePhaseChips = fmod(phase + search->periodChips, search->periodChips);
     search->space.valid = capture->displayPrn == prn;
-    search->space.dopplerBins = 116;
-    search->space.codePeriodChips = 4092;
+    search->space.dopplerBins = bins;
+    search->space.codePeriodChips = search->periodChips;
     search->space.fftSize = (unsigned)search->size;
     search->space.threshold = threshold;
     search->space.peakDopplerHz = doppler;
@@ -585,8 +585,8 @@ int NgAcquisitionGalileoDisplay(void *context, unsigned prn, const TNgAcquisitio
     memset(search->space.power,0,sizeof(search->space.power));
     search->space.valid=0;
     if (!(search->space.threshold>0)) return NG_END;
-    for(bin=0;bin<116;++bin) {
-        double frequency=-5000 + (double)bin * 87;
+    for(bin=0;bin<search->space.dopplerBins;++bin) {
+        double frequency=-5000 + (double)bin * (search->periodsPerSecond == 100 ? 50u : 87u);
         if(cancel(cancelContext)) return NG_END;
         if (Coarse(search,prn,frequency,config->squareCarrier,config->fftMode) != NG_OK)
             return NG_END;

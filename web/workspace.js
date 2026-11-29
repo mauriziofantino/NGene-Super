@@ -590,7 +590,7 @@ function renderTracking(t,history,status) {
   note.textContent=found?`Acquisition: ${found.confirmed?'confirmed':'not confirmed'} | Doppler ${found.doppler_hz.toFixed(2)} Hz | code ${found.code_phase_chips.toFixed(4)} chips | ${found.successes}/4 confirmations`:
     t?.state===1?'Acquisition search/refinement/confirmation in progress.':
       t?.active?'Acquisition confirmed for this assignment.':'No completed acquisition for this assignment.';
-  const showMap=!!t?.prn && system!=='beidou' && !status?.preview;
+  const showMap=!!t?.prn && !status?.preview;
   document.querySelector('[data-channel-search-space]').closest('section').hidden=!showMap;
   satelliteSearchSpace?.update(showMap&&status?{...status,signal:system,acquisition:{...acq,results:found?[found]:[]}}:null);
   satelliteSearchSpace?.setVisible(showMap);

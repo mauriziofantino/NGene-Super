@@ -188,6 +188,8 @@ void NgControlObserveChannel(TNgControl *control, unsigned channelId);
 void NgControlAcquisitionSearchSpace(TNgControl *control, unsigned prn,
                                     TNgAcquisitionSearchSpace *space);
 /** Copy the archived Galileo map under the controller mutex. */
+void NgControlBeidouSearchSpace(TNgControl *control, unsigned prn,
+                                TNgAcquisitionSearchSpace *space);
 void NgControlGalileoSearchSpace(TNgControl *control, unsigned prn,
                                  TNgAcquisitionSearchSpace *space);
 /**

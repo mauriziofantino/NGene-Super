@@ -13,7 +13,6 @@
 void NgAcquisitionGpsSearchSpace(void *context, TNgAcquisitionSearchSpace *space);
 
 /** Copy completed Galileo display data on its worker. */
-void NgAcquisitionGalileoSearchSpace(void *context, TNgAcquisitionSearchSpace *space);
 /** Deferred display reduction; seeds are already available to tracking before these run. */
 int NgAcquisitionGpsDisplay(void *context, unsigned prn, const TNgAcquisitionConfig *config,
                             TNgAcquisitionCancel cancel, void *cancelContext);
@@ -242,7 +241,7 @@ static void CopySpace(TNgAcquisitionJob *job, const TNgAcquisitionResult *result
 {
     TNgAcquisition *a = job->acquisition;
     TNgAcquisitionSearchSpace *space = &a->spaces[job->prn - a->config.firstPrn];
-    if (a->strategy == &ngGalileoAcquisitionStrategy)
+    if (a->strategy == &ngGalileoAcquisitionStrategy || a->strategy == &ngBeidouAcquisitionStrategy)
         NgAcquisitionGalileoSearchSpace(a->contexts[job->lane], space);
     else
         NgAcquisitionGpsSearchSpace(a->contexts[job->lane], space);
@@ -257,7 +256,8 @@ static void Execute(TNgAcquisitionJob *job)
     TNgError error = {{0}};
     void *context = a->contexts[job->lane];
     int native =
-        a->strategy == &ngGpsAcquisitionStrategy || a->strategy == &ngGalileoAcquisitionStrategy;
+        a->strategy == &ngGpsAcquisitionStrategy || a->strategy == &ngGalileoAcquisitionStrategy ||
+        a->strategy == &ngBeidouAcquisitionStrategy;
     int status = a->strategy->search(context, &job->capture, job->prn, &a->config, WorkCancelled,
                                      job, &result, &error);
     result.completedSeconds = NgMonotonicSeconds();
@@ -555,6 +555,7 @@ static int CreateWithDuration(const TNgAcquisitionConfig *config, const TNgStrea
     TNgAcquisition *a;
     unsigned k, wanted;
     int native = strategy == &ngGpsAcquisitionStrategy || strategy == &ngGalileoAcquisitionStrategy;
+    int supportsDisplay = native || strategy == &ngBeidouAcquisitionStrategy;
     *out = NULL;
     memset(channel, 0, sizeof(*channel));
     if (ValidateForConstellation(config, constellation, error) != NG_OK)
@@ -572,9 +573,9 @@ static int CreateWithDuration(const TNgAcquisitionConfig *config, const TNgStrea
         return NgFail(error, "Acquisition allocation failed");
     a->capacity = (size_t)pairs;
     a->storage = calloc(a->capacity, sizeof(*a->storage));
-    if (native)
+    if (supportsDisplay)
         a->spaces = calloc(config->lastPrn - config->firstPrn + 1, sizeof(*a->spaces));
-    if (!a->storage || (native && !a->spaces) || NgMutexInit(&a->mutex)) {
+    if (!a->storage || (supportsDisplay && !a->spaces) || NgMutexInit(&a->mutex)) {
         free(a->spaces);
         free(a->storage);
         free(a);

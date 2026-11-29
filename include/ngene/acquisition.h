@@ -42,14 +42,14 @@ typedef struct {
  * Display reduction never feeds acquisition decisions. */
 #define NG_ACQUISITION_CODE_BINS 1024u
 #define NG_ACQUISITION_DOPPLER_BINS 16u
-#define NG_ACQUISITION_MAX_DOPPLER_BINS 116u
+#define NG_ACQUISITION_MAX_DOPPLER_BINS 201u
 #define NG_ACQUISITION_MAX_PARALLEL 32u
 
 typedef struct {
     int valid;
     TNgAcquisitionResult result;
-    unsigned dopplerBins;     /**< Actual grid rows: GPS 16, Galileo 116. */
-    unsigned codePeriodChips; /**< Primary-code period: GPS 1023, Galileo 4092. */
+    unsigned dopplerBins;     /**< Actual grid rows: GPS 16, Galileo 116, BeiDou 201. */
+    unsigned codePeriodChips; /**< Primary-code period: GPS 1023, Galileo 4092, BeiDou 10230. */
     unsigned fftSize;
     double threshold;
     double peakDopplerHz;

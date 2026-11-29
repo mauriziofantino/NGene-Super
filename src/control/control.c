@@ -52,6 +52,7 @@ struct TNgControl {
     TNgTrackingBank *trackingBanks[NG_CONSTELLATION_COUNT];                 /**< Run-owned composite registrations. */
     TNgAcquisition *beidouAcquisition;
     TNgAcquisition *galileoAcquisition;                /**< Galileo run-owned worker. */
+    TNgAcquisitionSearchSpace beidouSearchSpaces[NG_SATELLITE_MAX_PRN]; /**< Archived BeiDou maps. */
     TNgAcquisitionSearchSpace galileoSearchSpaces[32]; /**< Archived Galileo maps. */
     TNgAcquisitionSearchSpace searchSpaces[32]; /**< Heap-owned display archive, mutex-protected. */
     /** Cumulative pairs from completed recording sessions. */
@@ -412,6 +413,17 @@ static void ArchiveSearchSpaces(TNgControl *c)
              result->firstSample != archived->firstSample))
             NgAcquisitionReadSearchSpace(c->galileoAcquisition, k + 1, &c->galileoSearchSpaces[k]);
     }
+    for (k = 0; k < NG_SATELLITE_MAX_PRN; ++k) {
+        const TNgAcquisitionResult *result = &c->status.beidouResults[k];
+        const TNgAcquisitionResult *archived = &c->beidouSearchSpaces[k].result;
+        if (result->prn &&
+            (result->confirmed || (c->observedChannel && c->observedUntil > NgMonotonicSeconds() &&
+                                   c->status.tracking[c->observedChannel - 1].constellation == NG_CONSTELLATION_BEIDOU &&
+                                   c->status.tracking[c->observedChannel - 1].prn == k + 1)) &&
+            (!archived->prn || result->epoch != archived->epoch ||
+             result->firstSample != archived->firstSample))
+            NgAcquisitionReadSearchSpace(c->beidouAcquisition, k + 1, &c->beidouSearchSpaces[k]);
+    }
 }
 
 /** Publish counters and completed display maps without waiting for GUI locks. */
@@ -437,6 +449,8 @@ static void Progress(void *context, const TNgReceiverStats *stats)
                                  selected && selected->constellation == 1 ? selected->prn : 0);
             NgAcquisitionObserve(c->galileoAcquisition,
                                  selected && selected->constellation == 2 ? selected->prn : 0);
+            NgAcquisitionObserve(c->beidouAcquisition,
+                                 selected && selected->constellation == NG_CONSTELLATION_BEIDOU ? selected->prn : 0);
         }
         ArchiveSearchSpaces(c);
         NgMutexUnlock(&c->mutex);
@@ -472,6 +486,7 @@ static void ReceiverWorker(void *context)
     memset(&c->status.pvt, 0, sizeof(c->status.pvt));
     memset(&c->status.acquisition, 0, sizeof(c->status.acquisition));
     memset(c->searchSpaces, 0, sizeof(c->searchSpaces));
+    memset(c->beidouSearchSpaces, 0, sizeof(c->beidouSearchSpaces));
     memset(c->galileoSearchSpaces, 0, sizeof(c->galileoSearchSpaces));
     memset(&c->status.galileoAcquisition, 0, sizeof(c->status.galileoAcquisition));
     memset(&c->status.beidouAcquisition, 0, sizeof(c->status.beidouAcquisition));
@@ -964,6 +979,18 @@ void NgControlAcquisitionSearchSpace(TNgControl *control, unsigned prn,
         return;
     NgMutexLock(&control->mutex);
     *space = control->searchSpaces[prn - 1];
+    NgMutexUnlock(&control->mutex);
+}
+
+/** Copy an archived BeiDou map under the controller mutex. */
+void NgControlBeidouSearchSpace(TNgControl *control, unsigned prn,
+                                TNgAcquisitionSearchSpace *space)
+{
+    memset(space, 0, sizeof(*space));
+    if (prn < 1 || prn > NG_SATELLITE_MAX_PRN)
+        return;
+    NgMutexLock(&control->mutex);
+    *space = control->beidouSearchSpaces[prn - 1];
     NgMutexUnlock(&control->mutex);
 }
 

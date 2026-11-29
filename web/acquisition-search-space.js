@@ -18,7 +18,7 @@ export function createAcquisitionSearchSpace(root) {
     for (const empty of empties) { empty.hidden = false; empty.textContent = message; }
   }
   const selections = new Map();
-  const signalName = () => live?.signal === 'galileo' ? 'Galileo' : 'GPS';
+  const signalName = () => ({galileo: 'Galileo', beidou: 'BeiDou B1C'})[live?.signal] || 'GPS';
   let drawing = false;
   const schedule = () => {
     if (drawing) return;
@@ -123,7 +123,7 @@ export function createAcquisitionSearchSpace(root) {
     request?.abort(); const controller = new AbortController(); request = controller; requestKey = key;
     if (!map || String(map.prn) !== picker.value) { map = null; emptyState('Loading completed search…'); }
     try {
-      const response = await fetch(`/api/v1/acquisition/search-space?prn=${found.prn}${live.signal === 'galileo' ? '&signal=galileo' : ''}`, {signal: controller.signal, cache: 'no-store'});
+      const response = await fetch(`/api/v1/acquisition/search-space?prn=${found.prn}&signal=${live.signal || 'gps'}`, {signal: controller.signal, cache: 'no-store'});
       if (!response.ok) throw Error(`HTTP ${response.status}`);
       const next = await response.json();
       if (request !== controller) return;

@@ -622,7 +622,8 @@ static int BeidouScenario(void)
     TNgError error = {{0}};
     uint32_t random = 331u;
     void *workspace = NULL;
-    CHECK(samples);
+    TNgAcquisitionSearchSpace *space = malloc(sizeof(*space));
+    CHECK(samples && space);
     CHECK(NgBeidouB1cGenerate(prn, NG_BEIDOU_B1C_DATA, chips, &error) == NG_OK);
     for (size_t n = 0; n < count; ++n) {
         double time = (double)n / rate;
@@ -633,6 +634,7 @@ static int BeidouScenario(void)
         samples[n].i = (float)(5 * symbol * replica * cos(carrier) + 20 * Noise(&random));
         samples[n].q = (float)(5 * symbol * replica * sin(carrier) + 20 * Noise(&random));
     }
+    capture.displayPrn = prn;
     capture.count = count;
     capture.samples = samples;
     capture.stream.sampleRateHz = rate;
@@ -648,6 +650,21 @@ static int BeidouScenario(void)
     if (fabs(result.dopplerHz - doppler) > 7)
         fprintf(stderr, "B1C recovered %.1f Hz for %.1f Hz\n", result.dopplerHz, doppler);
     CHECK(fabs(result.dopplerHz - doppler) <= 7);
+    NgAcquisitionGalileoSearchSpace(workspace, space);
+    CHECK(space->valid && space->dopplerBins == 201 &&
+          space->codePeriodChips == NG_BEIDOU_B1C_LENGTH);
+    unsigned peakRow = (unsigned)((space->peakDopplerHz + 5000) / 50);
+    float gridPeak = 0;
+    CHECK(peakRow < space->dopplerBins);
+    CHECK(space->peakDopplerHz == -5000.0 + 50.0 * peakRow);
+    for (unsigned column = 0; column < NG_ACQUISITION_CODE_BINS; ++column) {
+        if (space->power[peakRow][column] > gridPeak) {
+            gridPeak = space->power[peakRow][column];
+        }
+    }
+    CHECK(fabs(gridPeak - result.peakRatio) < 1e-5 * result.peakRatio);
+    CHECK(space->threshold > 0 && space->peakCodePhaseChips >= 0);
+    free(space);
     NgAcquisitionGalileoFree(workspace);
     free(samples);
     return 0;
