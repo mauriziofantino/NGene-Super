@@ -421,7 +421,8 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     unsigned bin;
     (void)error;
     memset(result, 0, sizeof(*result));
-    if (capture->displayPrn == prn)
+    const int keepCoarseGrid = search->periodsPerSecond == 100 || capture->displayPrn == prn;
+    if (keepCoarseGrid)
         memset(&search->space, 0, sizeof(search->space));
     else
         search->space.valid = 0;
@@ -453,13 +454,23 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
             return NG_END;
         if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK)
             return NgFail(error, "Galileo integer coarse FFT failed");
-        for (k = 0; k < search->size; ++k) {
-            if (capture->displayPrn == prn) {
-                size_t column = ((search->size - k) % search->size) * NG_ACQUISITION_CODE_BINS / search->size;
-                float value = (float)(search->power[k] / threshold);
-                if (value > search->space.power[bin][column])
-                    search->space.power[bin][column] = value;
+        if (keepCoarseGrid) {
+            // FFT phases run backwards from the stored code-phase axis.
+            size_t binsPerCell = search->size / NG_ACQUISITION_CODE_BINS;
+            size_t index = search->size - 1;
+            for (unsigned column = 0; column < NG_ACQUISITION_CODE_BINS; ++column) {
+                double maximum = search->power[column == 0 ? 0 : index + 1];
+                for (size_t offset = 1; offset < binsPerCell; ++offset) {
+                    if (search->power[index] > maximum)
+                        maximum = search->power[index];
+                    --index;
+                }
+                search->space.power[bin][column] = (float)(maximum / threshold);
+                if (column + 1 < NG_ACQUISITION_CODE_BINS)
+                    --index;
             }
+        }
+        for (k = 0; k < search->size; ++k) {
             if (search->power[k] > best) {
                 best = search->power[k];
                 doppler = frequency;
@@ -470,7 +481,7 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     result->peakRatio = best / threshold;
     result->dopplerHz = doppler;
     result->codePhaseChips = fmod(phase + search->periodChips, search->periodChips);
-    search->space.valid = capture->displayPrn == prn;
+    search->space.valid = keepCoarseGrid;
     search->space.dopplerBins = bins;
     search->space.codePeriodChips = search->periodChips;
     search->space.fftSize = (unsigned)search->size;

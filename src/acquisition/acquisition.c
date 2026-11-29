@@ -271,7 +271,9 @@ static void Execute(TNgAcquisitionJob *job)
         a->snapshot.searches++;
         a->snapshot.currentPrns[job->lane] = 0;
         RefreshJobs(a);
-        if (status == NG_OK && native && job->capture.displayPrn == job->prn)
+        if (status == NG_OK && native &&
+            (job->capture.displayPrn == job->prn ||
+             (a->strategy == &ngBeidouAcquisitionStrategy && result.confirmed)))
             CopySpace(job, &result);
         if (status == NG_ERROR)
             snprintf(a->snapshot.message, sizeof(a->snapshot.message), "%s", error.message);
@@ -287,7 +289,8 @@ static void Execute(TNgAcquisitionJob *job)
             result.peakRatio, job->claimed - job->published, job->permitWait,
             result.completedSeconds - job->published);
 #endif
-    if (status == NG_OK && native && result.confirmed && !Cancelled(job) &&
+    if (status == NG_OK && native && a->strategy != &ngBeidouAcquisitionStrategy &&
+        result.confirmed && !Cancelled(job) &&
         job->capture.displayPrn != job->prn) {
         int display =
             a->strategy == &ngGpsAcquisitionStrategy

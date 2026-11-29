@@ -149,7 +149,12 @@ export function createAcquisitionSearchSpace(root) {
   const observer = new ResizeObserver(schedule);
   for (const item of canvases) observer.observe(item);
   return {
-    setVisible(value) { visible = value; if (visible) { refresh(); schedule(); } else { request?.abort(); request = null; requestKey = ''; } },
+    setVisible(value) {
+      if (visible === value) return;
+      visible = value;
+      if (visible) { refresh(); schedule(); }
+      else { request?.abort(); request = null; requestKey = ''; }
+    },
     update(status) {
       if (!status || live?.run_id !== status.run_id || live?.signal !== status.signal) {
         request?.abort(); request = null; requestKey = ''; loadedKey = ''; map = null; details.textContent = ''; cursor.textContent = '';

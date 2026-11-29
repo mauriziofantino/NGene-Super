@@ -634,7 +634,6 @@ static int BeidouScenario(void)
         samples[n].i = (float)(5 * symbol * replica * cos(carrier) + 20 * Noise(&random));
         samples[n].q = (float)(5 * symbol * replica * sin(carrier) + 20 * Noise(&random));
     }
-    capture.displayPrn = prn;
     capture.count = count;
     capture.samples = samples;
     capture.stream.sampleRateHz = rate;
