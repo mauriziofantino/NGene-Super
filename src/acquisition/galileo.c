@@ -406,6 +406,24 @@ static double NativePower(TNgGalileoSearch *search, const TNgAcquisitionCapture 
 }
 
 /** Search one Galileo E1-B satellite; fresh data for each stage, no tracking state fabrication. */
+/** Reduce the 16384-point BeiDou row into equal-width code-phase columns. */
+static void StoreBeidouRow(TNgGalileoSearch *search, unsigned bin, double threshold)
+{
+    const size_t cellsPerColumn = search->size / NG_ACQUISITION_CODE_BINS;
+    /* Reverse the correlation lag, starting with the circular zero-lag cell. */
+    size_t cell = search->size;
+    for (unsigned column = 0; column < NG_ACQUISITION_CODE_BINS; ++column) {
+        double peak = 0;
+        for (size_t i = 0; i < cellsPerColumn; ++i) {
+            const double power = search->power[cell == search->size ? 0 : cell];
+            if (power > peak)
+                peak = power;
+            --cell;
+        }
+        search->space.power[bin][column] = (float)(peak / threshold);
+    }
+}
+
 static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned prn,
                   const TNgAcquisitionConfig *config, TNgAcquisitionCancel cancel,
                   void *cancelContext, TNgAcquisitionResult *result, TNgError *error)
@@ -419,9 +437,11 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     double factor = AcquisitionThreshold(NG_GAL_SUMS, config->falseAlarmProbability);
     size_t k;
     unsigned bin;
+    const int beidou = search->dataSideband;
+    const int observed = capture->displayPrn == prn;
     (void)error;
     memset(result, 0, sizeof(*result));
-    if (search->periodsPerSecond != 100 && capture->displayPrn == prn)
+    if (!beidou && observed)
         memset(&search->space, 0, sizeof(search->space));
     else
         search->space.valid = 0;
@@ -454,7 +474,7 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
         if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK)
             return NgFail(error, "Galileo integer coarse FFT failed");
         for (k = 0; k < search->size; ++k) {
-            if (search->periodsPerSecond != 100 && capture->displayPrn == prn) {
+            if (!beidou && observed) {
                 size_t column = ((search->size - k) % search->size) * NG_ACQUISITION_CODE_BINS / search->size;
                 float value = (float)(search->power[k] / threshold);
                 if (value > search->space.power[bin][column])
@@ -466,11 +486,13 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
                 phase = -(double)k * search->periodChips / (double)search->size;
             }
         }
+        if (beidou)
+            StoreBeidouRow(search, bin, threshold);
     }
     result->peakRatio = best / threshold;
     result->dopplerHz = doppler;
     result->codePhaseChips = fmod(phase + search->periodChips, search->periodChips);
-    search->space.valid = search->periodsPerSecond != 100 && capture->displayPrn == prn;
+    search->space.valid = !beidou && observed;
     search->space.dopplerBins = bins;
     search->space.codePeriodChips = search->periodChips;
     search->space.fftSize = (unsigned)search->size;
@@ -567,6 +589,8 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
             result->successes++;
         if (result->successes >= 3) {
             result->confirmed = 1;
+            if (beidou)
+                search->space.valid = 1;
             break;
         }
         if (result->successes + 3 - bin < 3)
@@ -586,7 +610,7 @@ int NgAcquisitionGalileoDisplay(void *context, unsigned prn, const TNgAcquisitio
     search->space.valid=0;
     if (!(search->space.threshold>0)) return NG_END;
     for(bin=0;bin<search->space.dopplerBins;++bin) {
-        double frequency=-5000 + (double)bin * (search->periodsPerSecond == 100 ? 50u : 87u);
+        double frequency=-5000 + (double)bin * 87u;
         if(cancel(cancelContext)) return NG_END;
         if (Coarse(search,prn,frequency,config->squareCarrier,config->fftMode) != NG_OK)
             return NG_END;

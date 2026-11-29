@@ -12,11 +12,9 @@
 /** Copy default-strategy display data on its owning worker only. */
 void NgAcquisitionGpsSearchSpace(void *context, TNgAcquisitionSearchSpace *space);
 
-/** Copy completed Galileo display data on its worker. */
 /** Deferred display reduction; seeds are already available to tracking before these run. */
 int NgAcquisitionGpsDisplay(void *context, unsigned prn, const TNgAcquisitionConfig *config,
                             TNgAcquisitionCancel cancel, void *cancelContext);
-/** Galileo equivalent of the deferred confirmed-map calculation. */
 
 /** Shared pool; its mutex protects admission and per-capture job ownership. */
 typedef struct TNgAcquisitionPool TNgAcquisitionPool;
@@ -258,8 +256,8 @@ static void Execute(TNgAcquisitionJob *job)
         a->strategy == &ngBeidouAcquisitionStrategy;
     int status = a->strategy->search(context, &job->capture, job->prn, &a->config, WorkCancelled,
                                      job, &result, &error);
-    const int inlineDisplay = a->strategy != &ngBeidouAcquisitionStrategy &&
-                              job->capture.displayPrn == job->prn;
+    const int beidou = a->strategy == &ngBeidouAcquisitionStrategy;
+    const int observed = job->capture.displayPrn == job->prn;
     result.completedSeconds = NgMonotonicSeconds();
     NgMutexLock(&a->mutex);
     int published = !Cancelled(job);
@@ -271,7 +269,7 @@ static void Execute(TNgAcquisitionJob *job)
         a->snapshot.searches++;
         a->snapshot.currentPrns[job->lane] = 0;
         RefreshJobs(a);
-        if (status == NG_OK && native && inlineDisplay)
+        if (status == NG_OK && native && (beidou ? result.confirmed : observed))
             CopySpace(job, &result);
         if (status == NG_ERROR)
             snprintf(a->snapshot.message, sizeof(a->snapshot.message), "%s", error.message);
@@ -287,7 +285,7 @@ static void Execute(TNgAcquisitionJob *job)
             result.peakRatio, job->claimed - job->published, job->permitWait,
             result.completedSeconds - job->published);
 #endif
-    if (status == NG_OK && native && result.confirmed && !Cancelled(job) && !inlineDisplay) {
+    if (status == NG_OK && native && !beidou && result.confirmed && !Cancelled(job) && !observed) {
         int display =
             a->strategy == &ngGpsAcquisitionStrategy
                 ? NgAcquisitionGpsDisplay(context, job->prn, &a->config, WorkCancelled, job)

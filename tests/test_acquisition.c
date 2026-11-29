@@ -663,9 +663,6 @@ static int BeidouScenario(const char *replayPath)
         fprintf(stderr, "B1C recovered %.1f Hz for %.1f Hz\n", result.dopplerHz, doppler);
     CHECK(fabs(result.dopplerHz - doppler) <= 7);
     NgAcquisitionGalileoSearchSpace(workspace, space);
-    CHECK(!space->valid);
-    CHECK(NgAcquisitionGalileoDisplay(workspace, prn, &config, NeverCancel, NULL) == NG_OK);
-    NgAcquisitionGalileoSearchSpace(workspace, space);
     CHECK(space->valid && space->dopplerBins == 201 &&
           space->codePeriodChips == NG_BEIDOU_B1C_LENGTH);
     unsigned peakRow = (unsigned)((space->peakDopplerHz + 5000) / 50);

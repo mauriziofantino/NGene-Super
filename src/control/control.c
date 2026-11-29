@@ -416,10 +416,7 @@ static void ArchiveSearchSpaces(TNgControl *c)
     for (k = 0; k < NG_SATELLITE_MAX_PRN; ++k) {
         const TNgAcquisitionResult *result = &c->status.beidouResults[k];
         const TNgAcquisitionResult *archived = &c->beidouSearchSpaces[k].result;
-        if (result->prn &&
-            (result->confirmed || (c->observedChannel && c->observedUntil > NgMonotonicSeconds() &&
-                                   c->status.tracking[c->observedChannel - 1].constellation == NG_CONSTELLATION_BEIDOU &&
-                                   c->status.tracking[c->observedChannel - 1].prn == k + 1)) &&
+        if (result->confirmed &&
             (!archived->prn || result->epoch != archived->epoch ||
              result->firstSample != archived->firstSample))
             NgAcquisitionReadSearchSpace(c->beidouAcquisition, k + 1, &c->beidouSearchSpaces[k]);
@@ -449,8 +446,6 @@ static void Progress(void *context, const TNgReceiverStats *stats)
                                  selected && selected->constellation == 1 ? selected->prn : 0);
             NgAcquisitionObserve(c->galileoAcquisition,
                                  selected && selected->constellation == 2 ? selected->prn : 0);
-            NgAcquisitionObserve(c->beidouAcquisition,
-                                 selected && selected->constellation == NG_CONSTELLATION_BEIDOU ? selected->prn : 0);
         }
         ArchiveSearchSpaces(c);
         NgMutexUnlock(&c->mutex);

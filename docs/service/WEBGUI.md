@@ -91,6 +91,10 @@ while the Acquisition view is visible; they are excluded from status/WebSocket f
 An incomplete or cancelled search never replaces a completed map. Acquisition decisions,
 noise estimates, refinement and confirmation are unchanged.
 
+The BeiDou Channel view shows the last confirmed acquisition for that PRN. Its
+201 Doppler rows are reduced from the original coarse correlation powers during
+the search. Failed attempts leave the confirmed map available.
+
 Frequency inputs use GHz for the GNSS signal reference (`1.57542` for GPS L1),
 MHz for SDR tuning and analogue bandwidth, and Msps for the complex sample rate.
 Doppler spans and steps remain in Hz. The GUI converts these values to integer Hz
