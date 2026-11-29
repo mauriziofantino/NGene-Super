@@ -6,6 +6,9 @@
 #include "ngene/capture.h"
 #include "ngene/build.h"
 #include "ngene/dsp/fft.h"
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#include "dsp/x86/avx2_available.h"
+#endif
 #ifdef NGENE_HAVE_WEB
 #include "ngene/web.h"
 #endif
@@ -97,6 +100,13 @@ int main(int argc, char **argv)
                NgFrontendAvailable(NG_FRONTEND_RTLSDR) ? "yes" : "no",
                NgFrontendAvailable(NG_FRONTEND_BLADERF) ? "yes" : "no",
                NgFrontendAvailable(NG_FRONTEND_SIGE) ? "yes" : "no");
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+        printf("CPU SSE2=%s; AVX2=%s\n", NgDspSse2Available() ? "yes" : "no",
+               NgDspAvx2Available() ? "yes" : "no");
+#endif
+        printf("Compiled FFT kernels: Q14-AVX2=%s; INT32-AVX2=%s; INT32-NEON=%s\n",
+               NGENE_BUILD_Q14_AVX2 ? "yes" : "no", NGENE_BUILD_INT32_AVX2 ? "yes" : "no",
+               NGENE_BUILD_INT32_NEON ? "yes" : "no");
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--list-devices") == 0) {

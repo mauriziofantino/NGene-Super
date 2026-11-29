@@ -67,6 +67,17 @@ and runs CTest. Outputs go under `build/native-<os>-<arch>/`.
 Add `-DMULTISDR=ON` before `-P` to build the native SDR adapters. Use the same
 option to clean that build. On Linux and macOS, install the development libraries
 for libusb, libhackrf, librtlsdr and libbladeRF first.
+After compiling, the script checks the executable's adapter list and prints its
+exact launch command. Use that executable to open the Web UI. The default build
+and the MultiSDR build are in different directories, and each running service
+reports the adapters compiled into its own executable.
+On x86, the report also shows SSE2 and AVX2 support on the current host.
+Native builds probe AVX2 and compile the additional Q14 and INT32 kernels when
+the CPU and OS support it. The required SSE2 fallback remains available on x86-64.
+ARM64 builds include the NEON INT32 kernel. The report shows which kernels are
+compiled and which Q14 FFT backend is active. Use `-DAUTO_SIMD=OFF` before
+`-P` to keep the baseline build. This option leaves the configured FFT arithmetic
+mode in the receiver profile intact.
 
 ### Windows
 

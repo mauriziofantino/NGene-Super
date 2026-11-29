@@ -148,6 +148,27 @@ if(CMAKE_C_COMPILER_TARGET AND NOT CMAKE_ASM_COMPILER_TARGET)
     set(CMAKE_ASM_COMPILER_TARGET "${CMAKE_C_COMPILER_TARGET}")
 endif()
 option(NGENE_EXPERIMENTAL_INT32_NEON "Enable the unqualified ARM64 int32 FFT for development measurements" OFF)
+option(NGENE_AUTO_SIMD "Enable additional SIMD FFT kernels supported by the native host" OFF)
+if(NGENE_AUTO_SIMD AND NOT CMAKE_CROSSCOMPILING)
+    if(NG_TARGET_X64)
+        include(CheckCSourceRuns)
+        # Fresh probe on reconfiguration, including when a cache moves to another host.
+        unset(NGENE_HOST_AVX2 CACHE)
+        block()
+            list(APPEND CMAKE_REQUIRED_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/src")
+            check_c_source_runs(
+                "#include \"dsp/x86/avx2_available.h\"\nint main(void){return NgDspAvx2Available() ? 0 : 1;}"
+                NGENE_HOST_AVX2)
+        endblock()
+        set(NGENE_EXPERIMENTAL_INT32_AVX2 "${NGENE_HOST_AVX2}")
+        if(NOT NGENE_FFT_REFERENCE)
+            set(NGENE_EXPERIMENTAL_Q14_AVX2 "${NGENE_HOST_AVX2}")
+        endif()
+    elseif(NG_TARGET_ARM64)
+        # NEON is the baseline already required by the optimized ARM64 FFT.
+        set(NGENE_EXPERIMENTAL_INT32_NEON ON)
+    endif()
+endif()
 option(NGENE_PROFILE_ACQUISITION_JOBS "Write acquisition job timing to stderr for F6" OFF)
 if(NGENE_PROFILE_ACQUISITION_JOBS)
     target_compile_definitions(ngene_core PRIVATE NGENE_PROFILE_ACQUISITION_JOBS=1)
@@ -211,6 +232,12 @@ if(fft_backend_requires_neon)
     endif()
 endif()
 add_executable(ngene apps/main.c)
+target_compile_definitions(ngene PRIVATE
+    NGENE_BUILD_Q14_AVX2=$<BOOL:${NGENE_EXPERIMENTAL_Q14_AVX2}>
+    NGENE_BUILD_INT32_AVX2=$<BOOL:${NGENE_EXPERIMENTAL_INT32_AVX2}>
+    NGENE_BUILD_INT32_NEON=$<BOOL:${NGENE_EXPERIMENTAL_INT32_NEON}>)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ngene-$<CONFIG>.path"
+    CONTENT "$<TARGET_FILE:ngene>\n")
 target_include_directories(ngene PRIVATE src)
 target_link_libraries(ngene PRIVATE ngene_core)
 if(NGENE_WITH_WEB)
