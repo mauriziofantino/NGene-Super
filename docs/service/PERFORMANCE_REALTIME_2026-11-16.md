@@ -105,3 +105,36 @@ wipe-off. Keep the default unless recordings show otherwise.
   seconds of signal. Raising `acquisition.cpu_budget` trades CPU for time to first fix.
 - The native-rate Galileo refinement (`GalileoCode` with per-sample `fmod`) dominates
   the cost of a present Galileo PRN and was not changed.
+
+## Windows replay pacing and position check, 29 November 2026
+
+An x64 native MSVC Release build of `78d7fea` was compared with the same build
+using a high-resolution Windows waitable timer in each real-time file reader.
+Over 60 paired waits requested at 1 ms, ordinary sleep had a median of 14.01 ms
+and a 95th percentile of 14.62 ms. The waitable timer measured 1.59 and 1.69 ms.
+The new code keeps the pacing clock tied to delivered sample count and uses the
+ordinary sleep when the timer is unavailable.
+
+Both binaries replayed the same 75–175 s window of the 27 November RTL-SDR
+recording at 2.4 Msps, with the existing mixed GPS/Galileo/BeiDou profile. The
+runner was `development/profiling/B8/replay.cjs` and the position reference was
+the surveyed LNIKS antenna. All 240 million I/Q pairs were processed with zero
+gaps and zero reported drops.
+
+| Metric | Ordinary sleep | Waitable timer |
+| --- | ---: | ---: |
+| Elapsed wall time | 100.459 s | 100.462 s |
+| First fix from start of signal | 33.004 s | 33.004 s |
+| Observed fixes | 67 | 67 |
+| 3D RMS against the reference | 34.55 m | 34.60 m |
+| Maximum 3D position error | 79.71 m | 80.79 m |
+
+The worst fix in both runs used four GPS, two Galileo and two BeiDou observations
+at the same sample, with VDOP 10.87 and residual RMS about 2.1 m. Its altitude
+after the timer correction was 76.88 m below the surveyed altitude. The residual
+measures fit to the available observations, while the surveyed position measures
+the position error. This replay showed the large error both before and after the
+timer correction. The results for this revision on native Linux and macOS and
+the comparison with live SDR input are pending. Logs, input hashes and sample
+timelines are in `build/cross-platform-win-replay/` and
+`build/cross-platform-win-paced/`.

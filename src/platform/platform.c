@@ -13,6 +13,46 @@
 #ifdef __APPLE__
 #include <pthread/qos.h>
 #endif
+
+TNgPacingTimer NgPacingTimerCreate(void)
+{
+#ifdef _WIN32
+    /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, also when targeting an older Windows SDK. */
+    const DWORD highResolution = 0x00000002u;
+    return CreateWaitableTimerExW(NULL, NULL, highResolution, TIMER_MODIFY_STATE | SYNCHRONIZE);
+#else
+    return NULL;
+#endif
+}
+
+void NgPacingTimerDestroy(TNgPacingTimer timer)
+{
+#ifdef _WIN32
+    if (timer != NULL) {
+        (void)CloseHandle(timer);
+    }
+#else
+    (void)timer;
+#endif
+}
+
+void NgPacingTimerWait(TNgPacingTimer timer, unsigned milliseconds)
+{
+#ifdef _WIN32
+    if (timer != NULL && milliseconds != 0) {
+        LARGE_INTEGER dueTime;
+        dueTime.QuadPart = -(LONGLONG)milliseconds * 10000;
+        if (SetWaitableTimer(timer, &dueTime, 0, NULL, NULL, FALSE) &&
+            WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0) {
+            return;
+        }
+    }
+#else
+    (void)timer;
+#endif
+    NgSleepMs(milliseconds);
+}
+
 /** Query the process CPU allowance without binding workers to particular processors. */
 unsigned NgLogicalProcessorCount(void)
 {

@@ -28,26 +28,24 @@
  * Test-only helper exercising the named contract with deterministic inputs. Caller owns
  * fixture/context storage; assertion failures abort the test.
  *
- * @param c Caller-owned test fixture or output storage used by this helper.
+ * @param control Caller-owned controller fixture.
  * @param state Test parameter controlling this contract scenario.
  * @param recording Test parameter controlling this contract scenario.
- *
- * @return Test callback result/status, checked by the calling assertion.
+ * @param snapshot Caller-owned storage reused for each poll.
  */
-static TNgControlStatus WaitState(TNgControl *c, TNgRunState state, TNgRecordState recording)
+static void WaitState(TNgControl *control, TNgRunState state, TNgRecordState recording,
+                      TNgControlStatus *snapshot)
 {
-    TNgControlStatus s;
-    unsigned k;
-    for (k = 0; k < 500; ++k) {
-        NgControlSnapshot(c, &s);
-        if (s.state == state && s.recordingState == recording &&
-            s.completedCommandId == s.commandId) {
-            return s;
+    for (unsigned pollIndex = 0; pollIndex < 500; ++pollIndex) {
+        NgControlSnapshot(control, snapshot);
+        if (snapshot->state == state && snapshot->recordingState == recording &&
+            snapshot->completedCommandId == snapshot->commandId) {
+            return;
         }
         NgSleepMs(10);
     }
-    fprintf(stderr, "Timeout: state=%d record=%d message=%s\n", s.state, s.recordingState,
-            s.message);
+    fprintf(stderr, "Timeout: state=%d record=%d message=%s\n", snapshot->state,
+            snapshot->recordingState, snapshot->message);
     exit(1);
 }
 
@@ -130,11 +128,11 @@ int main(void)
     fclose(file);
     CHECK(NgControlRequest(c, NG_CMD_START, revision - 1, &id, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);
-    WaitState(c, NG_RUNNING, NG_REC_OFF);
+    WaitState(c, NG_RUNNING, NG_REC_OFF, &s);
     CHECK(NgControlConfigure(c, &cfg, revision, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_RECORD_START, revision, &id, &error) == NG_OK);
-    WaitState(c, NG_RUNNING, NG_REC_ACTIVE);
+    WaitState(c, NG_RUNNING, NG_REC_ACTIVE, &s);
     for (k = 0; k < 300; ++k) {
         NgControlSnapshot(c, &s);
         if (s.recording.samples >= 3000) {
@@ -145,7 +143,7 @@ int main(void)
     CHECK(s.recording.samples >= 3000);
     strcpy(firstRecording, s.recordingName);
     CHECK(NgControlRequest(c, NG_CMD_RECORD_STOP, revision, &id, &error) == NG_OK);
-    s = WaitState(c, NG_RUNNING, NG_REC_OFF);
+    WaitState(c, NG_RUNNING, NG_REC_OFF, &s);
     before = s.receiver.processedSamples;
     CHECK(s.recording.samples > 0 && s.totalWrittenSamples == s.recording.samples);
     snprintf(path, sizeof(path), "%s/%s_000000.cs8", directory, firstRecording);
@@ -160,16 +158,16 @@ int main(void)
     }
     CHECK(s.state == NG_RUNNING && s.receiver.processedSamples > before + 10000);
     CHECK(NgControlRequest(c, NG_CMD_RECORD_START, revision, &id, &error) == NG_OK);
-    s = WaitState(c, NG_RUNNING, NG_REC_ACTIVE);
+    WaitState(c, NG_RUNNING, NG_REC_ACTIVE, &s);
     CHECK(strcmp(firstRecording, s.recordingName) != 0);
     CHECK(NgControlRequest(c, NG_CMD_STOP, revision, &id, &error) == NG_OK);
-    s = WaitState(c, NG_STOPPED, NG_REC_OFF);
+    WaitState(c, NG_STOPPED, NG_REC_OFF, &s);
     CHECK(s.commandOk);
     /* Immediate cancellation is legal before or during frontend startup. */
     for (k = 0; k < 8; ++k) {
         CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);
         CHECK(NgControlRequest(c, NG_CMD_STOP, revision, &id, &error) == NG_OK);
-        WaitState(c, NG_STOPPED, NG_REC_OFF);
+        WaitState(c, NG_STOPPED, NG_REC_OFF, &s);
     }
     cfg.replaySampleLimit = 3500;
     cfg.replayLoop = 0;
@@ -177,7 +175,7 @@ int main(void)
     CHECK(NgControlConfigure(c, &cfg, revision, &error) == NG_OK);
     NgControlConfig(c, &saved, &revision);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);
-    s = WaitState(c, NG_STOPPED, NG_REC_OFF);
+    WaitState(c, NG_STOPPED, NG_REC_OFF, &s);
     CHECK(s.commandOk && s.receiver.processedSamples == 3500 && s.recording.samples == 3500);
     /* A failure after native startup must release the common worker and allow
      * another Start. Invalid Q11 exercises the live conversion failure path,
@@ -196,14 +194,14 @@ int main(void)
     NgControlConfig(c, &saved, &revision);
     for (k = 0; k < 2; ++k) {
         CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);
-        s = WaitState(c, NG_FAILED, NG_REC_OFF);
+        WaitState(c, NG_FAILED, NG_REC_OFF, &s);
         CHECK(!s.commandOk && strstr(s.message, "conversion") != NULL);
     }
     cfg.recordingEnabled = 0;
     CHECK(NgControlConfigure(c, &cfg, revision, &error) == NG_OK);
     NgControlConfig(c, &saved, &revision);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);
-    s = WaitState(c, NG_STOPPED, NG_REC_OFF);
+    WaitState(c, NG_STOPPED, NG_REC_OFF, &s);
     CHECK(s.commandOk && s.receiver.processedSamples == 3500);
     /* Runtime switches also need authoritative metadata while the worker is absent. */
     NgControlConfig(c, &saved, &revision);

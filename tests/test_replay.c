@@ -236,6 +236,33 @@ static void CheckAcquisitionGrid(const char *path)
     CHECK(remove(sidecar) == 0);
 }
 
+/** @brief Verify paced delivery and reuse of the timer after stop/start.
+ * @param path Existing immutable test vector.
+ */
+static void CheckPacedReplay(const char *path)
+{
+    TNgConfig config;
+    TNgFrontend frontend;
+    TNgIqView view;
+    TNgError error = {{0}};
+    NgConfigDefaults(&config);
+    CHECK(snprintf(config.replayPath, sizeof(config.replayPath), "%s", path) > 0);
+    config.windowSamples = 4;
+    config.sampleRateHz = 100;
+    config.replayRealtime = 1;
+    CHECK(NgFrontendOpenNative(&config, &frontend, &error) == NG_OK);
+    for (unsigned runIndex = 0; runIndex < 2; ++runIndex) {
+        const double beforeStart = NgMonotonicSeconds();
+        CHECK(frontend.ops->start(frontend.context, &error) == NG_OK);
+        CHECK(frontend.ops->acquire(frontend.context, &view, 1000, &error) == NG_OK);
+        CHECK(NgMonotonicSeconds() - beforeStart >= 0.039);
+        CHECK(view.meta.firstSample == 0 && view.meta.count == 4);
+        frontend.ops->release(frontend.context);
+        CHECK(frontend.ops->stop(frontend.context, &error) == NG_OK);
+    }
+    NgFrontendDestroy(&frontend);
+}
+
 /** @brief Run file-source contract tests and release all temporary fixtures.
  * @details No SDR or GUI is required; process failure reports the first violated contract.
  * @return EXIT_SUCCESS after ownership, range, signedness and format checks pass.
@@ -250,6 +277,7 @@ int main(void)
     CheckAcquisitionGrid(path);
     CheckIndependentSources(path);
     CheckLoopAndValidation(path);
+    CheckPacedReplay(path);
     CHECK(remove(path) == 0);
     puts("PASS: independent replay buffers/ranges, leases, EOF, loop gaps and signed CI8");
     return EXIT_SUCCESS;

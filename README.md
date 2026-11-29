@@ -51,18 +51,27 @@ does not establish RF hardware validation on every platform.
 
 ## Build and launch
 
+Use PowerShell 7 (`pwsh`) from the repository root on Windows, Linux or macOS:
+
+```sh
+pwsh -NoProfile -File ./build.ps1
+pwsh -NoProfile -File ./build.ps1 clean
+pwsh -NoProfile -File ./build.ps1 rebuild -Jobs 4
+```
+
+The launcher finds CMake in Visual Studio or a standalone installation on Windows.
+On Linux and macOS, CMake 3.26 or later must be on PATH. The build detects the host
+architecture, selects the matching DSP backend and runs CTest. Build outputs go
+under `build/native-<os>-<arch>/`. On Windows the executable is in `Release/`.
+
+Add `-MultiSdr` for native SDR adapters. This uses a separate build directory, so
+pass the same switch when cleaning it. On Linux and macOS, install the development
+libraries for libusb, libhackrf, librtlsdr and libbladeRF first.
+
 ### Windows
 
 Install Git, Visual Studio 2026 with the C/C++ workload and Windows SDK, and CMake 4.2 or
-later (the Visual Studio CMake component is supported). From the repository root:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -MultiSdr
-.\build\msvc-x64-multisdr\Release\ngene.exe --web --port 8080
-```
-
-The script configures and builds all four native input adapters and stages their DLLs.
-The first build may download pinned dependencies. USB drivers remain a separate setup
+later (the Visual Studio CMake component is supported). The first build may download pinned dependencies. USB drivers remain a separate setup
 step; the SiGe FX2 firmware is embedded and loaded into RAM when Evo opens the receiver.
 See [Getting started](https://github.com/mauriziofantino/nav-ngene-evo/wiki/Getting-Started) for replay-only
 setup and the first operating session. Additional platform build details are in the
