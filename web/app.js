@@ -614,13 +614,13 @@ function drawWavelets(){
       for(let col=0;col<columns.length;col++)for(let row=0;row<frequencies.length;row++){
         const level=Math.max(0,Math.min(255,Math.round(255*(columns[col].values[row]-lo)/(hi-lo))));
         const offset=4*((frequencies.length-1-row)*columns.length+col);
-        image.data.set([...reliefPalette[level],255],offset);
+        image.data.set([...waterfallPalette[level],255],offset);
       }
       bitmap.putImageData(image,0,0);
       ctx.imageSmoothingEnabled=false;
       ctx.drawImage(waveletBitmap,left,top,width,height);
     }
-    drawColourBar({...area,right},reliefPalette,lo,hi,true);
+    drawColourBar({...area,right},projection?reliefPalette:waterfallPalette,lo,hi,true);
     ctx.fillStyle='#a5bbce';
     ctx.textAlign='right';
     for(const index of [0,7,15,16,24,31]){
