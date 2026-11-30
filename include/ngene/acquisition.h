@@ -75,6 +75,7 @@ typedef struct {
 typedef struct {
     double falseAlarmProbability; /**< Per-cell Pfa, default 1e-9; shared noise policy. */
     int enabled;                  /**< Registration enabled for this run. */
+    TNgGpsReceiverMode gpsMode;   /**< Frozen search policy for the GPS runner. */
     int searching;                /**< Worker is processing an owned capture. */
     unsigned currentPrn;          /**< PRN being searched, zero while waiting. */
     unsigned currentPrns[NG_ACQUISITION_MAX_PARALLEL]; /**< Actual concurrent PRNs by workspace. */

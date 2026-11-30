@@ -752,6 +752,7 @@ static int CreateWithDuration(const TNgAcquisitionConfig *config, const TNgStrea
     acquisition->nextPrn = acquisition->nextCapturePrn = config->firstPrn;
     acquisition->captureLastPrn = config->lastPrn;
     acquisition->snapshot.enabled = 1;
+    acquisition->snapshot.gpsMode = config->gpsMode;
     acquisition->pool = CreatePool(&acquisition, 1, error);
     if (!acquisition->pool) {
         FreeContexts(acquisition, 1);

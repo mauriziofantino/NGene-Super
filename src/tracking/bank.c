@@ -308,6 +308,9 @@ static int Frame(TNgChannelPool *pool, const TNgIqView *window, TNgError *error)
             }
             pool->slots[slot].state = 1;
             pool->slots[slot].constellation = system + 1;
+            if (system + 1 == NG_CONSTELLATION_GPS && searches[system].gpsMode == NG_GPS_PURE_L1C) {
+                pool->slots[slot].gpsSignal = NG_GPS_L1C_PILOT;
+            }
             pool->slots[slot].prn = prn;
             pool->slots[slot].epoch = window->meta.epoch;
         }

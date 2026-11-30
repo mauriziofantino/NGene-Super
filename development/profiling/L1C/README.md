@@ -102,3 +102,13 @@ fallback. The two L1C channels delivered 1,738 and 1,469 live data
 symbols to the decoder. Neither produced a valid CNAV-2 payload or
 an eligible L1C measurement. The snapshot and profile are in
 `build/gps-live-check-rpMfA5`.
+
+A later Pure L1C run on the same Hardware tracked PRNs 13 and 14 and
+reported only L1C for GPS searches and assignments. Over 58 s it
+processed 955,236,480 samples with zero reported gaps. Projecting the
+complex data prompt onto the pilot carrier supplied 4,687 and 4,301
+symbols to CNAV-2, with zero accepted subframes. The PVT used four
+Galileo measurements. The snapshot is in `build/gps-live-check-PyqP24`.
+GNSS-SDR independently reports receiving CNAV-2 frames without usable
+navigation data from GPS III in its October 2026 trial.
+[GNSS-SDR telemetry decoder](https://gnss-sdr.org/docs/sp-blocks/telemetry-decoder/#gps-cnav-2-navigation-message)

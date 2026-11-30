@@ -95,7 +95,7 @@ struct TNgTracking {
     TNgGpsCnav2Stream cnav2;
     int8_t l1cPilot[NG_GPS_L1C_PRIMARY_LENGTH * NG_GPS_L1C_SUBCHIPS];
     int8_t l1cData[NG_GPS_L1C_PRIMARY_LENGTH * NG_GPS_L1C_SUBCHIPS];
-    double l1cDataI;
+    double l1cDataI, l1cDataQ;
     int8_t chips[2 * NG_BEIDOU_B1C_LENGTH];                           /**< Primary code. */
     TNgComplex values[NG_TRACKING_CHUNK], carrier[NG_TRACKING_CHUNK]; /**< Block scratch. */
     double prefix[2 * (NG_TRACKING_CHUNK + 1)]; /**< Running (I, Q) sums of mixed samples. */
@@ -327,7 +327,7 @@ int NgTrackingSeed(TNgTracking *tracking, const TNgAcquisitionResult *result, TN
             tracking->l1cData[subchip] = NgGpsL1cDataAt(data, subchip);
         }
         memset(&tracking->cnav2, 0, sizeof(tracking->cnav2));
-        tracking->l1cDataI = 0;
+        tracking->l1cDataI = tracking->l1cDataQ = 0;
         return NG_OK;
     }
     if (tracking->system == 1) {
@@ -566,7 +566,7 @@ static void L1cTaps(TNgTracking *tracking, size_t count)
     const unsigned first = tracking->observeIntegration ? 0 : prompt - 1;
     const unsigned last = tracking->observeIntegration ? tracking->config.tapCount : prompt + 2;
     double pilotI[NG_TRACKING_MAX_TAPS] = {0}, pilotQ[NG_TRACKING_MAX_TAPS] = {0};
-    double dataI = 0;
+    double dataI = 0, dataQ = 0;
     for (size_t sample = 0; sample < count; ++sample) {
         int index = (int)(base + (double)sample * step);
         if (index >= period) {
@@ -576,6 +576,7 @@ static void L1cTaps(TNgTracking *tracking, size_t count)
         const double quadrature =
             tracking->prefix[2 * sample + 3] - tracking->prefix[2 * sample + 1];
         dataI += inPhase * tracking->l1cData[index];
+        dataQ += quadrature * tracking->l1cData[index];
         for (unsigned tap = first; tap < last; ++tap) {
             int shifted = index + 2 * ((int)tap - (int)prompt);
             if (shifted < 0) {
@@ -589,6 +590,7 @@ static void L1cTaps(TNgTracking *tracking, size_t count)
         }
     }
     tracking->l1cDataI += dataI;
+    tracking->l1cDataQ += dataQ;
     for (unsigned tap = first; tap < last; ++tap) {
         tracking->sumI[tap] += pilotI[tap];
         tracking->sumQ[tap] += pilotQ[tap];
@@ -596,7 +598,7 @@ static void L1cTaps(TNgTracking *tracking, size_t count)
 }
 
 /** Feed complete data symbols to CNAV-2 and transport its delayed time anchor to this epoch. */
-static void L1cNavigation(TNgTracking *tracking)
+static void L1cNavigation(TNgTracking *tracking, double pilotI, double pilotQ)
 {
     TNgNavigationSnapshot *navigation = &tracking->snapshot.navigation;
     if (!tracking->snapshot.pll) {
@@ -604,10 +606,17 @@ static void L1cNavigation(TNgTracking *tracking)
     }
     TNgGpsCnav2Frame frame;
     uint64_t boundary;
+    /* Choose the pilot axis nearest the carrier NCO, modulo pi, so that
+     * an overlay bit does not invert the data symbol. */
+    const double pilotMagnitude = hypot(pilotI, pilotQ);
+    const double dataPrompt =
+        pilotMagnitude > 0
+            ? (pilotI < 0 ? -1.0 : 1.0) *
+                  (tracking->l1cDataI * pilotI + tracking->l1cDataQ * pilotQ) / pilotMagnitude
+            : 0;
     ++navigation->symbols;
-    if (NgGpsCnav2Push(&tracking->cnav2,
-                       (float)(tracking->l1cDataI / (double)tracking->accumulated), tracking->start,
-                       &frame, &boundary) == NG_OK &&
+    if (NgGpsCnav2Push(&tracking->cnav2, (float)(dataPrompt / (double)tracking->accumulated),
+                       tracking->start, &frame, &boundary) == NG_OK &&
         NgGpsCnav2Navigation(&frame, tracking->snapshot.prn, NG_GPS_L1C_PILOT, boundary,
                              navigation) == NG_OK &&
         frame.sf2Valid) {
@@ -783,7 +792,7 @@ static void Complete(TNgTracking *tracking)
                                   tracking->expected);
         }
     } else if (tracking->snapshot.gpsSignal == NG_GPS_L1C_PILOT) {
-        L1cNavigation(tracking);
+        L1cNavigation(tracking, promptInPhase, promptQuadrature);
     } else if (tracking->system == 1) {
         NgNavigationGpsPromptWithChecks(&tracking->navigation, promptInPhase, promptQuadrature,
                                         tracking->snapshot.pll, tracking->expected,
@@ -853,7 +862,7 @@ static void Complete(TNgTracking *tracking)
         tracking->sumI[tapIndex] = tracking->sumQ[tapIndex] = 0;
     }
     tracking->beidouDataI = 0;
-    tracking->l1cDataI = 0;
+    tracking->l1cDataI = tracking->l1cDataQ = 0;
     tracking->accumulated = 0;
 }
 
@@ -1006,7 +1015,7 @@ int NgTrackingProcess(TNgTracking *tracking, const TNgIqView *window, TNgError *
             if (tracking->discardFirst) {
                 tracking->discardFirst = 0;
                 tracking->beidouDataI = 0;
-                tracking->l1cDataI = 0;
+                tracking->l1cDataI = tracking->l1cDataQ = 0;
                 tracking->accumulated = 0;
                 memset(tracking->sumI, 0, sizeof(tracking->sumI));
                 memset(tracking->sumQ, 0, sizeof(tracking->sumQ));
