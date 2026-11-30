@@ -655,7 +655,7 @@ static double L1cLoops(TNgTracking *tracking, double promptInPhase, double promp
     }
     const double early = sqrt(earlyPower), late = sqrt(latePower);
     const double correction = early + late > 0 ? 0.025 * (late - early) / (late + early) : 0;
-    const double doppler = tracking->carrierHz - tracking->stream.digitalIfHz;
+    const double doppler = tracking->carrierHz - (double)tracking->stream.digitalIfHz;
     tracking->snapshot.codeRateHz =
         1023000.0 * (1 + doppler / 1575420000.0) + correction / duration;
     return phase;
