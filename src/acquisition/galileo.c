@@ -119,16 +119,19 @@ static int BocWorkspace(const TNgStreamInfo *stream, unsigned fftSize, TNgConste
                         TNgSearchFftMode mode, void **out, TNgError *error)
 {
     const int longCode = system != NG_CONSTELLATION_GALILEO;
+    const char *signal = system == NG_CONSTELLATION_GPS      ? "GPS L1C"
+                         : system == NG_CONSTELLATION_BEIDOU ? "BeiDou B1C"
+                                                             : "Galileo E1-B";
     TNgGalileoSearch *search;
     unsigned prn;
     size_t capacity;
     *out = NULL;
     if (stream == NULL || stream->sampleRateHz < 2048000 || stream->sampleRateHz > 20000000) {
-        return NgFail(error, "Galileo E1-B acquisition rate must be 2.048..20 Msps");
+        return NgFail(error, "%s acquisition rate must be 2.048..20 Msps", signal);
     }
     size_t size = fftSize != 0 ? fftSize : (stream->sampleRateHz >= 4096000 ? 16384 : 8192);
-    if (NgAcquisitionValidateGrid("BOC acquisition", stream->sampleRateHz, longCode ? 10u : 4u,
-                                  size, error) != NG_OK) {
+    if (NgAcquisitionValidateGrid(signal, stream->sampleRateHz, longCode ? 10u : 4u, size, error) !=
+        NG_OK) {
         return NG_ERROR;
     }
     search = calloc(1, sizeof(*search));
