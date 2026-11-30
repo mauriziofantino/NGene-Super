@@ -4,6 +4,15 @@
 #include "ngene/channel.h"
 #include "ngene/dsp/search.h"
 
+typedef enum { NG_GPS_L1_CA = 0, NG_GPS_L1C_PILOT, NG_GPS_L1C_DATA } TNgGpsSignal;
+
+typedef enum {
+    NG_GPS_CA_ONLY = 0,
+    NG_GPS_PURE_L1C,
+    NG_GPS_ASSISTED_L1C,
+    NG_GPS_HYBRID
+} TNgGpsReceiverMode;
+
 /** Acquisition-only options; no tracking or navigation decisions are implied. */
 typedef struct {
     double falseAlarmProbability; /**< Per-cell Pfa, default 1e-9; shared noise policy. */
@@ -22,6 +31,7 @@ typedef struct {
                            Classic sizing: the subcarrier is removed at the native rate with a
                            fixed phase before compression, and the grid replica is the primary
                            code only. Refinement and confirmation stay native rate. Opt-in. */
+    TNgGpsReceiverMode gpsMode; /**< Select the GPS ranging code searched by the receiver. */
 } TNgAcquisitionConfig;
 
 /** One search outcome, referenced to the first sample of its capture. */
@@ -35,7 +45,8 @@ typedef struct {
     double peakRatio;   /**< Coarse power divided by its statistical threshold. */
     unsigned successes; /**< Confirmation successes, 0..4. */
     uint64_t epoch;     /**< Common-ring continuity generation. */
-    uint64_t firstSample; /**< Capture origin, not a GNSS time. */
+    uint64_t firstSample;   /**< Capture origin, not a GNSS time. */
+    TNgGpsSignal gpsSignal; /**< GPS replica that produced this seed. */
 } TNgAcquisitionResult;
 
 /** Bounded display of a completed coarse search. Code cells retain the maximum of

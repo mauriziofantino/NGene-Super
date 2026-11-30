@@ -90,3 +90,15 @@ delays were applied. No GPS SBAS differential or grid correction was
 reported in this interval. Output is in
 `build/l1c-ca-control-20261129/cold-1/timeline.json`. This is a receiver
 control run and contains no L1C observations.
+
+## Live receiver verification
+
+On Windows x64 on 2026-11-30 the operational receiver was run with a
+HackRF at 16,367,600 complex samples/s, 15 MHz configured bandwidth and
+GPS PRNs 13–15. The 48 s Hybrid run processed 787,104,384 samples with
+zero reported gaps. PRNs 13 and 14 tracked the L1C pilot, with C/N0
+of 40.7 and 46.8 dB-Hz at the final snapshot. PRN 15 used the C/A
+fallback. The two L1C channels delivered 1,738 and 1,469 live data
+symbols to the decoder. Neither produced a valid CNAV-2 payload or
+an eligible L1C measurement. The snapshot and profile are in
+`build/gps-live-check-rpMfA5`.

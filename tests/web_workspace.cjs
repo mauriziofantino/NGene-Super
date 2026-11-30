@@ -298,14 +298,19 @@ histogram_update_hz=20
     await page.locator('[data-settings="navigation"]').click();
     const gpsPvtSignal = page.locator('[name="navigation.gps_pvt_signal"]');
     const gpsMode = page.locator('[name="navigation.gps_mode"]');
-    assert.equal(await gpsMode.inputValue(), 'ca_only');
-    assert.equal(await gpsMode.locator('option:disabled').count(), 3);
+    assert(!(await gpsMode.isVisible()), 'GPS acquisition strategy belongs to receiver configuration');
     assert.equal(await gpsPvtSignal.inputValue(), 'l1ca');
     await gpsPvtSignal.selectOption('l1c');
     const ionosphere = page.locator('[name="navigation.broadcast_ionosphere"]');
     assert.equal(await ionosphere.inputValue(), 'true');
     await ionosphere.selectOption('false');
     await page.locator('[data-settings="receiver"]').click();
+    assert(await gpsMode.isVisible());
+    assert.equal(await gpsMode.inputValue(), 'ca_only');
+    for (const strategy of ['l1c_assisted_ca', 'pure_l1c', 'hybrid', 'ca_only']) {
+      await gpsMode.selectOption(strategy);
+      assert.equal(await gpsMode.inputValue(), strategy);
+    }
     const egnos = page.locator('[name="receiver.egnos"]');
     assert.equal(await egnos.inputValue(), 'false');
     await egnos.selectOption('true');

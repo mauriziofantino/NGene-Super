@@ -267,9 +267,19 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
         strcmp(key, "tracking.broadcast_ionosphere") == 0) {
         return ParseBool(value, &c->tracking.broadcastIonosphere);
     }
-    if (strcmp(key, "navigation.gps_mode") == 0) {
-        /* C/A is the only GPS RF path currently connected to the receiver pool. */
-        return strcmp(value, "ca_only") == 0 ? NG_OK : NG_ERROR;
+    if (strcmp(key, "navigation.gps_mode") == 0 || strcmp(key, "receiver.gps_mode") == 0) {
+        if (strcmp(value, "ca_only") == 0) {
+            c->acquisition.gpsMode = NG_GPS_CA_ONLY;
+        } else if (strcmp(value, "pure_l1c") == 0) {
+            c->acquisition.gpsMode = NG_GPS_PURE_L1C;
+        } else if (strcmp(value, "l1c_assisted_ca") == 0) {
+            c->acquisition.gpsMode = NG_GPS_ASSISTED_L1C;
+        } else if (strcmp(value, "hybrid") == 0) {
+            c->acquisition.gpsMode = NG_GPS_HYBRID;
+        } else {
+            return NG_ERROR;
+        }
+        return NG_OK;
     }
     if (strcmp(key, "navigation.gps_pvt_signal") == 0) {
         if (strcmp(value, "l1ca") == 0 || strcmp(value, "l1c") == 0) {
@@ -945,7 +955,11 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
     fprintf(output, "\n[navigation]\nbroadcast_ionosphere=%s\n",
             config->tracking.broadcastIonosphere ? "true" : "false");
     fprintf(output, "gps_pvt_signal=%s\n", config->tracking.preferGpsL1c ? "l1c" : "l1ca");
-    fprintf(output, "gps_mode=ca_only\n");
+    fprintf(output, "gps_mode=%s\n",
+            config->acquisition.gpsMode == NG_GPS_PURE_L1C       ? "pure_l1c"
+            : config->acquisition.gpsMode == NG_GPS_ASSISTED_L1C ? "l1c_assisted_ca"
+            : config->acquisition.gpsMode == NG_GPS_HYBRID       ? "hybrid"
+                                                                 : "ca_only");
     fprintf(output, "\n[acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\ncpu_budget=%.17g\n",
             config->acquisition.firstPrn, config->acquisition.lastPrn,
             config->acquisition.falseAlarmProbability, config->acquisition.cpuBudget);

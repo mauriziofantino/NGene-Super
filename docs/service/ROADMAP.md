@@ -51,21 +51,21 @@ and maps valid payloads into sample-anchored PVT inputs. Real HackRF
 replay has reached prompt extraction and decoder rejection of the
 recorded patterns. A successful CNAV-2 frame and an RF-derived L1C
 solution remain unverified. [RF replay evidence](../../development/profiling/L1C/README.md).
-The acquisition and tracking modes require the live or replay
-producer from step 3:
+Receiver configuration exposes the following operational acquisition strategies:
 
 | Mode | Per-PRN acquisition and tracking policy |
 |---|---|
 | C/A only | Acquire and track C/A. |
-| L1C assisted C/A | Acquire C/A, then use its time, code phase and Doppler to search L1C. Keep C/A until the L1C lock is independently confirmed. Reacquire L1C when the transferred seed cannot be confirmed. |
-| Pure L1C | Search and track L1C directly. |
+| L1C assisted C/A | Acquire C/A, then use its code phase and Doppler to test ten L1C code epochs. Track L1C after independent confirmation, or track C/A on failure. A later reacquisition reruns the selection. |
+| Pure L1C | Search L1C data directly, then track the TMBOC pilot and demodulate the data component. |
 | Hybrid | Search L1C first. Fall back to C/A when the L1C attempt fails. Maintain one tracked assignment per PRN. |
 
 Do not select an L1C code solely because C/A was detected. Test each mode
 on identical I/Q with L1C present, absent and interrupted. Compare time
 to first confirmed lock, reacquisition, false locks, CPU cost and PVT.
-Navigation settings show the current C/A-only receiver mode. The L1C
-choices remain disabled until the acquisition and tracking paths exist.
+The L1C assignment feeds CNAV-2 on the live input. Its broadcast state is
+kept separate from the LNAV cache. Only a healthy observation with valid
+CNAV-2 time, ephemerides and ISC can contribute to a GPS L1C PVT.
 [IS-GPS-800J](https://www.gps.gov/sites/default/files/2025-07/IS-GPS-800J.pdf)
 
 The [frontend stream decision record](FRONTEND_STREAM_DECISIONS.md) records completed

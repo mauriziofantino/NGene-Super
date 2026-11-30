@@ -79,7 +79,7 @@ typedef struct {
     /** Expected localhost host and port. */
     char localhost[64];
     cJSON *moduleSchema;
-    int osnmaAccess; /**< SFTP transport initialized before the HTTP listener starts. */
+    int osnmaAccess;   /**< SFTP transport initialized before the HTTP listener starts. */
     int osnmaChecking; /**< One check at a time, guarded by commandMutex. */
     /* commandMutex protects snapshots; the worker never holds it during SDR I/O. */
     TNgThread calibrationThread;
@@ -389,8 +389,8 @@ static void ClearSensitive(void *data, size_t length)
 }
 
 /** Consume only a bounded, same-origin, one-shot credentials request. */
-static int OsnmaRequest(TNgWebServer *server, struct mg_connection *connection,
-                       size_t length, int download)
+static int OsnmaRequest(TNgWebServer *server, struct mg_connection *connection, size_t length,
+                        int download)
 {
     char data[2049];
     if (!mg_get_header(connection, "Origin")) {
@@ -428,8 +428,7 @@ static int OsnmaRequest(TNgWebServer *server, struct mg_connection *connection,
     size_t archiveSize = 0;
     int status = 400;
     if (username && *username && strlen(username) <= 256 && password && *password &&
-        strlen(password) <= 512 && fingerprint && *fingerprint &&
-        cJSON_GetArraySize(body) == 3) {
+        strlen(password) <= 512 && fingerprint && *fingerprint && cJSON_GetArraySize(body) == 3) {
         NgMutexLock(&server->commandMutex);
         const int busy = server->osnmaChecking;
         if (!busy) {
@@ -440,8 +439,8 @@ static int OsnmaRequest(TNgWebServer *server, struct mg_connection *connection,
             error = "An OSNMA request is already in progress.";
             status = 409;
         } else {
-            error = download ? NgOsnmaAccessDownload(username, password, fingerprint,
-                                                       &archive, &archiveSize)
+            error = download ? NgOsnmaAccessDownload(username, password, fingerprint, &archive,
+                                                     &archiveSize)
                              : NgOsnmaAccessCheck(username, password, fingerprint);
             status = error ? 502 : 200;
             NgMutexLock(&server->commandMutex);
@@ -450,7 +449,8 @@ static int OsnmaRequest(TNgWebServer *server, struct mg_connection *connection,
         }
     }
     cJSON *item;
-    cJSON_ArrayForEach(item, body) {
+    cJSON_ArrayForEach(item, body)
+    {
         if (item->valuestring) {
             ClearSensitive(item->valuestring, strlen(item->valuestring));
         }
@@ -923,6 +923,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             }
             item = cJSON_CreateObject();
             Number(item, "prn", found->prn);
+            Number(item, "gps_signal", found->gpsSignal);
             cJSON_AddBoolToObject(item, "confirmed", found->confirmed);
             Number(item, "doppler_hz", found->dopplerHz);
             Number(item, "code_phase_chips", found->codePhaseChips);

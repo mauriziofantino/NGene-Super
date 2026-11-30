@@ -83,7 +83,8 @@ static void Refresh(TNgChannelPool *pool)
         if (NgSatellitePrnValid((TNgConstellation)pool->slots[k].constellation,
                                 pool->slots[k].prn)) {
             const TNgBroadcast *b = &pool->slots[k].navigation.broadcast;
-            if (b->subframe1Received || b->subframe2Received || b->subframe3Received) {
+            if (pool->slots[k].gpsSignal == NG_GPS_L1_CA &&
+                (b->subframe1Received || b->subframe2Received || b->subframe3Received)) {
                 pool->broadcast[pool->slots[k].constellation - 1][pool->slots[k].prn - 1] = *b;
             }
         }
@@ -245,8 +246,10 @@ static int Frame(TNgChannelPool *pool, const TNgIqView *window, TNgError *error)
             return NG_ERROR;
         }
         pool->jobs[bestSlot].state = NG_CHANNEL_TRACKING;
-        NgTrackingRestoreBroadcast(pool->tracking[bestSlot],
-                                   &pool->broadcast[bestSystem][best->prn - 1]);
+        if (best->gpsSignal == NG_GPS_L1_CA) {
+            NgTrackingRestoreBroadcast(pool->tracking[bestSlot],
+                                       &pool->broadcast[bestSystem][best->prn - 1]);
+        }
         pool->accepted[bestSystem][best->prn - 1] = *best;
         mask[bestSystem] |= UINT64_C(1) << (best->prn - 1);
         Refresh(pool);

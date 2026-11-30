@@ -15,6 +15,11 @@ int NgAcquisitionEgnosWorkspace(const TNgStreamInfo *stream, void **out, TNgErro
 extern const TNgAcquisitionStrategy ngGalileoAcquisitionStrategy;
 int NgAcquisitionBeidouWorkspace(const TNgStreamInfo *stream, void **out, TNgError *error);
 extern const TNgAcquisitionStrategy ngBeidouAcquisitionStrategy;
+int NgAcquisitionL1cWorkspace(const TNgStreamInfo *stream, void **out, TNgError *error);
+int NgAcquisitionSearchL1c(void *context, const TNgAcquisitionCapture *capture, unsigned prn,
+                           const TNgAcquisitionConfig *config, TNgAcquisitionCancel cancel,
+                           void *cancelContext, const TNgAcquisitionResult *seed,
+                           TNgAcquisitionResult *result, TNgError *error);
 /** Copy the coarse display map from a Galileo or BeiDou workspace. */
 void NgAcquisitionGalileoSearchSpace(void *context, TNgAcquisitionSearchSpace *space);
 

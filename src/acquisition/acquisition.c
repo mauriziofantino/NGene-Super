@@ -495,6 +495,9 @@ static int ValidateForConstellation(const TNgAcquisitionConfig *config,
 
 int NgAcquisitionValidate(const TNgAcquisitionConfig *config, TNgError *error)
 {
+    if (config && (config->gpsMode < NG_GPS_CA_ONLY || config->gpsMode > NG_GPS_HYBRID)) {
+        return NgFail(error, "Invalid GPS receiver strategy");
+    }
     return ValidateForConstellation(config, NG_CONSTELLATION_GPS, error);
 }
 
@@ -578,6 +581,74 @@ static const TNgChannelOps acquisitionOps = {
     Process, (1u << NG_FORMAT_CI8) | (1u << NG_FORMAT_CI16) | (1u << NG_FORMAT_SC16_Q11), NULL, 0};
 
 /** Release private workspaces; caller decides whether the supplied first context is owned. */
+typedef struct {
+    void *l1c;
+    void *ca;
+} TNgGpsL1cWorkspace;
+
+static void GpsL1cFree(TNgGpsL1cWorkspace *workspace)
+{
+    if (workspace) {
+        NgAcquisitionGalileoFree(workspace->l1c);
+        NgAcquisitionGpsFree(workspace->ca);
+        free(workspace);
+    }
+}
+
+static int GpsL1cWorkspace(const TNgStreamInfo *stream, const TNgAcquisitionConfig *config,
+                           void **out, TNgError *error)
+{
+    TNgGpsL1cWorkspace *workspace = calloc(1, sizeof(*workspace));
+    *out = NULL;
+    if (!workspace) {
+        return NgFail(error, "Cannot allocate GPS L1C acquisition workspace");
+    }
+    if (NgAcquisitionL1cWorkspace(stream, &workspace->l1c, error) != NG_OK ||
+        (config->gpsMode != NG_GPS_PURE_L1C &&
+         NgAcquisitionGpsWorkspace(stream, config->fftMode, &workspace->ca, error) != NG_OK)) {
+        GpsL1cFree(workspace);
+        return NG_ERROR;
+    }
+    *out = workspace;
+    return NG_OK;
+}
+
+/** Try one GPS signal at a time. A C/A seed never establishes an L1C lock by itself. */
+static int SearchGpsL1c(void *context, const TNgAcquisitionCapture *capture, unsigned prn,
+                        const TNgAcquisitionConfig *config, TNgAcquisitionCancel cancel,
+                        void *cancelContext, TNgAcquisitionResult *result, TNgError *error)
+{
+    TNgGpsL1cWorkspace *workspace = context;
+    TNgAcquisitionCapture caCapture = *capture;
+    caCapture.count = (size_t)(((uint64_t)capture->stream.sampleRateHz * 56u + 999u) / 1000u);
+    caCapture.displayPrn = 0;
+    if (config->gpsMode == NG_GPS_ASSISTED_L1C) {
+        TNgAcquisitionResult ca;
+        int status = ngGpsAcquisitionStrategy.search(workspace->ca, &caCapture, prn, config, cancel,
+                                                     cancelContext, &ca, error);
+        *result = ca;
+        if (status != NG_OK || !ca.confirmed) {
+            return status;
+        }
+        TNgAcquisitionResult l1c;
+        status = NgAcquisitionSearchL1c(workspace->l1c, capture, prn, config, cancel, cancelContext,
+                                        &ca, &l1c, error);
+        if (status == NG_OK && l1c.confirmed) {
+            *result = l1c;
+        }
+        return status;
+    }
+    int status = NgAcquisitionSearchL1c(workspace->l1c, capture, prn, config, cancel, cancelContext,
+                                        NULL, result, error);
+    if (status == NG_OK && !result->confirmed && config->gpsMode == NG_GPS_HYBRID) {
+        return ngGpsAcquisitionStrategy.search(workspace->ca, &caCapture, prn, config, cancel,
+                                               cancelContext, result, error);
+    }
+    return status;
+}
+
+static const TNgAcquisitionStrategy ngGpsL1cStrategy = {SearchGpsL1c};
+
 static void FreeContexts(TNgAcquisition *acquisition, unsigned first)
 {
     unsigned contextIndex;
@@ -587,6 +658,8 @@ static void FreeContexts(TNgAcquisition *acquisition, unsigned first)
             NgAcquisitionGalileoFree(acquisition->contexts[contextIndex]);
         } else if (acquisition->strategy == &ngGpsAcquisitionStrategy) {
             NgAcquisitionGpsFree(acquisition->contexts[contextIndex]);
+        } else if (acquisition->strategy == &ngGpsL1cStrategy) {
+            GpsL1cFree(acquisition->contexts[contextIndex]);
         }
     }
 }
@@ -642,8 +715,10 @@ static int CreateWithDuration(const TNgAcquisitionConfig *config, const TNgStrea
     acquisition->capture.stream = *stream;
     acquisition->contexts[0] = context;
     acquisition->contextCount = 1;
-    wanted = native || strategy == &ngBeidouAcquisitionStrategy ? Capacity() : 1;
-    if (strategy == &ngBeidouAcquisitionStrategy && wanted > 4) {
+    const int longSearch =
+        strategy == &ngBeidouAcquisitionStrategy || strategy == &ngGpsL1cStrategy;
+    wanted = native || longSearch ? Capacity() : 1;
+    if (longSearch && wanted > 4) {
         wanted = 4;
     }
     if (wanted > config->lastPrn - config->firstPrn + 1) {
@@ -657,6 +732,8 @@ static int CreateWithDuration(const TNgAcquisitionConfig *config, const TNgStrea
         } else if (strategy == &ngGalileoAcquisitionStrategy) {
             result = NgAcquisitionGalileoWorkspace(stream, config->fftSize, config->fftMode,
                                                    &acquisition->contexts[contextIndex], error);
+        } else if (strategy == &ngGpsL1cStrategy) {
+            result = GpsL1cWorkspace(stream, config, &acquisition->contexts[contextIndex], error);
         } else {
             result =
                 NgAcquisitionBeidouWorkspace(stream, &acquisition->contexts[contextIndex], error);
@@ -721,6 +798,19 @@ int NgAcquisitionCreate(const TNgAcquisitionConfig *config, const TNgStreamInfo 
     *out = NULL;
     if (NgAcquisitionValidate(config, error) != NG_OK) {
         return NG_ERROR;
+    }
+    if (config->enabled && config->gpsMode != NG_GPS_CA_ONLY) {
+        if (GpsL1cWorkspace(stream, config, &workspace, error) != NG_OK) {
+            return NG_ERROR;
+        }
+        status = CreateWithDuration(config, stream, &ngGpsL1cStrategy, workspace, out, channel,
+                                    error, NG_CONSTELLATION_GPS, 570);
+        if (*out) {
+            (*out)->ownsContext = 1;
+        } else {
+            GpsL1cFree(workspace);
+        }
+        return status;
     }
     if (config->enabled &&
         NgAcquisitionGpsWorkspace(stream, config->fftMode, &workspace, error) != NG_OK) {

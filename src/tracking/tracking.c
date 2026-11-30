@@ -31,7 +31,9 @@
 #include "dsp/egnos_code.h"
 #include "ngene/beidou_observation.h"
 #include "ngene/dsp/gps_ca.h"
+#include "ngene/dsp/gps_l1c.h"
 #include "ngene/dsp/tracking_replica.h"
+#include "ngene/gps_cnav2.h"
 #include "acquisition/galileo_codes.h"
 #include <math.h>
 #include <stdlib.h>
@@ -90,6 +92,10 @@ struct TNgTracking {
     double cn0PromptI, cn0PromptQ; /**< Full-precision prompt sums for reduced-precision mixers. */
     int8_t beidouData[2 * NG_BEIDOU_B1C_LENGTH];
     double beidouDataI;
+    TNgGpsCnav2Stream cnav2;
+    int8_t l1cPilot[NG_GPS_L1C_PRIMARY_LENGTH * NG_GPS_L1C_SUBCHIPS];
+    int8_t l1cData[NG_GPS_L1C_PRIMARY_LENGTH * NG_GPS_L1C_SUBCHIPS];
+    double l1cDataI;
     int8_t chips[2 * NG_BEIDOU_B1C_LENGTH];                           /**< Primary code. */
     TNgComplex values[NG_TRACKING_CHUNK], carrier[NG_TRACKING_CHUNK]; /**< Block scratch. */
     double prefix[2 * (NG_TRACKING_CHUNK + 1)]; /**< Running (I, Q) sums of mixed samples. */
@@ -261,6 +267,10 @@ int NgTrackingSeed(TNgTracking *tracking, const TNgAcquisitionResult *result, TN
     memset(tracking->sideQ, 0, sizeof(tracking->sideQ));
     tracking->egnosPrompt = NULL;
     tracking->seed = *result;
+    if (tracking->system == NG_CONSTELLATION_GPS) {
+        tracking->period =
+            result->gpsSignal == NG_GPS_L1C_PILOT ? NG_GPS_L1C_PRIMARY_LENGTH : 1023u;
+    }
     NgNavigationReset(&tracking->navigation);
     memset(&tracking->bcnv1, 0, sizeof(tracking->bcnv1));
     memset(&tracking->bdt, 0, sizeof(tracking->bdt));
@@ -288,6 +298,7 @@ int NgTrackingSeed(TNgTracking *tracking, const TNgAcquisitionResult *result, TN
     tracking->snapshot.active = 1;
     tracking->snapshot.prn = result->prn;
     tracking->snapshot.constellation = tracking->system;
+    tracking->snapshot.gpsSignal = result->gpsSignal;
     tracking->snapshot.epoch = result->epoch;
     tracking->snapshot.tapCount = tracking->config.tapCount;
     double spacing = tracking->system == NG_CONSTELLATION_GPS
@@ -296,12 +307,29 @@ int NgTrackingSeed(TNgTracking *tracking, const TNgAcquisitionResult *result, TN
     if (tracking->system == NG_CONSTELLATION_BEIDOU && tracking->config.beidouSpacingChips > 0) {
         spacing = tracking->config.beidouSpacingChips;
     }
+    if (result->gpsSignal == NG_GPS_L1C_PILOT) {
+        spacing = 1.0 / 6.0;
+    }
     for (k = 0; k < tracking->config.tapCount; ++k) {
         tracking->snapshot.offset[k] = tracking->offsets[k] =
             ((double)k - tracking->config.tapCount / 2u) * spacing;
     }
     memset(tracking->sumI, 0, sizeof(tracking->sumI));
     memset(tracking->sumQ, 0, sizeof(tracking->sumQ));
+    if (tracking->system == NG_CONSTELLATION_GPS && result->gpsSignal == NG_GPS_L1C_PILOT) {
+        int8_t pilot[NG_GPS_L1C_PRIMARY_LENGTH], data[NG_GPS_L1C_PRIMARY_LENGTH];
+        int8_t overlay[NG_GPS_L1C_OVERLAY_LENGTH];
+        if (NgGpsL1cGenerate(result->prn, pilot, data, overlay, error) != NG_OK) {
+            return NG_ERROR;
+        }
+        for (unsigned subchip = 0; subchip < sizeof(tracking->l1cPilot); ++subchip) {
+            tracking->l1cPilot[subchip] = NgGpsL1cPilotAt(pilot, subchip);
+            tracking->l1cData[subchip] = NgGpsL1cDataAt(data, subchip);
+        }
+        memset(&tracking->cnav2, 0, sizeof(tracking->cnav2));
+        tracking->l1cDataI = 0;
+        return NG_OK;
+    }
     if (tracking->system == 1) {
         return NgGpsCaGenerate(result->prn, tracking->chips, error);
     }
@@ -472,7 +500,8 @@ static int GpsLoopPrompt(TNgTracking *tracking, unsigned promptTap, double *loop
                          double *loopQuadrature, double *codeError)
 {
     const unsigned wanted = tracking->config.gpsCoherentMs;
-    if (wanted == 1 || tracking->system != NG_CONSTELLATION_GPS || tracking->egnosPrompt) {
+    if (wanted == 1 || tracking->system != NG_CONSTELLATION_GPS || tracking->egnosPrompt ||
+        tracking->snapshot.gpsSignal == NG_GPS_L1C_PILOT) {
         return 1;
     }
     const int synchronized =
@@ -513,6 +542,125 @@ static int GpsLoopPrompt(TNgTracking *tracking, unsigned promptTap, double *loop
 }
 
 /** Commit one coherent integration and update the channel loops. */
+/** Correlate the full TMBOC or BOC replica using twelfths of a chip as code units. */
+static void L1cCorrelate(const TNgTracking *tracking, size_t count, const int8_t *replica,
+                         double offset, double *inPhase, double *quadrature)
+{
+    NgTrackingCorrelateRuns(tracking->prefix, count, tracking->codePhase * NG_GPS_L1C_SUBCHIPS,
+                            tracking->snapshot.codeRateHz * NG_GPS_L1C_SUBCHIPS,
+                            tracking->stream.sampleRateHz, replica,
+                            tracking->period * NG_GPS_L1C_SUBCHIPS, offset * NG_GPS_L1C_SUBCHIPS, 0,
+                            inPhase, quadrature);
+}
+
+/** Accumulate pilot taps and the data prompt in one pass over the mixed samples.
+ * Tap offsets are integer multiples of two subchips at L1C's 1/6-chip spacing.
+ */
+static void L1cTaps(TNgTracking *tracking, size_t count)
+{
+    const int period = NG_GPS_L1C_PRIMARY_LENGTH * NG_GPS_L1C_SUBCHIPS;
+    const double base = tracking->codePhase * NG_GPS_L1C_SUBCHIPS;
+    const double step =
+        tracking->snapshot.codeRateHz * NG_GPS_L1C_SUBCHIPS / tracking->stream.sampleRateHz;
+    const unsigned prompt = tracking->config.tapCount / 2;
+    const unsigned first = tracking->observeIntegration ? 0 : prompt - 1;
+    const unsigned last = tracking->observeIntegration ? tracking->config.tapCount : prompt + 2;
+    double pilotI[NG_TRACKING_MAX_TAPS] = {0}, pilotQ[NG_TRACKING_MAX_TAPS] = {0};
+    double dataI = 0;
+    for (size_t sample = 0; sample < count; ++sample) {
+        int index = (int)(base + (double)sample * step);
+        if (index >= period) {
+            index -= period;
+        }
+        const double inPhase = tracking->prefix[2 * sample + 2] - tracking->prefix[2 * sample];
+        const double quadrature =
+            tracking->prefix[2 * sample + 3] - tracking->prefix[2 * sample + 1];
+        dataI += inPhase * tracking->l1cData[index];
+        for (unsigned tap = first; tap < last; ++tap) {
+            int shifted = index + 2 * ((int)tap - (int)prompt);
+            if (shifted < 0) {
+                shifted += period;
+            } else if (shifted >= period) {
+                shifted -= period;
+            }
+            const double sign = tracking->l1cPilot[shifted];
+            pilotI[tap] += inPhase * sign;
+            pilotQ[tap] += quadrature * sign;
+        }
+    }
+    tracking->l1cDataI += dataI;
+    for (unsigned tap = first; tap < last; ++tap) {
+        tracking->sumI[tap] += pilotI[tap];
+        tracking->sumQ[tap] += pilotQ[tap];
+    }
+}
+
+/** Feed complete data symbols to CNAV-2 and transport its delayed time anchor to this epoch. */
+static void L1cNavigation(TNgTracking *tracking)
+{
+    TNgNavigationSnapshot *navigation = &tracking->snapshot.navigation;
+    if (!tracking->snapshot.pll) {
+        return;
+    }
+    TNgGpsCnav2Frame frame;
+    uint64_t boundary;
+    ++navigation->symbols;
+    if (NgGpsCnav2Push(&tracking->cnav2,
+                       (float)(tracking->l1cDataI / (double)tracking->accumulated), tracking->start,
+                       &frame, &boundary) == NG_OK &&
+        NgGpsCnav2Navigation(&frame, tracking->snapshot.prn, NG_GPS_L1C_PILOT, boundary,
+                             navigation) == NG_OK &&
+        frame.sf2Valid) {
+        tracking->transmitBoundary = navigation->towSeconds;
+        tracking->transmitMilliseconds = 10u * NG_GPS_CNAV2_TOI_SYMBOLS;
+        tracking->transmitTimeValid = 1;
+    } else if (tracking->transmitTimeValid) {
+        tracking->transmitMilliseconds += 10u;
+    }
+    if (tracking->transmitTimeValid) {
+        navigation->transmitTimeSeconds =
+            fmod(tracking->transmitBoundary + (double)tracking->transmitMilliseconds / 1000.0 +
+                     tracking->codePhase / 1023000.0,
+                 604800.0);
+    }
+}
+
+/** Drive the 10 ms TMBOC pilot with a sign-independent carrier discriminator.
+ * Carrier-aided code rate transports Doppler changes to the code NCO.
+ */
+static double L1cLoops(TNgTracking *tracking, double promptInPhase, double promptQuadrature,
+                       double earlyPower, double latePower)
+{
+    const double tau = 6.2831853071795864769;
+    const double duration = (double)tracking->accumulated / tracking->stream.sampleRateHz;
+    const double phase =
+        atan2(promptInPhase < 0 ? -promptQuadrature : promptQuadrature, fabs(promptInPhase)) / tau;
+    const double power = promptInPhase * promptInPhase + promptQuadrature * promptQuadrature;
+    if (!tracking->snapshot.pll && tracking->snapshot.integrations) {
+        const double dot = tracking->oldI * promptInPhase + tracking->oldQ * promptQuadrature;
+        const double cross = tracking->oldI * promptQuadrature - tracking->oldQ * promptInPhase;
+        const double frequency =
+            0.5 * atan2(2 * dot * cross, dot * dot - cross * cross) / (tau * duration);
+        tracking->carrierHz += 0.55 * frequency;
+        if (power > fmax(earlyPower, latePower) && fabs(frequency) < 5) {
+            ++tracking->coherentPrompts;
+        } else {
+            tracking->coherentPrompts = 0;
+        }
+        tracking->snapshot.pll = tracking->coherentPrompts >= 4;
+    }
+    if (tracking->snapshot.pll) {
+        tracking->carrierPhase = fmod(tracking->carrierPhase + 0.65 * phase + 1.0, 1.0);
+        tracking->carrierHz += 0.08 * phase / duration;
+    }
+    const double early = sqrt(earlyPower), late = sqrt(latePower);
+    const double correction = early + late > 0 ? 0.025 * (late - early) / (late + early) : 0;
+    const double doppler = tracking->carrierHz - tracking->stream.digitalIfHz;
+    tracking->snapshot.codeRateHz =
+        1023000.0 * (1 + doppler / 1575420000.0) + correction / duration;
+    return phase;
+}
+
 static void Complete(TNgTracking *tracking)
 {
     unsigned tapIndex;
@@ -522,6 +670,7 @@ static void Complete(TNgTracking *tracking)
     double latePower = tracking->sumI[promptTap + 1] * tracking->sumI[promptTap + 1] +
                        tracking->sumQ[promptTap + 1] * tracking->sumQ[promptTap + 1];
     const int beidou = tracking->system == NG_CONSTELLATION_BEIDOU;
+    const int l1c = tracking->snapshot.gpsSignal == NG_GPS_L1C_PILOT;
     double promptInPhase = beidou ? tracking->sumQ[promptTap] : tracking->sumI[promptTap];
     double promptQuadrature = beidou ? -tracking->sumI[promptTap] : tracking->sumQ[promptTap];
     double error = 0;
@@ -533,6 +682,8 @@ static void Complete(TNgTracking *tracking)
     if (beidou) {
         BeidouLoops(tracking, promptInPhase, promptQuadrature, dll * 6, earlyPower, latePower,
                     &error);
+    } else if (l1c) {
+        error = L1cLoops(tracking, promptInPhase, promptQuadrature, earlyPower, latePower);
     } else if (GpsLoopPrompt(tracking, promptTap, &loopI, &loopQ, &dll)) {
         if (tracking->snapshot.pll) {
             if (loopI != 0) {
@@ -563,7 +714,7 @@ static void Complete(TNgTracking *tracking)
     const unsigned periodMs = tracking->period / 1023u;
     const unsigned decisionUpdates =
         (tracking->config.fllDecisionIntervalMs + periodMs - 1) / periodMs;
-    if (!beidou && !tracking->snapshot.pll &&
+    if (!beidou && !l1c && !tracking->snapshot.pll &&
         tracking->snapshot.integrations % decisionUpdates == 0) {
         if (fabs(tracking->meanFrequency - tracking->oldMean) < tracking->config.fllTransitionHz) {
             tracking->snapshot.pll = 1;
@@ -581,7 +732,7 @@ static void Complete(TNgTracking *tracking)
     tracking->cn0PromptI = tracking->cn0PromptQ = 0;
     if (tracking->system == 2) {
         QualifyGalileoPeak(tracking, promptInPhase, promptQuadrature);
-    } else {
+    } else if (!l1c) {
         tracking->snapshot.mainPeakVerified = 1;
     }
     /* Classic PLL power qualification and bounded relock. FLL convergence alone
@@ -618,6 +769,9 @@ static void Complete(TNgTracking *tracking)
         (!tracking->qualified && tracking->lockAge >= 8000)) {
         tracking->snapshot.active = 0;
     }
+    if (l1c) {
+        tracking->snapshot.mainPeakVerified = tracking->qualified;
+    }
     if (!tracking->snapshot.active) {
         tracking->snapshot.navigation.towValid = 0;
         return;
@@ -628,6 +782,8 @@ static void Complete(TNgTracking *tracking)
                                   promptInPhase / (double)tracking->accumulated,
                                   tracking->expected);
         }
+    } else if (tracking->snapshot.gpsSignal == NG_GPS_L1C_PILOT) {
+        L1cNavigation(tracking);
     } else if (tracking->system == 1) {
         NgNavigationGpsPromptWithChecks(&tracking->navigation, promptInPhase, promptQuadrature,
                                         tracking->snapshot.pll, tracking->expected,
@@ -697,6 +853,7 @@ static void Complete(TNgTracking *tracking)
         tracking->sumI[tapIndex] = tracking->sumQ[tapIndex] = 0;
     }
     tracking->beidouDataI = 0;
+    tracking->l1cDataI = 0;
     tracking->accumulated = 0;
 }
 
@@ -781,23 +938,26 @@ int NgTrackingProcess(TNgTracking *tracking, const TNgIqView *window, TNgError *
         }
         /* Each tap and Galileo half-chip probe sums whole chip runs of the mixed samples.
          * Runs follow the exact NgTrackingReplica sample-to-chip assignment. */
-        for (tap = 0; tap < tracking->config.tapCount; ++tap) {
-            double inPhase;
-            double quadrature;
-            unsigned prompt = tracking->config.tapCount / 2;
-            if (!tracking->observeIntegration && (tap + 1 < prompt || tap > prompt + 1)) {
-                continue;
+        if (tracking->snapshot.gpsSignal == NG_GPS_L1C_PILOT) {
+            L1cTaps(tracking, count);
+        } else {
+            for (tap = 0; tap < tracking->config.tapCount; ++tap) {
+                double inPhase;
+                double quadrature;
+                unsigned prompt = tracking->config.tapCount / 2;
+                if (!tracking->observeIntegration && (tap + 1 < prompt || tap > prompt + 1)) {
+                    continue;
+                }
+                NgTrackingCorrelateRuns(
+                    tracking->prefix, count, tracking->codePhase, tracking->snapshot.codeRateHz,
+                    tracking->stream.sampleRateHz, tracking->chips, tracking->period,
+                    tracking->offsets[tap], tracking->system != 1, &inPhase, &quadrature);
+                tracking->sumI[tap] += inPhase;
+                tracking->sumQ[tap] += quadrature;
             }
-            NgTrackingCorrelateRuns(tracking->prefix, count, tracking->codePhase,
-                                    tracking->snapshot.codeRateHz, tracking->stream.sampleRateHz,
-                                    tracking->chips, tracking->period, tracking->offsets[tap],
-                                    tracking->system != 1, &inPhase, &quadrature);
-            tracking->sumI[tap] += inPhase;
-            tracking->sumQ[tap] += quadrature;
         }
         if (tracking->system == NG_CONSTELLATION_BEIDOU) {
-            double inPhase;
-            double quadrature;
+            double inPhase, quadrature;
             NgTrackingCorrelateRuns(tracking->prefix, count, tracking->codePhase,
                                     tracking->snapshot.codeRateHz, tracking->stream.sampleRateHz,
                                     tracking->beidouData, tracking->period, 0, 1, &inPhase,
@@ -805,10 +965,8 @@ int NgTrackingProcess(TNgTracking *tracking, const TNgIqView *window, TNgError *
             tracking->beidouDataI += inPhase;
         }
         if (tracking->system == 2) {
-            unsigned side;
-            for (side = 0; side < 2; ++side) {
-                double inPhase;
-                double quadrature;
+            for (unsigned side = 0; side < 2; ++side) {
+                double inPhase, quadrature;
                 NgTrackingCorrelateRuns(
                     tracking->prefix, count, tracking->codePhase, tracking->snapshot.codeRateHz,
                     tracking->stream.sampleRateHz, tracking->chips, tracking->period,
@@ -822,11 +980,15 @@ int NgTrackingProcess(TNgTracking *tracking, const TNgIqView *window, TNgError *
             !tracking->discardFirst) {
             double referenceI, referenceQ;
             MixTrackingChunk(tracking, window, position, count, 0);
-            NgTrackingCorrelateRuns(tracking->prefix, count, tracking->codePhase,
-                                    tracking->snapshot.codeRateHz, tracking->stream.sampleRateHz,
-                                    tracking->chips, tracking->period,
-                                    tracking->offsets[tracking->config.tapCount / 2],
-                                    tracking->system != 1, &referenceI, &referenceQ);
+            if (tracking->snapshot.gpsSignal == NG_GPS_L1C_PILOT) {
+                L1cCorrelate(tracking, count, tracking->l1cPilot, 0, &referenceI, &referenceQ);
+            } else {
+                NgTrackingCorrelateRuns(
+                    tracking->prefix, count, tracking->codePhase, tracking->snapshot.codeRateHz,
+                    tracking->stream.sampleRateHz, tracking->chips, tracking->period,
+                    tracking->offsets[tracking->config.tapCount / 2], tracking->system != 1,
+                    &referenceI, &referenceQ);
+            }
             tracking->cn0PromptI += referenceI;
             tracking->cn0PromptQ += referenceQ;
         }
@@ -844,6 +1006,7 @@ int NgTrackingProcess(TNgTracking *tracking, const TNgIqView *window, TNgError *
             if (tracking->discardFirst) {
                 tracking->discardFirst = 0;
                 tracking->beidouDataI = 0;
+                tracking->l1cDataI = 0;
                 tracking->accumulated = 0;
                 memset(tracking->sumI, 0, sizeof(tracking->sumI));
                 memset(tracking->sumQ, 0, sizeof(tracking->sumQ));

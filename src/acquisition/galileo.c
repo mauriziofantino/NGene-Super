@@ -20,6 +20,7 @@
 #include "acquisition/grid.h"
 #include "galileo_codes.h"
 #include "ngene/dsp/beidou_b1c.h"
+#include "ngene/dsp/gps_l1c.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,9 +115,10 @@ void NgAcquisitionGalileoFree(void *context)
 }
 
 /** Allocate all replica/FFT/correlation buffers before reception. */
-static int BocWorkspace(const TNgStreamInfo *stream, unsigned fftSize, int beidou,
+static int BocWorkspace(const TNgStreamInfo *stream, unsigned fftSize, TNgConstellation system,
                         TNgSearchFftMode mode, void **out, TNgError *error)
 {
+    const int longCode = system != NG_CONSTELLATION_GALILEO;
     TNgGalileoSearch *search;
     unsigned prn;
     size_t capacity;
@@ -125,8 +127,8 @@ static int BocWorkspace(const TNgStreamInfo *stream, unsigned fftSize, int beido
         return NgFail(error, "Galileo E1-B acquisition rate must be 2.048..20 Msps");
     }
     size_t size = fftSize != 0 ? fftSize : (stream->sampleRateHz >= 4096000 ? 16384 : 8192);
-    if (NgAcquisitionValidateGrid("Galileo E1-B", stream->sampleRateHz, beidou ? 10u : 4u, size,
-                                  error) != NG_OK) {
+    if (NgAcquisitionValidateGrid("BOC acquisition", stream->sampleRateHz, longCode ? 10u : 4u,
+                                  size, error) != NG_OK) {
         return NG_ERROR;
     }
     search = calloc(1, sizeof(*search));
@@ -134,10 +136,10 @@ static int BocWorkspace(const TNgStreamInfo *stream, unsigned fftSize, int beido
         return NgFail(error, "Galileo E1-B workspace allocation failed");
     }
     search->size = size;
-    search->dataSideband = beidou;
-    search->periodChips = beidou ? NG_BEIDOU_B1C_LENGTH : 4092u;
-    search->periodsPerSecond = beidou ? 100u : 250u;
-    unsigned lastPrn = beidou ? NG_SATELLITE_MAX_PRN : NG_LEGACY_MAX_PRN;
+    search->dataSideband = longCode;
+    search->periodChips = longCode ? 10230u : 4092u;
+    search->periodsPerSecond = longCode ? 100u : 250u;
+    unsigned lastPrn = system == NG_CONSTELLATION_BEIDOU ? NG_SATELLITE_MAX_PRN : NG_LEGACY_MAX_PRN;
     search->fftMode = mode;
     search->wipe = search->size == 4096;
     search->nativeCapacity =
@@ -166,7 +168,13 @@ static int BocWorkspace(const TNgStreamInfo *stream, unsigned fftSize, int beido
     }
     for (prn = 1; prn <= lastPrn; ++prn) {
         size_t k;
-        if (beidou) {
+        if (system == NG_CONSTELLATION_GPS) {
+            int8_t pilot[NG_GPS_L1C_PRIMARY_LENGTH], overlay[NG_GPS_L1C_OVERLAY_LENGTH];
+            if (NgGpsL1cGenerate(prn, pilot, search->chips[prn - 1], overlay, error) != NG_OK) {
+                NgAcquisitionGalileoFree(search);
+                return NG_ERROR;
+            }
+        } else if (system == NG_CONSTELLATION_BEIDOU) {
             if (NgBeidouB1cGenerate(prn, NG_BEIDOU_B1C_DATA, search->chips[prn - 1], error) !=
                 NG_OK) {
                 NgAcquisitionGalileoFree(search);
@@ -464,9 +472,10 @@ static void StoreBeidouRow(TNgGalileoSearch *search, unsigned bin, double thresh
 }
 
 /** Search one Galileo E1-B or BeiDou B1C satellite and confirm the refined candidate. */
-static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned prn,
-                  const TNgAcquisitionConfig *config, TNgAcquisitionCancel cancel,
-                  void *cancelContext, TNgAcquisitionResult *result, TNgError *error)
+static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsigned prn,
+                     const TNgAcquisitionConfig *config, TNgAcquisitionCancel cancel,
+                     void *cancelContext, const TNgAcquisitionResult *seed,
+                     TNgAcquisitionResult *result, TNgError *error)
 {
     TNgGalileoSearch *search = context;
     double noise = 0;
@@ -493,62 +502,83 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
             return NG_END;
         }
     }
-    /* Classic's fake-Doppler population estimates the complex correlation variance.
-     * The sum's mean is 8 * (2*variance); the gamma threshold uses single-period power. */
-    if (Coarse(search, prn, AcquisitionCoarseNoiseDoppler(), config->squareCarrier,
-               config->fftMode) != NG_OK) {
-        return NgFail(error, "Galileo integer coarse FFT failed");
-    }
-    for (k = 0; k < search->size; ++k) {
-        noise += search->power[k];
-    }
-    noise /= (double)(search->size * NG_GAL_SUMS);
-    threshold = noise * factor;
-    if (!(threshold > 0)) {
-        return NG_OK;
-    }
-    /* Classic Galileo's 87-Hz grid: -5000 through +5005 Hz (116 trials). */
-    unsigned step = search->periodsPerSecond == 100 ? 50u : 87u;
-    unsigned bins = search->periodsPerSecond == 100 ? 201u : 116u;
-    for (bin = 0; bin < bins; ++bin) {
-        double frequency = -5000 + (double)bin * step;
-        if (cancel(cancelContext)) {
-            return NG_END;
+    if (seed) {
+        doppler = seed->dopplerHz;
+        for (unsigned epoch = 0; epoch < 10u; ++epoch) {
+            for (int delta = -4; delta <= 4; ++delta) {
+                if (cancel(cancelContext)) {
+                    return NG_END;
+                }
+                double hypothesis = seed->codePhaseChips + 1023.0 * epoch + delta * 0.25;
+                double power =
+                    NativePower(search, capture, prn, 0, doppler, hypothesis, config, &noise, 0);
+                if (power > best) {
+                    best = power;
+                    phase = hypothesis;
+                }
+            }
         }
-        if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK) {
+        if (!(best > 0)) {
+            return NG_OK;
+        }
+    } else {
+        /* Classic's fake-Doppler population estimates the complex correlation variance.
+     * The sum's mean is 8 * (2*variance); the gamma threshold uses single-period power. */
+        if (Coarse(search, prn, AcquisitionCoarseNoiseDoppler(), config->squareCarrier,
+                   config->fftMode) != NG_OK) {
             return NgFail(error, "Galileo integer coarse FFT failed");
         }
         for (k = 0; k < search->size; ++k) {
-            if (!search->dataSideband && capture->displayPrn == prn) {
-                size_t column =
-                    ((search->size - k) % search->size) * NG_ACQUISITION_CODE_BINS / search->size;
-                float value = (float)(search->power[k] / threshold);
-                if (value > search->space.power[bin][column]) {
-                    search->space.power[bin][column] = value;
+            noise += search->power[k];
+        }
+        noise /= (double)(search->size * NG_GAL_SUMS);
+        threshold = noise * factor;
+        if (!(threshold > 0)) {
+            return NG_OK;
+        }
+        /* Classic Galileo's 87-Hz grid: -5000 through +5005 Hz (116 trials). */
+        unsigned step = search->periodsPerSecond == 100 ? 50u : 87u;
+        unsigned bins = search->periodsPerSecond == 100 ? 201u : 116u;
+        for (bin = 0; bin < bins; ++bin) {
+            double frequency = -5000 + (double)bin * step;
+            if (cancel(cancelContext)) {
+                return NG_END;
+            }
+            if (Coarse(search, prn, frequency, config->squareCarrier, config->fftMode) != NG_OK) {
+                return NgFail(error, "Galileo integer coarse FFT failed");
+            }
+            for (k = 0; k < search->size; ++k) {
+                if (!search->dataSideband && capture->displayPrn == prn) {
+                    size_t column = ((search->size - k) % search->size) * NG_ACQUISITION_CODE_BINS /
+                                    search->size;
+                    float value = (float)(search->power[k] / threshold);
+                    if (value > search->space.power[bin][column]) {
+                        search->space.power[bin][column] = value;
+                    }
+                }
+                if (search->power[k] > best) {
+                    best = search->power[k];
+                    doppler = frequency;
+                    phase = -(double)k * search->periodChips / (double)search->size;
                 }
             }
-            if (search->power[k] > best) {
-                best = search->power[k];
-                doppler = frequency;
-                phase = -(double)k * search->periodChips / (double)search->size;
+            if (search->dataSideband) {
+                StoreBeidouRow(search, bin, threshold);
             }
         }
-        if (search->dataSideband) {
-            StoreBeidouRow(search, bin, threshold);
+        result->peakRatio = best / threshold;
+        result->dopplerHz = doppler;
+        result->codePhaseChips = fmod(phase + search->periodChips, search->periodChips);
+        search->space.valid = !search->dataSideband && capture->displayPrn == prn;
+        search->space.dopplerBins = bins;
+        search->space.codePeriodChips = search->periodChips;
+        search->space.fftSize = (unsigned)search->size;
+        search->space.threshold = threshold;
+        search->space.peakDopplerHz = doppler;
+        search->space.peakCodePhaseChips = result->codePhaseChips;
+        if (best <= threshold) {
+            return NG_OK;
         }
-    }
-    result->peakRatio = best / threshold;
-    result->dopplerHz = doppler;
-    result->codePhaseChips = fmod(phase + search->periodChips, search->periodChips);
-    search->space.valid = !search->dataSideband && capture->displayPrn == prn;
-    search->space.dopplerBins = bins;
-    search->space.codePeriodChips = search->periodChips;
-    search->space.fftSize = (unsigned)search->size;
-    search->space.threshold = threshold;
-    search->space.peakDopplerHz = doppler;
-    search->space.peakCodePhaseChips = result->codePhaseChips;
-    if (best <= threshold) {
-        return NG_OK;
     }
     /* Doppler refinement: +/-667 Hz, 10 Hz step, eight noncoherent periods. */
     {
@@ -642,6 +672,9 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
         referenceNoise /= (double)(8 * NG_GAL_SUMS);
         if (referenceNoise > 0 && power > referenceNoise * factor) {
             result->successes++;
+            if (seed) {
+                result->peakRatio = power / (referenceNoise * factor);
+            }
         }
         if (result->successes >= 3) {
             result->confirmed = 1;
@@ -655,6 +688,26 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
         }
     }
     return NG_OK;
+}
+
+static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned prn,
+                  const TNgAcquisitionConfig *config, TNgAcquisitionCancel cancel,
+                  void *cancelContext, TNgAcquisitionResult *result, TNgError *error)
+{
+    return SearchBoc(context, capture, prn, config, cancel, cancelContext, NULL, result, error);
+}
+
+int NgAcquisitionSearchL1c(void *context, const TNgAcquisitionCapture *capture, unsigned prn,
+                           const TNgAcquisitionConfig *config, TNgAcquisitionCancel cancel,
+                           void *cancelContext, const TNgAcquisitionResult *seed,
+                           TNgAcquisitionResult *result, TNgError *error)
+{
+    TNgAcquisitionConfig options = *config;
+    options.fftMode = NG_SEARCH_FFT_FLOAT;
+    const int status =
+        SearchBoc(context, capture, prn, &options, cancel, cancelContext, seed, result, error);
+    result->gpsSignal = NG_GPS_L1C_PILOT;
+    return status;
 }
 
 /** Public strategy interface; no receiver/controller dependency. */
@@ -696,12 +749,17 @@ const TNgAcquisitionStrategy ngGalileoAcquisitionStrategy = {Search};
 int NgAcquisitionGalileoWorkspace(const TNgStreamInfo *stream, unsigned fftSize,
                                   TNgSearchFftMode mode, void **out, TNgError *error)
 {
-    return BocWorkspace(stream, fftSize, 0, mode, out, error);
+    return BocWorkspace(stream, fftSize, NG_CONSTELLATION_GALILEO, mode, out, error);
 }
 
 int NgAcquisitionBeidouWorkspace(const TNgStreamInfo *stream, void **out, TNgError *error)
 {
-    return BocWorkspace(stream, 16384, 1, NG_SEARCH_FFT_FLOAT, out, error);
+    return BocWorkspace(stream, 16384, NG_CONSTELLATION_BEIDOU, NG_SEARCH_FFT_FLOAT, out, error);
+}
+
+int NgAcquisitionL1cWorkspace(const TNgStreamInfo *stream, void **out, TNgError *error)
+{
+    return BocWorkspace(stream, 16384, NG_CONSTELLATION_GPS, NG_SEARCH_FFT_FLOAT, out, error);
 }
 
 const TNgAcquisitionStrategy ngBeidouAcquisitionStrategy = {Search};

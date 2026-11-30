@@ -24,6 +24,12 @@ The numerical and I/Q adaptations, limits, and validation are documented in
 [GPS_ACQUISITION.md](GPS_ACQUISITION.md). Acquisition results are not tracking locks
 or navigation fixes.
 
+GPS L1C acquisition, pilot tracking and data demodulation are connected to the
+receiver. Receiver configuration selects C/A only, C/A-assisted L1C, pure
+L1C or hybrid. Windows HackRF trials have tracked L1C and shown C/A fallback.
+An RF-derived CNAV-2 payload and an L1C contribution to PVT remain to be
+validated. [RF validation](../../development/profiling/L1C/README.md).
+
 Galileo E1-B acquisition for PRNs 1..32 and GPS L1 C/A share an adaptive worker
 pool. Capacity follows available processors and free channel slots; cooperative
 stage permits also limit already running jobs. Tracking/PVT precede acquisition.

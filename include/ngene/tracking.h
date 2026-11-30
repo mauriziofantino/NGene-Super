@@ -17,7 +17,6 @@ typedef struct {
 enum { NG_LOOP_DLL, NG_LOOP_FLL, NG_LOOP_PLL, NG_LOOP_COUNT };
 
 /** GPS code used to form a tracking observation. */
-typedef enum { NG_GPS_L1_CA = 0, NG_GPS_L1C_PILOT, NG_GPS_L1C_DATA } TNgGpsSignal;
 
 /** Frozen per-run numerical and correlator configuration; no automatic precision changes. */
 typedef struct {

@@ -361,8 +361,9 @@ static int Align(const TNgTrackingSnapshot *tracking, uint64_t epoch, uint64_t s
         ((system != NG_CONSTELLATION_GPS || gpsL1c) && b->satelliteId &&
          (unsigned)b->satelliteId != tracking->prn) ||
         sample < tracking->endSample ||
-        (double)(sample - tracking->endSample) >
-            (system == NG_CONSTELLATION_BEIDOU ? ceil(0.01 * sampleRate) : 0.01 * sampleRate) ||
+        (double)(sample - tracking->endSample) > (system == NG_CONSTELLATION_BEIDOU || gpsL1c
+                                                      ? ceil(0.01 * sampleRate)
+                                                      : 0.01 * sampleRate) ||
         !isfinite(nav->transmitTimeSeconds) || !(tracking->codeRateHz > 0) ||
         !isfinite(tracking->codeRateHz) || !isfinite(tracking->dopplerHz)) {
         return 0;
