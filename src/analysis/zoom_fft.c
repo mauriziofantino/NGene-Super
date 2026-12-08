@@ -39,8 +39,9 @@ static void Dot(const int32_t *input, const float *real, const float *imag, size
     }
 #endif
     for (; index < count; ++index) {
-        sumI += input[index] * real[index];
-        sumQ += input[index] * imag[index];
+        const float sample = (float)input[index];
+        sumI += sample * real[index];
+        sumQ += sample * imag[index];
     }
     output[0] = sumI;
     output[1] = sumQ;
@@ -128,7 +129,7 @@ void NgZoomWindow(TNgComplex *output, const TNgComplex *input, const int32_t *wi
     }
 #endif
     for (; index < count; ++index) {
-        float weight = window[index] * scale;
+        float weight = (float)window[index] * scale;
         output[index] = (TNgComplex){input[index].i * weight, input[index].q * weight};
     }
 }
@@ -162,7 +163,7 @@ void NgZoomWindowQ14(int16_t *output, const TNgComplex *input, const int32_t *wi
     }
 #endif
     for (; index < count; ++index) {
-        const float weight = window[index] * scale;
+        const float weight = (float)window[index] * scale;
         output[2 * index] = (int16_t)nearbyintf(input[index].i * weight);
         output[2 * index + 1] = (int16_t)nearbyintf(input[index].q * weight);
     }

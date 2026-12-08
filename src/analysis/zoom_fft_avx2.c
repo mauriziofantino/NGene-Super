@@ -21,8 +21,9 @@ void NgZoomDotAvx2(const int32_t *input, const float *real, const float *imag, s
         resultQ += lanesQ[lane];
     }
     for (; index < count; ++index) {
-        resultI += input[index] * real[index];
-        resultQ += input[index] * imag[index];
+        const float sample = (float)input[index];
+        resultI += sample * real[index];
+        resultQ += sample * imag[index];
     }
     output[0] = resultI;
     output[1] = resultQ;
