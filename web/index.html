@@ -37,13 +37,17 @@
         <div class="source-bar">
           <div><h2 id="receiverSessionTitle">Shared RX</h2><p id="streamDescription" class="muted">Connecting…</p></div>
           <div class="controls"><span id="runState" class="state">Stopped</span><span id="revision" class="muted"></span>
-            <button type="button" id="rxStart" class="primary" disabled>Start monitoring</button>
-            <button type="button" id="rxStop" disabled title="Stop shared RX, monitoring, GNSS and recording">Stop RX</button>
+            <button type="button" id="rxStart" class="primary" disabled>Start streaming</button>
+            <button type="button" id="rxStop" disabled title="Stop shared RX, monitoring, GNSS and recording">Stop streaming</button>
             <button type="button" id="quickRxSettings" aria-controls="quickRxPanel" aria-expanded="false">RX settings</button>
             <button id="recordStart" class="record-button" type="button"><span class="rec-dot" aria-hidden="true"></span> Start recording</button>
             <button id="recordStop" class="secondary" type="button">Stop recording</button>
             <span id="sharedRecording" class="badge">Recording off</span>
           </div>
+        </div>
+        <div class="shared-module-status" aria-label="Processing status">
+          <button type="button" class="quiet" data-go="setup">GNSS Receiver <span class="badge" data-module-state="receiver">Inactive</span></button>
+          <button type="button" class="quiet" data-go="rf">Signal Monitoring <span class="badge" data-module-state="monitoring">Inactive</span></button>
         </div>
         <div class="source-counters" aria-label="Shared RX counters">
           <span>Processed <strong data-counter="processed">0</strong> I/Q pairs</span>
@@ -62,12 +66,29 @@
   <div id="quickRxForm"></div>
 </section>
 <div id="journeyView" class="hidden" data-workspace-view="journey" role="region" aria-label="Home"><div id="homeModules"></div><section class="metrics" aria-label="Live counters"><article class="metric card"><span>PROCESSED I/Q PAIRS</span><strong id="processed">0</strong><small id="windows">0 common windows</small></article><article class="metric card"><span>INPUT DELIVERY RATE</span><strong id="rate">—</strong><small id="elapsed">Elapsed 00:00</small></article><article class="metric card"><span>I/Q WRITTEN</span><strong id="written">0 B</strong><small id="recordState">Recording off</small></article><article class="metric card"><span>KNOWN INPUT LOSSES</span><strong id="dropped">0</strong><small id="gaps">0 gap events</small></article></section></div>
+<div id="workspaceLayout" class="workspace-layout">
+<aside id="workspaceRail" class="workspace-rail" hidden aria-label="Workspace sections">
 <nav id="gnssNavigation" class="workspace-nav gnss-navigation" hidden aria-label="GNSS receiver views">
       <button type="button" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false">Configuration</button>
-      <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-name">Channels</span></button>
+      <button type="button" class="workspace-nav-item" data-view="acquisition" aria-controls="acquisitionView" aria-pressed="false">Acquisition</button>
+      <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-name">Channels &amp; tracking</span></button>
       <button type="button" class="workspace-nav-item" data-view="navigation" aria-controls="navigationView" aria-pressed="false"><span class="workspace-nav-name">Navigation data</span></button>
-      <button type="button" class="workspace-nav-item" data-view="pvt" aria-controls="pvtView" aria-pressed="false"><span class="workspace-nav-name">PVT solution</span></button>
-    </nav>
+      <button type="button" class="workspace-nav-item" data-view="pvt" aria-controls="pvtView" aria-pressed="false"><span class="workspace-nav-name">PVT &amp; skyplot</span></button>
+      <button type="button" class="workspace-nav-item" data-view="osnma" aria-controls="osnmaView" aria-pressed="false">Galileo OSNMA</button>
+    <div id="receiverModuleControls" class="module-controls"><span class="badge" data-module-state="receiver">Inactive</span>
+  <button id="start" type="button" class="primary">Start receiver</button>
+  <button id="stop" type="button">Stop receiver</button>
+</div>
+</nav>
+<nav id="monitorNavigation" class="workspace-nav" hidden aria-label="Signal Monitoring views">
+  <button type="button" class="quiet" data-plot-section="spectrumPanel">Spectrum &amp; waterfall</button>
+  <button type="button" class="quiet" data-plot-section="waveletTitle">Scalogram</button>
+  <button type="button" class="quiet" data-plot-section="histogramPanel">I/Q histograms</button>
+  <button type="button" class="quiet" data-open-settings="analysis">Analysis settings</button>
+  <button type="button" class="quiet" data-open-settings="display">Display settings</button>
+</nav>
+</aside>
+<div class="workspace-content">
 <div id="generatorView" class="hidden" data-workspace-view="generator" role="region" aria-labelledby="generatorTitle">
   <section class="card module-card"><h1 id="generatorTitle">Signal Generator</h1>
     <p class="badge" data-module-state="generator">Unavailable in this build</p>
@@ -76,6 +97,7 @@
     <p>Synthetic generation and TX output are unavailable in this build.</p>
   </section>
 </div>
+<div id="acquisitionView" class="hidden" data-workspace-view="acquisition" role="region" aria-label="Acquisition"></div>
 <div id="trackingView" class="hidden" data-workspace-view="tracking" role="region" aria-label="Tracking"></div>
 <div id="navigationView" class="hidden" data-workspace-view="navigation" role="region" aria-label="Navigation data"></div>
 <div id="osnmaView" class="hidden" data-workspace-view="osnma" role="region" aria-label="Galileo OSNMA"></div>
@@ -83,10 +105,7 @@
 <div id="configurationView" class="hidden" data-workspace-view="setup" role="region" aria-label="Receiver configuration">
 <section id="configurationShell" class="card configuration-shell">
 <div class="configuration-heading"><div><h2 id="configurationTitle">Receiver configuration</h2><p id="configurationDescription" class="muted">Profile changes apply while shared RX is stopped.</p></div><span id="configBadge" class="badge">Loading</span></div>
-<div id="receiverModuleControls" class="module-controls"><span class="badge" data-module-state="receiver">Inactive</span>
-  <button id="start" type="button" class="primary">Start receiver</button>
-  <button id="stop" type="button">Stop receiver</button>
-</div>
+
 <nav class="settings-tabs" aria-label="Configuration sections">
 <button type="button" data-settings="source" aria-pressed="false">RX front end</button>
 <button type="button" data-settings="rxAdvanced" aria-pressed="false">RX session &amp; buffers</button>
@@ -118,7 +137,7 @@
   <fieldset class="card monitoring-selection"><legend>Analyses to run</legend>
     <label><input id="computeSpectrum" type="checkbox" checked> Spectrum / PSD</label>
     <label><input id="computeHistogram" type="checkbox" checked> I/Q histogram and statistics</label>
-    <label><input id="computeWavelet" type="checkbox"> Morlet wavelet transform</label>
+    <label><input id="computeWavelet" type="checkbox" checked> Morlet wavelet transform</label>
     <span id="monitorSelectionState" class="muted"></span>
   </fieldset>
   <details class="card monitoring-settings" id="monitorSettings"><summary>Analysis settings</summary><section id="analysisSettings" aria-label="Runtime diagnostic settings"><form id="analysisForm"><div id="analysisFields" class="field-grid"></div><button id="applyAnalysis" class="primary wide" type="submit">Apply analysis settings</button></form><p id="analysisNotice" class="muted">Runtime changes stay in this session. Save the full profile while stopped to persist them.</p></section>
@@ -131,7 +150,8 @@
 <label class="field">Histogram scale<select id="histScale"><option value="count">Counts</option><option value="percent">Percent</option></select></label><label class="field">Histogram Y maximum<input id="histMax" type="number" min="0" step="any" value="0"><small>0 = automatic</small></label>
 <button id="autoScale" type="button">Fit current spectrum &amp; colours</button></div><p id="displayNotice" class="muted">Plots show the full frequency band. Time increases to the right. Both waterfalls share history and colour limits. Time ticks use the configured snapshot rate.</p></fieldset></section>
 </details>
-<div class="diagnostic-toolbar"><label><input type="checkbox" id="showHistogram" checked> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div>
+<div class="diagnostic-toolbar">
+  <label><input type="checkbox" id="showHistogram" checked> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div>
 <section id="spectrumPanel" class="card spectrum-card" aria-labelledby="plotsTitle">
 <div class="panel-heading"><div><span class="eyebrow">FREQUENCY DOMAIN</span><h2 id="plotsTitle">Spectrum &amp; waterfall</h2></div><div class="plot-controls"><span id="fftBackend" class="badge">Integer FFT</span><label>Refresh <select id="refresh"><option value="33">30 Hz</option><option value="50">20 Hz</option><option value="100">10 Hz</option><option value="250" selected>4 Hz</option><option value="500">2 Hz</option><option value="1000">1 Hz</option></select></label><button type="button" data-open-settings="analysis" class="quiet">Spectrum settings</button><button id="pausePlot" class="quiet">Pause plots</button></div></div>
 <p id="plotNotice" class="plot-disabled error hidden" role="alert"></p>
@@ -151,7 +171,7 @@
 <div id="waterfall3DWrap" class="plot-wrap waterfall-wrap"><canvas id="waterfall3D" aria-label="3D spectrum history surface: time across, frequency on the vertical axis with power relief"></canvas></div>
 <div class="plot-footer"><span id="waterfall3DInfo">3D surface &middot; synchronized with 2D &middot; height = power</span><span>Frequency / time / power</span></div></div></section></section>
 <section class="card" aria-labelledby="waveletTitle">
-<div class="panel-heading"><h2 id="waveletTitle">Wavelet analysis</h2></div>
+<div class="panel-heading"><h2 id="waveletTitle">Wavelet analysis</h2><span id="waveletStatus" class="muted"></span></div>
 <section class="plot-section">
 <div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 2D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram" aria-controls="scalogramBody" aria-label="Show 2D scalogram"><span>Show</span></label></div>
 <div id="scalogramBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram" aria-label="Morlet wavelet map of time and signed baseband frequency"></canvas></div>
@@ -172,6 +192,7 @@
 <section class="card"><div class="panel-heading"><h2>Input integrity</h2><span class="badge">Common SDR diagnostics</span></div><p id="ingressStatus" class="muted">Ingress counters unavailable while stopped.</p><p id="deviceIntegrity" class="muted">Device continuity: unsupported / not yet measured. Hardware-only loss is not inferred from software counters.</p></section>
 <section class="card event-card"><div class="panel-heading"><h2>Browser event log</h2><button id="clearLog" class="quiet">Clear</button></div><ol id="events" aria-live="polite"></ol></section>
 </div>
+</div></div>
 <footer class="workspace-footer"><span>NGene &#183; Software defined GNSS receiver</span><span id="version"></span><span>Live data and module availability follow the connected receiver.</span></footer>
 </main></div></div></div>
 <dialog id="deleteFileDialog" aria-labelledby="deleteFileTitle">

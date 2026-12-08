@@ -10,16 +10,18 @@ export function createAcquisitionTable(body) {
         for (const row of rows.values()) row.remove();
         rows.clear(); scope = system;
       }
-      const prefix = system === 'galileo' ? 'galileo_acquisition' : 'acquisition';
+      const prefix = {galileo:'galileo_acquisition', beidou:'beidou_acquisition'}[system] || 'acquisition';
+      const identity = {galileo:'Galileo:E1B', beidou:'BeiDou:B1C'}[system] || 'GPS:L1CA';
       const results = new Map((acquisition?.results || []).map(result => [Number(result.prn), result]));
-      const active = acquisition?.enabled && acquisition.searching ? Number(acquisition.current_prn) : 0;
+      const active = new Set(acquisition?.enabled && acquisition.searching
+        ? (acquisition.current_prns?.length ? acquisition.current_prns : [acquisition.current_prn]).map(Number).filter(prn => prn > 0) : []);
       const ids = new Set(results.keys());
-      if (active > 0) ids.add(active);
+      for (const prn of active) ids.add(prn);
       // Reserve configured slots before completion: a newly tested PRN must not
       // insert a row above the satellite the user is reading.
       if (acquisition?.enabled) {
         const first = Number(profile[`${prefix}.first_prn`] || 1);
-        const last = Number(profile[`${prefix}.last_prn`] || 32);
+        const last = Number(profile[`${prefix}.last_prn`] || (system === 'beidou' ? 63 : 32));
         for (let prn = first; prn <= last; prn++) ids.add(prn);
       }
       for (const [prn, row] of rows) if (!ids.has(prn)) { row.remove(); rows.delete(prn); }
@@ -27,13 +29,13 @@ export function createAcquisitionTable(body) {
       for (const prn of [...ids].sort((a, b) => a - b)) {
         let row = rows.get(prn);
         if (!row) {
-          row = document.createElement('tr'); row.dataset.satellite = `${system === 'galileo' ? 'Galileo:E1B' : 'GPS:L1CA'}:${prn}`;
+          row = document.createElement('tr'); row.dataset.satellite = `${identity}:${prn}`;
           row.tabIndex = 0;
           for (let i = 0; i < 7; i++) row.append(document.createElement('td'));
           const next = [...body.children].find(item => Number(item.firstElementChild.textContent) > prn);
           body.insertBefore(row, next || null); rows.set(prn, row);
         }
-        const result = results.get(prn), searching = prn === active;
+        const result = results.get(prn), searching = active.has(prn);
         row.className = searching ? 'acquisition-searching' : result?.confirmed ? 'acquisition-acquired' : '';
         const state = searching ? 'Acquiring' : result ? (result.confirmed ? 'Confirmed' : result.peak_ratio > 1 ? 'Rejected in confirmation' : 'Below threshold') : 'Waiting for search';
         // Active-search telemetry has no stage/progress fields. Do not invent
@@ -51,7 +53,7 @@ export function createAcquisitionTable(body) {
           const cell = document.createElement('td'); cell.colSpan = 7;
           placeholder.append(cell); body.append(placeholder);
         }
-        placeholder.firstElementChild.textContent = 'Enable acquisition in settings, apply the profile and start reception.';
+        placeholder.firstElementChild.textContent = 'Start the GNSS receiver to see satellite searches.';
       }
     }
   };

@@ -80,6 +80,7 @@ async function until(fn, label) {
     const page = await browser.newPage({viewport: {width: 1440, height: 1000}}), errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base); await until(async ()=>(await page.locator('#connection').textContent())==='Connected','GUI');
+    await page.locator("#showConfiguration").click();
     await page.locator('.workspace-nav-item[data-view="tracking"]').click();
     if (beidouFixture) {
       await post('receiver/start', {revision: config.revision});

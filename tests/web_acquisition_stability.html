@@ -40,7 +40,10 @@ try {
     assert(scroll.scrollTop === top && row.getBoundingClientRect().top === offset, 'Scroll moved away from satellite');
     assert(picker.value === '7' && [...picker.options].find(item => item.value === '7') === option, 'Followed satellite or option replaced');
     assert([...picker.options].map(item => item.value).join() === '1,7,20,32', 'Picker not in identity order');
-    assert(requested.at(-1) === '/api/v1/acquisition/search-space?prn=7', 'Search-space refresh followed a different satellite');
+    const request = new URL(requested.at(-1), location.origin);
+    assert(request.pathname === '/api/v1/acquisition/search-space' &&
+      request.searchParams.get('prn') === '7' && request.searchParams.get('signal') === 'gps',
+      'Search-space refresh followed a different satellite or constellation');
   }
   table.update({enabled:true,searching:false,results:[result(1),result(7,false,2),result(20,true,9)]},profile);
   assert(body.children[0].children[1].textContent === 'Below threshold', 'Coarse rejection label');

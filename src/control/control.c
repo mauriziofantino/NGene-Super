@@ -333,7 +333,11 @@ static void Started(void *context, const TNgStreamInfo *info)
     c->status.digitalIfHz = info->digitalIfHz;
     if (c->status.state == NG_STARTING) {
         c->status.state = NG_RUNNING;
-        CommandResult(c, 1, c->status.modular ? "Shared input streaming" : "Receiver running");
+        if (c->status.receiverError) {
+            CommandResult(c, 0, c->workerError.message);
+        } else {
+            CommandResult(c, 1, c->status.modular ? "Shared input streaming" : "Receiver running");
+        }
     }
     NgMutexUnlock(&c->mutex);
 }
@@ -583,6 +587,12 @@ static int ChannelWork(void *context, const TNgIqView *view, TNgError *error)
         DestroyChannels(c);
         NgMutexLock(&c->mutex);
         c->status.receiverError = 1;
+        if (c->status.state == NG_STARTING && c->status.monitorActiveMask != 0) {
+            /* The applied source may support monitoring at rates unsuitable for GNSS. */
+            NgAtomicSet(&c->receiverRequested, 0);
+            NgMutexUnlock(&c->mutex);
+            return NG_OK;
+        }
         if (c->status.state == NG_RUNNING) {
             NgAtomicSet(&c->receiverRequested, 0);
             CommandResult(c, 0, error->message);
@@ -1099,14 +1109,22 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
         int running = control->status.state == NG_RUNNING;
         int monitor = command >= NG_CMD_MONITOR_MASK_0 && command <= NG_CMD_MONITOR_MASK_7;
         unsigned mask = monitor ? (unsigned)(command - NG_CMD_MONITOR_MASK_0) : 0;
-        int start = stopped && (command == NG_CMD_START || command == NG_CMD_RECEIVER_ON ||
-                                command == NG_CMD_RECORD_START || (monitor && mask != 0));
+        int stream = command >= NG_CMD_STREAM_MASK_0 && command <= NG_CMD_STREAM_MASK_7;
+        int start =
+            stopped && (stream || command == NG_CMD_START || command == NG_CMD_RECEIVER_ON ||
+                        command == NG_CMD_RECORD_START || (monitor && mask != 0));
         if (start && control->config.frontend == NG_FRONTEND_FILE &&
             control->config.replayPath[0] == '\0') {
             NgMutexUnlock(&control->mutex);
             return NgFail(error, "Choose a replay file before starting the source");
         }
-        if (command == NG_CMD_START && stopped) {
+        if (stream && stopped) {
+            control->status.modular = 1;
+            control->status.receiverRequested = 1;
+            control->status.monitorMask = (unsigned)(command - NG_CMD_STREAM_MASK_0);
+            control->status.monitorRequested = control->status.monitorMask != 0;
+            valid = 1;
+        } else if (command == NG_CMD_START && stopped) {
             control->status.modular = 0;
             control->status.receiverRequested = !control->config.recordOnly;
             control->status.monitorRequested = 0;
@@ -1161,7 +1179,7 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
     }
     if (valid != 0 && (control->status.state == NG_STOPPED || control->status.state == NG_FAILED)) {
         int start = command == NG_CMD_START || command == NG_CMD_RECEIVER_ON ||
-                    command == NG_CMD_RECORD_START ||
+                    command == NG_CMD_RECORD_START || command >= NG_CMD_STREAM_MASK_0 ||
                     (command >= NG_CMD_MONITOR_MASK_0 && control->status.monitorMask != 0);
         if (!start) {
             *commandId = ++control->status.commandId;

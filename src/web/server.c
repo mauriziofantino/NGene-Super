@@ -2123,6 +2123,13 @@ static int Handle(struct mg_connection *connection, void *context)
             if (strncmp(path, prefix, length) == 0 && path[length] >= '0' && path[length] <= '7' &&
                 path[length + 1] == '\0') {
                 command = (TNgCommand)(NG_CMD_MONITOR_MASK_0 + path[length] - '0');
+            } else {
+                const char streamPrefix[] = "/api/v1/stream/start/";
+                const size_t streamLength = sizeof(streamPrefix) - 1;
+                if (strncmp(path, streamPrefix, streamLength) == 0 && path[streamLength] >= '0' &&
+                    path[streamLength] <= '7' && path[streamLength + 1] == '\0') {
+                    command = (TNgCommand)(NG_CMD_STREAM_MASK_0 + path[streamLength] - '0');
+                }
             }
         }
         if (command == 0) {

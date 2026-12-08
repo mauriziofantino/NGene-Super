@@ -11,7 +11,7 @@ const sequence = status => BigInt(status.analysis.sequence_id);
 const histogramSequence = status => BigInt(status.analysis.histogram_sequence);
 const views = {
   journey:'journeyView', source:'sourceView', setup:'configurationView', rf:'observationView',
-  generator:'generatorView', tracking:'trackingView', navigation:'navigationView',
+  generator:'generatorView', acquisition:'acquisitionView', tracking:'trackingView', navigation:'navigationView', osnma:'osnmaView',
   pvt:'pvtView', record:'recordingView', health:'healthView'
 };
 
@@ -199,7 +199,7 @@ histogram_update_hz=20
     };
 
     await shown('journey');
-    assert.equal(await page.locator('[data-workspace-view]').count(), 11, 'All receiver workspaces are present');
+    assert.equal(await page.locator('[data-workspace-view]').count(), Object.keys(views).length, 'All receiver workspaces are present');
     assert.deepEqual(await page.evaluate(() => {
       const seen = new Set();
       return [...document.querySelectorAll('[id]')].map(node => node.id).filter(id => seen.has(id) || !seen.add(id));

@@ -23,7 +23,9 @@ typedef enum {
     NG_CMD_RECEIVER_OFF,
     NG_CMD_MONITOR_OFF,
     NG_CMD_MONITOR_MASK_0,
-    NG_CMD_MONITOR_MASK_7 = NG_CMD_MONITOR_MASK_0 + 7
+    NG_CMD_MONITOR_MASK_7 = NG_CMD_MONITOR_MASK_0 + 7,
+    NG_CMD_STREAM_MASK_0,
+    NG_CMD_STREAM_MASK_7 = NG_CMD_STREAM_MASK_0 + 7
 } TNgCommand;
 
 /** @brief Owned controller snapshot; no live sample pointers or file handles. */

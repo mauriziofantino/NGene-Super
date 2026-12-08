@@ -180,7 +180,6 @@ histogram_update_hz=12
     assert(await page.getByRole('heading', {name:'TX configuration'}).isVisible());
     assert(await page.locator('#rxStop').isVisible(), 'Shared RX controls stay accessible from TX');
     await navigate('rf');
-    await page.locator('#computeHistogram').uncheck();
     await page.locator('[data-open-settings="analysis"]').first().click();
     await page.getByRole('heading', {name:'Signal Monitoring', exact:true}).hover();
     await page.locator('#analysis_fft_size').focus();
@@ -209,9 +208,34 @@ histogram_update_hz=12
     await page.locator('[name="receiver.idle_timeout_ms"]').fill('4500');
     assert.deepEqual(writes, [], 'Navigation and an inactive configuration draft issue no commands');
     assert.equal((await status()).processed_samples, '0');
-    assert.equal(await page.locator('#rxStart').textContent(), 'Apply & start monitoring');
+    assert.equal(await page.locator('#rxStart').textContent(), 'Apply & start streaming');
     await page.locator('#rxStart').click();
     await until(async () => /idle_timeout_ms=4500/.test((await get('config')).ini), 'apply settings before start');
+    const combined = await wait(s => s.receiver_active && s.monitor_active_mask === 7 &&
+      s.tracking?.some(channel => channel.active && BigInt(channel.integrations) > 0n), 'integrated start and GPS tracking');
+    assert(await page.locator('#scalogramBody').isVisible(), 'Integrated start opens the 2D scalogram');
+    await until(() => new Set(waves).size >= 2, 'live scalogram frames with tracking active');
+    await navigate('setup');
+    assert(await page.locator('#gnssNavigation').isVisible());
+    assert(!await page.locator('#monitorNavigation').isVisible());
+    await navigate('acquisition');
+    await until(async () => /Confirmed/.test(await page.locator('#acquisitionRows').textContent()), 'completed GPS acquisition in receiver workspace');
+    await until(async () => await page.locator('#acquisitionSearchSpace canvas').evaluateAll(canvases =>
+      canvases.length === 2 && canvases.every(canvas => canvas.dataset.prn === '7')), 'rendered GPS acquisition maps');
+    for (const route of ['tracking', 'navigation', 'osnma', 'pvt']) {
+      await navigate(route);
+      assert(await page.locator(`[data-workspace-view="${route}"]`).isVisible());
+    }
+    await navigate('rf');
+    assert(await page.locator('#monitorNavigation').isVisible());
+    assert(!await page.locator('#gnssNavigation').isVisible());
+    assert.equal((await status()).run_id, combined.run_id);
+    await page.locator('#rxStop').click();
+    await wait(s => s.state === 'stopped' && !s.receiver_requested && !s.monitor_requested, 'integrated stop');
+    await page.locator('#computeHistogram').uncheck();
+    await page.locator('#computeWavelet').uncheck();
+    waves.length = 0;
+    await page.locator('#observationView [data-module-action="monitoring"]').click();
     const monitoring = await wait(s => s.monitor_active_mask === 1 && count(s,'sequence_id') > 0n, 'PSD only');
     noGnss(monitoring);
     assert(await page.locator('#spectrumBody').isVisible(), 'Stored legacy PSD flag does not hide monitoring plots');
@@ -295,6 +319,15 @@ histogram_update_hz=12
       assert.equal(prefix.length, 64);
       assert(original.includes(prefix), 'The native capture contains the unchanged common input');
     }
+    const lowRateProfile = await get('config');
+    await post('config', {revision:lowRateProfile.revision,
+      ini:lowRateProfile.ini.replace('sample_rate_hz=2400000', 'sample_rate_hz=100000')});
+    await post('stream/start/1', {revision:(await status()).revision});
+    const lowRate = await wait(s => s.state === 'running' && s.receiver_error &&
+      s.monitor_active_mask === 1 && count(s, 'sequence_id') > 0n, 'monitoring survives incompatible GNSS rate');
+    assert.match(lowRate.message, /acquisition rate/i);
+    assert(!lowRate.receiver_active);
+    await lifecycle('receiver/stop');
     await configure(alternate, false);
     const saved = await get('config');
     assert(saved.ini.includes('short.cs8'));

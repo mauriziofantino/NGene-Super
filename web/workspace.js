@@ -1,4 +1,5 @@
 /* Receiver workspace: navigation and presentation of controller snapshots only. */
+import {createAcquisitionTable} from './acquisition-table.js';
 import {createAcquisitionSearchSpace} from './acquisition-search-space.js';
 import {createPvtMap} from './pvt-map.js';
 let satelliteSearchSpace = null;
@@ -8,6 +9,7 @@ const ROUTES = {
   setup: {label: 'GNSS Receiver', id: 'configurationView'},
   rf: {label: 'Signal Monitoring', id: 'observationView'},
   generator: {label: 'Signal Generator', id: 'generatorView'},
+  acquisition: {label: 'Acquisition', id: 'acquisitionView'},
   tracking: {label: 'Channels', id: 'trackingView'},
   navigation: {label: 'Navigation data', id: 'navigationView'},
   osnma: {label: 'Galileo OSNMA', id: 'osnmaView'},
@@ -60,6 +62,14 @@ function journeyMarkup() {
       <h2>${name}</h2><p>${text}</p><p data-module-state="${id}" class="badge">${id === 'generator' ? 'Unavailable in this build' : 'Inactive'}</p>
       <p class="muted" data-module-summary="${id}"></p><div class="workspace-actions">${button(view, 'Open workspace')}
       <button type="button" class="module-switch" role="switch" aria-checked="false" aria-label="${name} enabled" data-module-action="${id}" ${id === 'generator' ? 'aria-disabled="true"' : 'disabled'}>Activate</button>${id === 'generator' ? '' : `<button type="button" data-module-resume="${id}" hidden>Resume</button>`}</div></section>`).join('')}</div>`;
+}
+
+function acquisitionMarkup() {
+  return heading('GNSS / RECEIVER', 'Acquisition', 'Inspect satellite searches and completed search maps.',
+    settingsButton('acquisition', 'Acquisition settings')) +
+    '<section class="card tracking-panel"><div class="caf-controls"><label>Constellation <select id="acquisitionSystem"><option value="gps">GPS</option><option value="galileo">Galileo</option><option value="beidou">BeiDou B1C</option></select></label></div>' +
+    '<p id="acquisitionStatus" class="muted"></p><div class="table-wrap"><table><thead><tr><th scope="col">PRN</th><th scope="col">State</th><th scope="col">Doppler (Hz)</th><th scope="col">Code phase (chips)</th><th scope="col">Peak / threshold</th><th scope="col">Confirmations</th><th scope="col">Epoch / first sample</th></tr></thead><tbody id="acquisitionRows"></tbody></table></div></section>' +
+    '<section class="card tracking-panel"><h2>Completed search space</h2><div id="acquisitionSearchSpace"></div></section>';
 }
 
 function trackingMarkup() {
@@ -186,7 +196,7 @@ function frequency(value, suffix, scale = 1e6) {
  * The application supplies snapshots; unavailable GNSS modules have no synthetic data.
  */
 export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings = () => {}, onBrowseReplay = () => {}, onPlotInterestChange = () => {}, onChannelInterest = () => {}, onOsnmaAccess} = {}) {
-  const renderers = {journey: journeyMarkup, tracking: trackingMarkup, navigation: navigationMarkup, pvt: pvtMarkup, osnma: osnmaMarkup};
+  const renderers = {journey: journeyMarkup, acquisition: acquisitionMarkup, tracking: trackingMarkup, navigation: navigationMarkup, pvt: pvtMarkup, osnma: osnmaMarkup};
   for (const [name, render] of Object.entries(renderers)) {
     const panel = document.getElementById(name === 'journey' ? 'homeModules' : ROUTES[name].id);
     if (panel) panel.innerHTML = render();
@@ -274,6 +284,9 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
       off.classList.toggle('hidden', toggle.checked);
     });
   }
+  const acquisitionSystem = document.getElementById('acquisitionSystem');
+  const acquisitionTable = createAcquisitionTable(document.getElementById('acquisitionRows'));
+  const acquisitionSpace = createAcquisitionSearchSpace(document.getElementById('acquisitionSearchSpace'));
   const panels = Object.entries(ROUTES).map(([name, info]) => [name, document.getElementById(info.id)]);
   const nav = [...document.querySelectorAll('[data-view]')];
   const crumb = document.getElementById('workspaceCrumb');
@@ -302,7 +315,14 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     }
     if (crumb && crumb.textContent !== ROUTES[view].label) crumb.textContent = ROUTES[view].label;
     if (writeHistory && location.hash !== `#${view}` && (changed || location.hash)) history.pushState(null, '', `#${view}`);
-    document.getElementById('gnssNavigation').hidden = !['setup', 'tracking', 'navigation', 'osnma', 'pvt'].includes(view);
+    const gnss = ['setup', 'acquisition', 'tracking', 'navigation', 'osnma', 'pvt'].includes(view);
+    const monitoring = view === 'rf';
+    document.getElementById('workspaceLayout').classList.toggle('has-rail', gnss || monitoring);
+    document.getElementById('workspaceRail').hidden = !gnss && !monitoring;
+    document.getElementById('gnssNavigation').hidden = !gnss;
+    document.getElementById('monitorNavigation').hidden = !monitoring;
+    if (view === 'acquisition') updateAcquisition();
+    acquisitionSpace.setVisible(view === 'acquisition');
     satelliteSearchSpace?.setVisible(view === 'tracking' && /^#tracking[/][0-9]+$/.test(location.hash));
     onViewChange(view);
     pvtMap.setVisible(view === 'pvt');
@@ -314,8 +334,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     return true;
   }
   function fromHash() {
-    const requested=location.hash.slice(1).split('/')[0];
-    const view=requested==='acquisition'?'tracking':requested;
+    const view=location.hash.slice(1).split('/')[0];
     show(Object.hasOwn(ROUTES,view)?view:'journey',{},false);
     update(acquisitionSnapshot);
   }
@@ -335,8 +354,24 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
   window.addEventListener('hashchange', fromHash);
   window.addEventListener('popstate', fromHash);
 
+  function updateAcquisition() {
+    const {status, profile, connected} = acquisitionSnapshot;
+    const signal = acquisitionSystem.value;
+    const key = {gps:'acquisition', galileo:'galileo_acquisition', beidou:'beidou_acquisition'}[signal];
+    const acquisition = connected ? status?.[key] : null;
+    const live = status?.state === 'running' && status.receiver_active;
+    const statusLine = document.getElementById('acquisitionStatus');
+    statusLine.textContent = acquisition?.enabled
+      ? (live ? '' : 'Last observation · ') + (acquisition.searches || '0') + ' completed searches'
+      : 'Waiting for receiver acquisition';
+    acquisitionTable.update(acquisition, profile, signal);
+    acquisitionSpace.update(acquisition ? {run_id:status.run_id, signal, acquisition} : null);
+  }
+  acquisitionSystem.addEventListener('change', updateAcquisition);
+
   function update(snapshot = {}) {
     acquisitionSnapshot = snapshot;
+    if (selected === 'acquisition') updateAcquisition();
     const {status, capabilities, profile = {}, draft = {}, revision, dirty = false, connected = false} = snapshot;
     osnmaAvailable = Boolean(connected && capabilities?.osnma_sftp && onOsnmaAccess);
     updateOsnmaButtons();

@@ -533,3 +533,21 @@ td a{color:#80dce4}
 
 .quick-rx-panel { margin: 0 0 1.25rem; }
 .quick-rx-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin-bottom: .5rem; }
+
+.shared-module-status { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
+.shared-module-status button { display: inline-flex; gap: .5rem; align-items: center; }
+.gnss-navigation .module-controls { margin: 0 0 0 auto; align-self: center; }
+
+.workspace-content { min-width: 0; }
+.workspace-layout.has-rail { display: grid; grid-template-columns: minmax(10rem, 12rem) minmax(0, 1fr); gap: 1rem; }
+.workspace-rail { align-self: start; min-width: 0; padding: .6rem; border: 1px solid var(--line); border-radius: .65rem; background: #101f31; }
+.workspace-rail nav { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; padding: 0; margin: 0; overflow: visible; }
+.workspace-rail .workspace-nav-item, .workspace-rail nav > button { width: auto; margin: 0; text-align: left; }
+.workspace-rail .module-controls { margin: .5rem 0 0; }
+@media (min-width: 981px) {
+  .workspace-rail { position: sticky; top: .75rem; }
+}
+@media (max-width: 980px) {
+  .workspace-layout.has-rail { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .workspace-rail nav { flex-direction: row; flex-wrap: wrap; align-items: center; }
+}

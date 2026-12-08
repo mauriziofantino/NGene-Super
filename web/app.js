@@ -146,6 +146,8 @@ function installParameterHelp() {
     parameterHelp($(id), `${prefix}.${id}`, text);
   }
   const extra = [
+    ['#acquisitionSystem', 'acquisition.constellation_view', 'Select the constellation to inspect. This changes the displayed results and maps.'],
+    ['#acquisitionSearchSpace select', 'acquisition.completed_search', 'Select the completed satellite search shown in the 2D and 3D maps.'],
     ['[data-tracking-range]', 'channels.correlator_range', 'Plot range in ADC units per sample. This adjusts the axis without changing tracking.'],
     ['[data-tracking-channel]', 'channels.selection', 'Select the GNSS channel to inspect. This does not reassign the channel.'],
     ['.caf-prn-picker select', 'channels.completed_round', 'Select an archived acquisition round to inspect in the search-space plot.'],
@@ -349,7 +351,6 @@ const settingsTopics = {
   recording: ['Capture to disk', 'Choose a name, receiver-side folder and pre/post capture point.', 'Before start'],
   profile: ['Profile tools', 'Import, export, validate or inspect the complete receiver profile.', 'INI profile']
 };
-let rxStartModule = 'monitoring';
 const sharedTopics = new Set(['source', 'rxAdvanced', 'recording', 'profile']);
 function openQuickRx(open) {
   const panel = $('quickRxPanel');
@@ -381,7 +382,6 @@ function selectSettings(topic) {
   $('configurationDescription').textContent = shared
     ? 'One input for Signal Monitoring, GNSS Receiver and recording. Apply changes while shared RX is idle.'
     : 'Configure GNSS signals and processing while shared RX is idle.';
-  $('receiverModuleControls').hidden = shared;
   $('applyAndStart').hidden = !shared;
   for (const button of document.querySelectorAll('[data-settings]')) {
     const active = button.dataset.settings === topic;
@@ -563,12 +563,10 @@ function updateModuleControls(ready, running, pending) {
   const state = status?.state;
   const receiverLive = running && status?.receiver_active;
   const monitorLive = running && status?.monitor_requested && Boolean(status.monitor_active_mask);
-  const targetLabel = rxStartModule === 'receiver' ? 'receiver' : 'monitoring';
-  const startLabel = (dirty && !running ? 'Apply & start ' : 'Start ') + targetLabel;
+  const startLabel = dirty ? 'Apply & start streaming' : 'Start streaming';
   if ($('rxStart').textContent !== startLabel) $('rxStart').textContent = startLabel;
-  $('applyAndStart').textContent = 'Apply & start ' + targetLabel;
-  $('rxStart').disabled = !online || pending || calibrationBusy || (!running && !ready) ||
-    (rxStartModule === 'receiver' ? receiverLive : monitorLive || !monitorCanStart());
+  $('applyAndStart').textContent = 'Apply & start streaming';
+  $('rxStart').disabled = !online || pending || calibrationBusy || !ready;
   $('rxStop').disabled = !online || httpBusy ||
     !(state === 'starting' || running && !pending && status.recording_state !== 'stopping');
   const operationalLabel = (requested, active) => {
@@ -624,6 +622,10 @@ function updateModuleControls(ready, running, pending) {
   document.querySelector('[data-module-summary="monitoring"]').textContent =
     monitorLive ? ['Spectrum / PSD', 'I/Q statistics', 'Wavelets']
       .filter((_, index) => status.monitor_active_mask & (1 << index)).join(' · ') : '';
+  const waveletStatus = !$(analysisChoices[2]).checked ? 'Enable Morlet under Analyses to run.'
+    : !monitorLive ? 'Start streaming or start monitoring to compute the scalogram.'
+    : paused ? 'Plots paused.' : !hasWavelet() ? 'Show the 2D or 3D scalogram.' : '';
+  if ($('waveletStatus').textContent !== waveletStatus) $('waveletStatus').textContent = waveletStatus;
   $('sharedRecording').textContent = online ? `Recording ${status.recording_state}` : 'Recording status unavailable';
 }
 async function api(path, body) {
@@ -1308,17 +1310,22 @@ async function startRx(module) {
       return;
     }
   }
-  if (module === 'monitoring') showSelectedAnalyses(selectedAnalyses());
-  const route = module === 'receiver' ? 'modules/receiver/on' : 'modules/monitoring/' + selectedAnalyses();
+  const mask = selectedAnalyses();
+  if (module !== 'receiver') showSelectedAnalyses(mask);
+  const route = module === 'stream' ? 'stream/start/' + mask :
+    module === 'receiver' ? 'modules/receiver/on' : 'modules/monitoring/' + mask;
   if (await command(route)) {
     openQuickRx(false);
-    if (module === 'monitoring' && activeWorkspaceView !== 'rf') showView('rf');
+    if (module === 'monitoring' || module === 'stream' && ['journey','source'].includes(activeWorkspaceView)) showView('rf');
   }
+}
+for (const button of document.querySelectorAll('[data-plot-section]')) {
+  button.addEventListener('click', () => $(button.dataset.plotSection).scrollIntoView({block:'start'}));
 }
 $('quickRxSettings').addEventListener('click', () => openQuickRx($('quickRxPanel').hidden));
 $('closeQuickRx').addEventListener('click', () => { openQuickRx(false); $('quickRxSettings').focus(); });
-$('rxStart').addEventListener('click', () => startRx(rxStartModule));
-$('applyAndStart').addEventListener('click', () => startRx(rxStartModule));
+$('rxStart').addEventListener('click', () => startRx('stream'));
+$('applyAndStart').addEventListener('click', () => startRx('stream'));
 $('rxStop').addEventListener('click', () => command('receiver/stop'));
 $('start').addEventListener('click', () => startRx('receiver'));
 $('stop').addEventListener('click', () => command('modules/receiver/off'));
@@ -1524,8 +1531,6 @@ receiverWorkspace = createReceiverWorkspace({
   onViewChange(view) {
     activeWorkspaceView = view;
     openQuickRx(false);
-    if (['setup', 'tracking', 'navigation', 'osnma', 'pvt'].includes(view)) rxStartModule = 'receiver';
-    else if (['rf', 'journey'].includes(view)) rxStartModule = 'monitoring';
     if (view === 'source' && !sharedTopics.has(selectedSettings)) selectSettings('source');
     if (view === 'setup' && sharedTopics.has(selectedSettings)) selectSettings('receiver');
     requestStatus();
