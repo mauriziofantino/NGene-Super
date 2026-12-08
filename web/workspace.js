@@ -56,7 +56,7 @@ function journeyMarkup() {
     ['receiver', 'GNSS Receiver', 'setup', 'Acquisition, tracking, navigation and PVT.'],
     ['generator', 'Signal Generator', 'generator', 'Synthetic I/Q for file output or shared input.']
   ];
-  return `<header class="workspace-hero"><div><h1>NGene EVO</h1></div></header>
+  return `<header class="workspace-hero"><div><h1>NGene EVO</h1><p>Configure the RX front-end above, then open a workspace. Start streaming opens the shared input. Start each processing module from its own workspace.</p></div></header>
     <div class="module-grid">${areas.map(([id, name, view, text]) => `<section class="card module-card">
       <span class="module-icon module-icon-${id}" aria-hidden="true"></span>
       <h2>${name}</h2><p>${text}</p><p data-module-state="${id}" class="badge">${id === 'generator' ? 'Unavailable in this build' : 'Inactive'}</p>
@@ -317,8 +317,6 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     if (writeHistory && location.hash !== `#${view}` && (changed || location.hash)) history.pushState(null, '', `#${view}`);
     const gnss = ['setup', 'acquisition', 'tracking', 'navigation', 'osnma', 'pvt'].includes(view);
     const monitoring = view === 'rf';
-    document.getElementById('workspaceLayout').classList.toggle('has-rail', gnss || monitoring);
-    document.getElementById('workspaceRail').hidden = !gnss && !monitoring;
     document.getElementById('gnssNavigation').hidden = !gnss;
     document.getElementById('monitorNavigation').hidden = !monitoring;
     if (view === 'acquisition') updateAcquisition();

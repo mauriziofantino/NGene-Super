@@ -92,7 +92,7 @@ const profileParameterHelp = {
 const analysisParameterHelp = {
   "spectrum_enabled": "Allow FFT-based spectral power in this INI profile. Select Spectrum / PSD to run it in the active workspace.",
   "histogram_enabled": "Allow I/Q histogram and statistics in this INI profile. Select their analysis lane to run them.",
-  "fft_mode": "Select floating-point or fixed-point arithmetic and scaling for spectral transforms. It affects numerical precision and worker cost.",
+  "fft_mode": "Select floating-point or fixed-point arithmetic and scaling for spectral transforms. Applies to both full-band and zoom spectra, with different precision and worker cost.",
   "fft_size": "Complex pairs per transform. More points reduce frequency-bin spacing at the same sample rate and increase observation length and work.",
   "window": "Weight each FFT segment before the transform. The choice trades main-lobe width against leakage into nearby bins.",
   "overlap_percent": "Percentage of one FFT segment shared with the next Welch segment. Higher overlap shortens the required burst span.",
@@ -982,6 +982,7 @@ async function changePlotEnabled(event){
   }finally{plotConfigBusy=false;httpBusy=false;syncPlotVisibility();controls();requestStatus();}
 }
 function buildAnalysisForm() {
+  syncZoomControls();
   $('analysisForm').noValidate = true;
   analysisErrors.clear(); analysisTouched.clear(); analysisValidationRequested = false;
   setAnalysisNotice(analysisHelp);
@@ -1024,7 +1025,9 @@ function showView(configuration) {
 $('analysisForm').addEventListener('submit',async event=>{
   event.preventDefault();
   if(!refreshAnalysisErrors(true)){ $(`analysis_${analysisErrors.keys().next().value}`).focus();return; }
-  const body={revision};
+  const body={revision,
+    zoom_factor:Number(savedValues['analysis.zoom_factor'] ?? 1),
+    zoom_offset_hz:Number(savedValues['analysis.zoom_offset_hz'] ?? 0)};
   for (const name of ['spectrum_source','histogram_source']) {
     if (savedValues[analysisProfileKey(name)]) body[name]=savedValues[analysisProfileKey(name)];
   }
@@ -1099,7 +1102,11 @@ function renderAnalysis(a,configRevision=null){
     histogram_i:histogramChanged?a.histogram_i:(analysisSnapshot?.histogram_i||[]),histogram_q:histogramChanged?a.histogram_q:(analysisSnapshot?.histogram_q||[])};
   const unit=a.config.units==='dbfs_hz'?'dBFS/Hz':'dBFS/bin';
   if(spectrumChanged){
-    $('fftBackend').textContent=`${a.config?.fft_mode || 'integer_scaled'} · ${a.backend || 'receiver backend'}`;
+    const mode = a.config?.fft_mode || 'integer_scaled';
+    const backend = mode === 'integer_scaled' ? ' ? ' + (a.backend || 'Q14') : '';
+    const zoomLabel = a.config?.zoom_factor > 1 ? ' ? Zoom ?' + a.config.zoom_factor : '';
+    $('fftBackend').textContent = mode + backend + zoomLabel;
+    if (a.config.zoom_factor > 1) zoomStatus.textContent = 'Passband ' + (0.8 * a.sample_rate_hz / a.config.zoom_factor / 1000).toFixed(2) + ' kHz ? drag to select another band.';
     if(plotEnabled('spectrum')){
     $('spectrumInfo').textContent=`${a.fft_size}-point FFT · Δf ${a.bin_hz.toFixed(2)} Hz · ENBW ${a.enbw_hz.toFixed(2)} Hz · ${a.config.window} · ${a.config.averages} Welch segments · after fixed DC removal`;
     $('spectrumPeak').textContent=`Peak ${displayFrequency(a.peak_hz).toFixed(4)} ${frequencyUnit()} · ${a.peak_dbfs.toFixed(1)} ${unit}`;
@@ -1126,10 +1133,102 @@ function renderAnalysis(a,configRevision=null){
 function historyRows(){return Math.max(32,Math.min(2048,Math.floor(Number($('waterfallRows').value)||128)));}
 function frequencyUnit(){return $('frequencyReference').value==='rf'?'MHz':'kHz';}
 function displayFrequency(bin){const ref=$('frequencyReference').value,hardware=status?.hardware_frequency_hz||Number(savedValues['frontend.center_frequency_hz'])||0,di=status?.digital_if_hz||0;return ref==='rf'?(hardware+bin)/1e6:ref==='signal'?(bin-di)/1000:bin/1000;}
-function frequencyRange(){
-  const fs=analysisSnapshot?.sample_rate_hz||Number(savedValues['frontend.sample_rate_hz'])||100000;
-  return [displayFrequency(-fs/2),displayFrequency(fs/2)];
+function spectrumBand() {
+  const fs = analysisSnapshot?.sample_rate_hz || inputRate();
+  const factor = analysisSnapshot?.config.zoom_factor || 1;
+  const center = factor > 1 ? analysisSnapshot.config.zoom_offset_hz : 0;
+  return {center, span:fs / factor, factor};
 }
+function inputRate() {
+  return status?.actual_sample_rate_hz || Number(savedValues['frontend.sample_rate_hz']) || 100000;
+}
+function frequencyRange() {
+  const {center, span} = spectrumBand();
+  return [displayFrequency(center - span / 2), displayFrequency(center + span / 2)];
+}
+const zoomStatus = $('zoomFftStatus');
+parameterHelp($('zoomCenter'), 'analysis.zoom_offset_hz',
+  'Center relative to the hardware I/Q center in kHz. A positive offset selects higher frequencies.');
+parameterHelp($('zoomFactor'), 'analysis.zoom_factor',
+  'Anti-alias filter decimation. Each factor narrows the span and FFT bin spacing by the same amount, and needs a longer capture.');
+function syncZoomControls() {
+  $('zoomCenter').value = Number(savedValues['analysis.zoom_offset_hz'] || 0) / 1000;
+  $('zoomFactor').value = savedValues['analysis.zoom_factor'] || '1';
+}
+async function applyZoom(center, factor) {
+  if (httpBusy) return;
+  if (!Number.isFinite(center) || (factor > 1 && Math.abs(center) + inputRate() * 0.4 / factor > inputRate() / 2)) {
+    zoomStatus.textContent = 'The Zoom FFT passband must fit inside the input band.';
+    return;
+  }
+  httpBusy = true; controls();
+  try {
+    const current = await api('analysis/config');
+    const result = await api('analysis/config', {revision:current.revision, ...current.analysis,
+      zoom_factor:factor, zoom_offset_hz:factor > 1 ? center : 0});
+    revision = analysisConfigRevision = result.revision;
+    for (const key of ['zoom_factor','zoom_offset_hz']) {
+      savedValues[analysisProfileKey(key)] = values[analysisProfileKey(key)] = String(result.analysis[key]);
+    }
+    syncZoomControls(); resetAnalysis(result.analysis); dirtyState(true);
+    zoomStatus.textContent = factor > 1 ?
+      'Waiting for a Zoom FFT observation. Shaded edges mark the filter transition.' :
+      'Drag across the spectrum to select a band.';
+  } catch (error) {
+    zoomStatus.textContent = error.message;
+  } finally { httpBusy = false; controls(); requestStatus(); }
+}
+$('zoomFftForm').addEventListener('submit', event => {
+  event.preventDefault();
+  if ($('zoomCenter').value !== '') applyZoom(Number($('zoomCenter').value) * 1000, Number($('zoomFactor').value));
+});
+$('resetZoom').addEventListener('click', () => applyZoom(0, 1));
+$('zoomFftArithmetic').addEventListener('click', () => {
+  $('monitorSettings').open = true;
+  $('analysis_fft_mode').focus();
+});
+const spectrumCanvas = $('spectrum');
+const selection = document.createElement('span');
+selection.className = 'zoom-selection'; selection.hidden = true;
+spectrumCanvas.parentElement.append(selection);
+let zoomDrag;
+function plotFraction(event) {
+  const rect = spectrumCanvas.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (event.clientX - rect.left - 52) / (rect.width - 70)));
+}
+spectrumCanvas.addEventListener('pointerdown', event => {
+  if (!analysisSnapshot?.dbfs.length || event.button !== 0 || !event.isPrimary) return;
+  zoomDrag = plotFraction(event);
+  spectrumCanvas.setPointerCapture(event.pointerId);
+});
+spectrumCanvas.addEventListener('pointermove', event => {
+  if (zoomDrag === undefined) return;
+  const rect = spectrumCanvas.getBoundingClientRect();
+  const point = plotFraction(event), width = rect.width - 70;
+  selection.style.left = (spectrumCanvas.offsetLeft + 52 + Math.min(point, zoomDrag) * width) + 'px';
+  selection.style.width = (Math.abs(point - zoomDrag) * width) + 'px';
+  selection.style.top = (spectrumCanvas.offsetTop + 16) + 'px';
+  selection.style.height = (rect.height - 48) + 'px';
+  selection.hidden = false;
+});
+function cancelZoomDrag() { zoomDrag = undefined; selection.hidden = true; }
+spectrumCanvas.addEventListener('pointercancel', cancelZoomDrag);
+spectrumCanvas.addEventListener('lostpointercapture', cancelZoomDrag);
+spectrumCanvas.addEventListener('pointerup', event => {
+  if (zoomDrag === undefined) return;
+  const first = zoomDrag, last = plotFraction(event);
+  cancelZoomDrag();
+  const fraction = Math.abs(last - first);
+  if (fraction < 0.01) return;
+  const {center, span} = spectrumBand(), fs = inputRate();
+  const config = analysisSnapshot.config;
+  const welchSpan = config.fft_size + (config.averages - 1) * Math.floor(config.fft_size * (100 - config.overlap_percent) / 100);
+  const factor = [32,16,8,4,2].find(value => 0.8 * fs / value >= fraction * span &&
+    (welchSpan + 23) * value + 1 <= 262144);
+  if (!factor) { zoomStatus.textContent = 'Select a narrower band or reduce FFT size or Welch segments.'; return; }
+  const limit = fs / 2 - 0.4 * fs / factor;
+  applyZoom(Math.max(-limit, Math.min(limit, center + ((first + last) / 2 - 0.5) * span)), factor);
+});
 function surface(id){
   const canvas=$(id),rect=canvas.getBoundingClientRect(),w=rect.width,h=rect.height;
   if(w<5||h<5)return null;
@@ -1150,7 +1249,15 @@ function drawSpectrum(){
   for(let j=0;j<=4;j++){const y=top+j*(bottom-top)/4;ctx.strokeStyle='#233446';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText((hi-j*(hi-lo)/4).toFixed(0),6,y+4);}
   frequencyAxes(s);if(!a?.dbfs.length){ctx.fillText('Waiting for a complete spectrum burst',left+20,top+35);return;}
   ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();ctx.strokeStyle='#27b6ff';ctx.lineWidth=1.2;ctx.beginPath();
-  a.dbfs.forEach((v,k)=>{const f=displayFrequency((k/a.dbfs.length-0.5)*a.sample_rate_hz),x=left+(f-flo)/(fhi-flo)*(right-left),y=bottom-Math.max(0,Math.min(1,(v-lo)/(hi-lo)))*(bottom-top);if(k)ctx.lineTo(x,y);else ctx.moveTo(x,y);});ctx.stroke();ctx.lineTo(right,bottom);ctx.lineTo(left,bottom);ctx.closePath();const fill=ctx.createLinearGradient(0,top,0,bottom);fill.addColorStop(0,'#2aaaffcc');fill.addColorStop(0.6,'#0062ffbb');fill.addColorStop(1,'#06145800');ctx.fillStyle=fill;ctx.fill();ctx.restore();
+  const {center, span, factor} = spectrumBand();
+  a.dbfs.forEach((v,k)=>{const f=displayFrequency(center+(k/a.dbfs.length-0.5)*span),x=left+(f-flo)/(fhi-flo)*(right-left),y=bottom-Math.max(0,Math.min(1,(v-lo)/(hi-lo)))*(bottom-top);if(k)ctx.lineTo(x,y);else ctx.moveTo(x,y);});ctx.stroke();ctx.lineTo(right,bottom);ctx.lineTo(left,bottom);ctx.closePath();const fill=ctx.createLinearGradient(0,top,0,bottom);fill.addColorStop(0,'#2aaaffcc');fill.addColorStop(0.6,'#0062ffbb');fill.addColorStop(1,'#06145800');ctx.fillStyle=fill;ctx.fill();
+  if (factor > 1) {
+    ctx.fillStyle = '#0c152099';
+    const transition = (right - left) * 0.1;
+    ctx.fillRect(left, top, transition, bottom - top);
+    ctx.fillRect(right - transition, top, transition, bottom - top);
+  }
+  ctx.restore();
 }
 const waterfallBitmap=document.createElement('canvas');
 const waterfallPalette=Array.from({length:256},(_,n)=>{
@@ -1311,12 +1418,11 @@ async function startRx(module) {
     }
   }
   const mask = selectedAnalyses();
-  if (module !== 'receiver') showSelectedAnalyses(mask);
-  const route = module === 'stream' ? 'stream/start/' + mask :
+  if (module === 'monitoring') showSelectedAnalyses(mask);
+  const route = module === 'stream' ? 'stream/start/0' :
     module === 'receiver' ? 'modules/receiver/on' : 'modules/monitoring/' + mask;
   if (await command(route)) {
     openQuickRx(false);
-    if (module === 'monitoring' || module === 'stream' && ['journey','source'].includes(activeWorkspaceView)) showView('rf');
   }
 }
 for (const button of document.querySelectorAll('[data-plot-section]')) {
@@ -1686,6 +1792,22 @@ function addPlotFullscreen() {
     const panel = plot.matches('[data-pvt-map]') ? plot : plot.parentElement;
     if (panel.classList.contains('plot-fullscreen')) continue;
     panel.classList.add('plot-fullscreen');
+    if (plot instanceof HTMLCanvasElement) {
+      const capture = document.createElement('button');
+      capture.type = 'button';
+      capture.className = 'plot-snapshot';
+      capture.textContent = 'PNG';
+      capture.title = 'Save plot as PNG';
+      capture.addEventListener('click', () => plot.toBlob(blob => {
+        if (!blob) return notice('Plot export failed', true);
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = (plot.id || 'ngene-plot') + '-' + Date.now() + '.png';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      }));
+      panel.append(capture);
+    }
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'plot-fullscreen-toggle';

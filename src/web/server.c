@@ -483,6 +483,8 @@ static cJSON *AnalysisConfigJson(const TNgAnalysisConfig *c)
     cJSON_AddBoolToObject(o, "spectrum_enabled", c->spectrumEnabled);
     cJSON_AddBoolToObject(o, "histogram_enabled", c->histogramEnabled);
     Number(o, "fft_size", (double)c->fftSize);
+    Number(o, "zoom_factor", c->zoomFactor);
+    Number(o, "zoom_offset_hz", c->zoomOffsetHz);
     String(o, "fft_mode",
            c->fftMode == NG_SEARCH_FFT_INTEGER_PRECISE  ? "integer_precise"
            : c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled"
@@ -681,6 +683,8 @@ static int ReadAnalysisConfig(cJSON *body, TNgAnalysisConfig *out, TNgError *err
             continue;
         }
         UINT_FIELD("fft_size", fftSize)
+        UINT_FIELD("zoom_factor", zoomFactor)
+        REAL_FIELD("zoom_offset_hz", zoomOffsetHz)
         UINT_FIELD("overlap_percent", overlapPercent)
         UINT_FIELD("averages", averages)
         UINT_FIELD("histogram_pairs", histogramPairs)

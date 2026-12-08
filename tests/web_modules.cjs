@@ -209,10 +209,21 @@ histogram_update_hz=12
     assert.deepEqual(writes, [], 'Navigation and an inactive configuration draft issue no commands');
     assert.equal((await status()).processed_samples, '0');
     assert.equal(await page.locator('#rxStart').textContent(), 'Apply & start streaming');
+    await navigate('journey');
     await page.locator('#rxStart').click();
     await until(async () => /idle_timeout_ms=4500/.test((await get('config')).ini), 'apply settings before start');
+    const sourceOnly = await wait(s => s.state === 'running' && BigInt(s.processed_samples) > 0n, 'stream without modules');
+    assert(!sourceOnly.receiver_requested && !sourceOnly.monitor_requested);
+    assert(await page.locator('#journeyView').isVisible(), 'Start streaming keeps Home open');
+    assert.equal(count(sourceOnly, 'sequence_id'), 0n);
+    await navigate('rf');
+    await page.locator('#observationView [data-module-action="monitoring"]').click();
+    await navigate('setup');
+    await page.locator('#start').click();
+    await navigate('rf');
     const combined = await wait(s => s.receiver_active && s.monitor_active_mask === 7 &&
-      s.tracking?.some(channel => channel.active && BigInt(channel.integrations) > 0n), 'integrated start and GPS tracking');
+      s.tracking?.some(channel => channel.active && BigInt(channel.integrations) > 0n), 'independent modules and GPS tracking');
+    assert.equal(combined.run_id, sourceOnly.run_id);
     assert(await page.locator('#scalogramBody').isVisible(), 'Integrated start opens the 2D scalogram');
     await until(() => new Set(waves).size >= 2, 'live scalogram frames with tracking active');
     await navigate('setup');
@@ -239,6 +250,39 @@ histogram_update_hz=12
     const monitoring = await wait(s => s.monitor_active_mask === 1 && count(s,'sequence_id') > 0n, 'PSD only');
     noGnss(monitoring);
     assert(await page.locator('#spectrumBody').isVisible(), 'Stored legacy PSD flag does not hide monitoring plots');
+    await page.locator('#zoomCenter').fill('50');
+    await page.locator('#zoomFactor').selectOption('4');
+    await page.locator('#zoomFftForm button[type=submit]').click();
+    await until(async () => /Passband/.test(await page.locator('#zoomFftStatus').textContent()), 'numeric zoom FFT');
+    assert.equal((await get('analysis/config')).analysis.zoom_offset_hz, 50000);
+    await page.locator('#zoomFftArithmetic').click();
+    for (const mode of ['integer_precise', 'float', 'integer_scaled']) {
+      await page.locator('#analysis_fft_mode').selectOption(mode);
+      await page.locator('#applyAnalysis').click();
+      await until(async () => {
+        const config = (await get('analysis/config')).analysis;
+        return config.fft_mode === mode && config.zoom_factor === 4 && config.zoom_offset_hz === 50000 &&
+          (await page.locator('#fftBackend').textContent()).startsWith(mode);
+      }, 'live zoom with ' + mode);
+    }
+    await page.locator('#monitorSettings > summary').click();
+    await page.locator('#spectrum').scrollIntoViewIfNeeded();
+    const spectrumBox = await page.locator('#spectrum').boundingBox();
+    await page.mouse.move(spectrumBox.x + spectrumBox.width * 0.45, spectrumBox.y + 70);
+    await page.mouse.down();
+    await page.mouse.move(spectrumBox.x + spectrumBox.width * 0.55, spectrumBox.y + 70, {steps:4});
+    await page.mouse.up();
+    await until(async () => (await get('analysis/config')).analysis.zoom_factor > 4, 'mouse-selected zoom FFT');
+    const pngButton = page.locator('#spectrumWrap .plot-snapshot');
+    const [normalDownload] = await Promise.all([page.waitForEvent('download'), pngButton.click()]);
+    assert.equal(fs.readFileSync(await normalDownload.path()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    await page.locator('#spectrumWrap .plot-fullscreen-toggle').click();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#spectrumWrap .plot-snapshot').click()]);
+    assert.match(download.suggestedFilename(), /^spectrum-.*\.png$/);
+    assert.equal(await download.failure(), null);
+    await page.locator('#spectrumWrap .plot-fullscreen-toggle').click();
+    await page.locator('#resetZoom').click();
+    await until(async () => (await get('analysis/config')).analysis.zoom_factor === 1, 'full-band reset');
     assert(!await page.locator('#quickRxPanel').isVisible());
     assert.equal(count(monitoring,'histogram_sequence'), 0n);
     await navigate('journey');

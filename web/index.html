@@ -35,11 +35,11 @@
     <div class="workspace"><main id="receiverWorkspace" tabindex="-1">
       <section id="rxSession" class="session card" aria-labelledby="receiverSessionTitle">
         <div class="source-bar">
-          <div><h2 id="receiverSessionTitle">Shared RX</h2><p id="streamDescription" class="muted">Connecting…</p></div>
+          <div><h2 id="receiverSessionTitle">RX front-end</h2><p id="streamDescription" class="muted">Connecting…</p></div>
           <div class="controls"><span id="runState" class="state">Stopped</span><span id="revision" class="muted"></span>
             <button type="button" id="rxStart" class="primary" disabled>Start streaming</button>
             <button type="button" id="rxStop" disabled title="Stop shared RX, monitoring, GNSS and recording">Stop streaming</button>
-            <button type="button" id="quickRxSettings" aria-controls="quickRxPanel" aria-expanded="false">RX settings</button>
+            <button type="button" id="quickRxSettings" aria-controls="quickRxPanel" aria-expanded="false">Configure RX front-end</button>
             <button id="recordStart" class="record-button" type="button"><span class="rec-dot" aria-hidden="true"></span> Start recording</button>
             <button id="recordStop" class="secondary" type="button">Stop recording</button>
             <span id="sharedRecording" class="badge">Recording off</span>
@@ -61,14 +61,14 @@
 <section id="quickRxPanel" class="quick-rx-panel" aria-label="RX settings" hidden>
   <div class="quick-rx-toolbar">
     <button type="button" id="closeQuickRx">Close settings</button>
-    <button type="button" id="showRxSettings" data-view="source" aria-controls="sourceView">Open full RX settings</button>
+    <button type="button" id="showRxSettings" data-view="source" aria-controls="sourceView">Full RX settings</button>
   </div>
   <div id="quickRxForm"></div>
 </section>
 <div id="journeyView" class="hidden" data-workspace-view="journey" role="region" aria-label="Home"><div id="homeModules"></div><section class="metrics" aria-label="Live counters"><article class="metric card"><span>PROCESSED I/Q PAIRS</span><strong id="processed">0</strong><small id="windows">0 common windows</small></article><article class="metric card"><span>INPUT DELIVERY RATE</span><strong id="rate">—</strong><small id="elapsed">Elapsed 00:00</small></article><article class="metric card"><span>I/Q WRITTEN</span><strong id="written">0 B</strong><small id="recordState">Recording off</small></article><article class="metric card"><span>KNOWN INPUT LOSSES</span><strong id="dropped">0</strong><small id="gaps">0 gap events</small></article></section></div>
-<div id="workspaceLayout" class="workspace-layout">
-<aside id="workspaceRail" class="workspace-rail" hidden aria-label="Workspace sections">
-<nav id="gnssNavigation" class="workspace-nav gnss-navigation" hidden aria-label="GNSS receiver views">
+
+
+<nav id="gnssNavigation" class="workspace-nav workspace-section-nav gnss-navigation" hidden aria-label="GNSS receiver views">
       <button type="button" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false">Configuration</button>
       <button type="button" class="workspace-nav-item" data-view="acquisition" aria-controls="acquisitionView" aria-pressed="false">Acquisition</button>
       <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-name">Channels &amp; tracking</span></button>
@@ -80,14 +80,13 @@
   <button id="stop" type="button">Stop receiver</button>
 </div>
 </nav>
-<nav id="monitorNavigation" class="workspace-nav" hidden aria-label="Signal Monitoring views">
+<nav id="monitorNavigation" class="workspace-nav workspace-section-nav" hidden aria-label="Signal Monitoring views">
   <button type="button" class="quiet" data-plot-section="spectrumPanel">Spectrum &amp; waterfall</button>
   <button type="button" class="quiet" data-plot-section="waveletTitle">Scalogram</button>
   <button type="button" class="quiet" data-plot-section="histogramPanel">I/Q histograms</button>
   <button type="button" class="quiet" data-open-settings="analysis">Analysis settings</button>
   <button type="button" class="quiet" data-open-settings="display">Display settings</button>
 </nav>
-</aside>
 <div class="workspace-content">
 <div id="generatorView" class="hidden" data-workspace-view="generator" role="region" aria-labelledby="generatorTitle">
   <section class="card module-card"><h1 id="generatorTitle">Signal Generator</h1>
@@ -154,7 +153,7 @@
   <label><input type="checkbox" id="showHistogram" checked> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div>
 <section id="spectrumPanel" class="card spectrum-card" aria-labelledby="plotsTitle">
 <div class="panel-heading"><div><span class="eyebrow">FREQUENCY DOMAIN</span><h2 id="plotsTitle">Spectrum &amp; waterfall</h2></div><div class="plot-controls"><span id="fftBackend" class="badge">Integer FFT</span><label>Refresh <select id="refresh"><option value="33">30 Hz</option><option value="50">20 Hz</option><option value="100">10 Hz</option><option value="250" selected>4 Hz</option><option value="500">2 Hz</option><option value="1000">1 Hz</option></select></label><button type="button" data-open-settings="analysis" class="quiet">Spectrum settings</button><button id="pausePlot" class="quiet">Pause plots</button></div></div>
-<p id="plotNotice" class="plot-disabled error hidden" role="alert"></p>
+<form id="zoomFftForm" class="zoom-fft-tools"><strong>Zoom FFT</strong><label>Center offset (kHz) <input id="zoomCenter" type="number" step="any" value="0"></label><label>Decimation <select id="zoomFactor"><option value="1">Off</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option></select></label><button type="submit">Apply zoom</button><button type="button" id="zoomFftArithmetic">FFT arithmetic</button><button type="button" id="resetZoom">Full band</button><small id="zoomFftStatus" role="status">Drag across the spectrum to select a band.</small></form><p id="plotNotice" class="plot-disabled error hidden" role="alert"></p>
 <section class="plot-section" aria-labelledby="spectrumTitle"><div class="panel-heading plot-heading"><h2 id="spectrumTitle">Signal spectrum</h2><label class="plot-toggle"><input type="checkbox" id="showSpectrum" checked aria-controls="spectrumBody" aria-label="Show spectrum"><span>Show</span></label></div>
 <p id="spectrumDisabled" class="plot-disabled muted hidden">Spectrum disabled.</p><div id="spectrumBody">
 <div id="spectrumWrap" class="plot-wrap spectrum-wrap"><canvas id="spectrum" aria-label="Integer FFT signal power spectrum in dBFS per FFT bin"></canvas></div>
@@ -192,7 +191,7 @@
 <section class="card"><div class="panel-heading"><h2>Input integrity</h2><span class="badge">Common SDR diagnostics</span></div><p id="ingressStatus" class="muted">Ingress counters unavailable while stopped.</p><p id="deviceIntegrity" class="muted">Device continuity: unsupported / not yet measured. Hardware-only loss is not inferred from software counters.</p></section>
 <section class="card event-card"><div class="panel-heading"><h2>Browser event log</h2><button id="clearLog" class="quiet">Clear</button></div><ol id="events" aria-live="polite"></ol></section>
 </div>
-</div></div>
+</div>
 <footer class="workspace-footer"><span>NGene &#183; Software defined GNSS receiver</span><span id="version"></span><span>Live data and module availability follow the connected receiver.</span></footer>
 </main></div></div></div>
 <dialog id="deleteFileDialog" aria-labelledby="deleteFileTitle">

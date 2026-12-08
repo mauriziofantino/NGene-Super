@@ -36,6 +36,10 @@ typedef struct {
     int histogramEnabled;
     /** Discrete complex FFT length; analysis accepts 256 through 16384 powers of two. */
     size_t fftSize;
+    /** Zoom center relative to the complex input center, in Hz. */
+    double zoomOffsetHz;
+    /** Decimation power of two, 1 (full band) through 32. */
+    unsigned zoomFactor;
     TNgSearchFftMode fftMode; /**< Spectrum arithmetic; independent of FFT length. */
     /** Window applied before each integer FFT. */
     TNgWindow window;
@@ -210,6 +214,9 @@ void NgAnalysisDefaults(TNgAnalysisConfig *config);
  * @return NG_OK for supported settings; NG_ERROR otherwise.
  */
 int NgAnalysisValidate(const TNgAnalysisConfig *config, TNgError *error);
+
+/** @brief Check that the selected usable Zoom FFT band fits the complex input rate in Hz. */
+int NgAnalysisValidateBand(const TNgAnalysisConfig *config, uint32_t rateHz, TNgError *error);
 /**
  * @brief Create the bounded diagnostic worker and its private workspaces.
  *

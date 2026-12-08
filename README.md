@@ -100,18 +100,17 @@ host and toolchain. RF hardware validation is separate.
 
 Open **http://127.0.0.1:8080** in a browser.
 
-1. Select **RX settings** in the shared RX bar and choose an SDR or
+1. Select **Configure RX front-end** in the RX header and choose an SDR or
    **Recorded I/Q**. Set the sample rate, hardware tuning and signal frequency.
-   A valid replay sidecar imports the stored stream parameters.
+   Use **Calibrate gains** there on supported front-ends, or import replay parameters from a valid sidecar.
 2. Review **GNSS Receiver** and the **Recording** settings as needed, then select
    **Apply & save full profile** while the shared input is idle.
-3. On **Home**, open or activate **Signal Monitoring** or **GNSS Receiver**.
+3. **Start streaming** opens the input and keeps the current page. On **Home**, open **Signal Monitoring** or **GNSS Receiver** and start the desired module.
    In **Signal Monitoring**, choose the calculations under **Analyses to run**.
-   Use the plot switches to control display. **Signal Generator** is unavailable
+   Drag a band on the spectrum or set the center and decimation under **Zoom FFT**. Use **PNG** to export a plot, including from fullscreen. **Signal Generator** is unavailable
    in this build.
 4. Use **Start recording** in the shared input bar to save samples, including
-   when both processing modules are inactive. Turn off the modules and stop
-   recording before changing the source. **Exit service** closes the application.
+   when both processing modules are inactive. Use **Stop streaming** before changing the source. **Exit service** closes the application.
 
 Recording and replay paths refer to the computer running NGene. **Transfer** downloads a
 closed file to the browser's computer; retain its metadata and index for later analysis.

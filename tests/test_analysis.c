@@ -309,6 +309,46 @@ static void FixedDcHistograms(void)
     }
 }
 
+/** @brief Verify complex offset, resolution, amplitude and anti-alias filtering end to end. */
+static void ZoomCapture(void)
+{
+    const double twoPi = 6.283185307179586;
+    TNgAnalysisConfig config;
+    TNgError error = {{0}};
+    TNgAnalysis *analysis;
+    TNgIqView input = {data, {0}, NG_FORMAT_CI8};
+    NgAnalysisDefaults(&config);
+    config.fftSize = 512;
+    config.averages = 1;
+    config.histogramEnabled = 0;
+    config.zoomFactor = 8;
+    config.zoomOffsetHz = -4096;
+    config.window = NG_WINDOW_RECT;
+    for (size_t sampleIndex = 0; sampleIndex < 8192; ++sampleIndex) {
+        const double wanted = twoPi * -3584 * (double)sampleIndex / 65536;
+        const double blocker = twoPi * 5120 * (double)sampleIndex / 65536;
+        data[sampleIndex].i = (int8_t)lround(32 * cos(wanted) + 80 * cos(blocker));
+        data[sampleIndex].q = (int8_t)lround(32 * sin(wanted) + 80 * sin(blocker));
+    }
+    input.meta.count = 8192;
+    const TNgSearchFftMode modes[] = {NG_SEARCH_FFT_FLOAT, NG_SEARCH_FFT_INTEGER_PRECISE,
+                                      NG_SEARCH_FFT_INTEGER_SCALED};
+    for (size_t modeIndex = 0; modeIndex < sizeof(modes) / sizeof(modes[0]); ++modeIndex) {
+        config.fftMode = modes[modeIndex];
+        CHECK(NgAnalysisCreate(65536, &config, &analysis, &error) == NG_OK);
+        NgAnalysisInterest(analysis, 1, NgMonotonicSeconds() + 2);
+        Submit(analysis, &input, 0);
+        WaitResult(analysis, 1);
+        CHECK(snapshot.config.fftMode == modes[modeIndex]);
+        CHECK(snapshot.observedPairs == (512 - 1) * 8 + 193);
+        CHECK(fabs(snapshot.binHz - 16) < 0.001);
+        CHECK(fabs(snapshot.peakHz + 3584) < 0.001);
+        CHECK(fabs(snapshot.peakDbfs + 12.04) < 0.15);
+        CHECK(snapshot.spectrumDbfs[256 + 1024 / 16] < -55);
+        NgAnalysisDestroy(analysis);
+    }
+}
+
 /**
  * @brief Run the C contract test executable.
  *
@@ -320,6 +360,7 @@ static void FixedDcHistograms(void)
  */
 int main(void)
 {
+    ZoomCapture();
     TNgAnalysisConfig c;
     TNgAnalysis *a;
     TNgError e = {{0}};

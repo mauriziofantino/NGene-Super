@@ -527,6 +527,8 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     BOOL_KEY("analysis.spectrum_enabled", analysis.spectrumEnabled)
     BOOL_KEY("analysis.histogram_enabled", analysis.histogramEnabled)
     SIZE_KEY("analysis.fft_size", analysis.fftSize)
+    UINT_KEY("analysis.zoom_factor", analysis.zoomFactor)
+    REAL_KEY("analysis.zoom_offset_hz", analysis.zoomOffsetHz)
     UINT_KEY("analysis.overlap_percent", analysis.overlapPercent)
     UINT_KEY("analysis.averages", analysis.averages)
     REAL_KEY("analysis.update_hz", analysis.updateHz)
@@ -717,7 +719,8 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
     if (config->replaySpectrumInverted != 0 && config->replaySpectrumInverted != 1) {
         return NgFail(error, "Invalid replay spectrum convention");
     }
-    if (NgAnalysisValidate(&config->analysis, error) != NG_OK) {
+    if (NgAnalysisValidate(&config->analysis, error) != NG_OK ||
+        NgAnalysisValidateBand(&config->analysis, config->sampleRateHz, error) != NG_OK) {
         return NG_ERROR;
     }
     if (NgAcquisitionValidateBeidou(&config->beidouAcquisition, error) != NG_OK) {
@@ -1024,6 +1027,8 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
             (config->analysis.density) != 0 ? "dbfs_hz" : "dbfs_bin",
             NgTemporalName(config->analysis.temporal), config->analysis.temporalFrames,
             config->analysis.smoothingAlpha);
+    fprintf(output, "zoom_factor=%u\nzoom_offset_hz=%.17g\n", config->analysis.zoomFactor,
+            config->analysis.zoomOffsetHz);
     return (ferror(output)) != 0 ? NgFail(error, "Config write failed") : NG_OK;
 }
 

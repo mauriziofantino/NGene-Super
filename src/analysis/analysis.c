@@ -13,6 +13,7 @@
  * sample continuity and navigation processing to the receiver.
  */
 #include "ngene/analysis.h"
+#include "analysis/zoom_fft.h"
 #include "ngene/dsp/fft.h"
 #include "ngene/dsp/sample_ops.h"
 #include "platform/platform.h"
@@ -120,6 +121,9 @@ struct TNgAnalysis {
     TNgFftPlan *plan;
     TNgSearchFft *searchPlan; /**< Worker-private float/int32 alternative FFT. */
     size_t searchPlanSize;
+    /** Worker-only modulated FIR and retained complex output. */
+    TNgZoomFft zoom;
+    TNgComplex zoomOutput[NG_ANALYSIS_PAIRS / 2];
     /** Lazy, worker-owned FFT plan and cached Morlet spectra. */
     TNgSearchFft *waveletPlan;
     TNgComplex (*waveletKernels)[NG_WAVELET_PAIRS];
@@ -196,6 +200,7 @@ void NgAnalysisDefaults(TNgAnalysisConfig *config)
     config->spectrumEnabled = 1;
     config->histogramEnabled = 1;
     config->fftSize = NG_DEFAULT_SPECTRUM_FFT_SIZE;
+    config->zoomFactor = 1;
     config->fftMode = NG_SEARCH_FFT_INTEGER_SCALED;
     config->window = NG_WINDOW_HANN;
     config->overlapPercent = NG_DEFAULT_OVERLAP_PERCENT;
@@ -206,6 +211,17 @@ void NgAnalysisDefaults(TNgAnalysisConfig *config)
     config->smoothingAlpha = NG_DEFAULT_SMOOTHING_ALPHA;
     config->histogramPairs = NG_DEFAULT_HISTOGRAM_PAIRS;
     config->histogramBins = NG_DEFAULT_HISTOGRAM_BINS;
+}
+
+/** @brief Contiguous native pairs for the selected Welch and decimation settings. */
+static size_t SpectrumInputPairs(const TNgAnalysisConfig *config)
+{
+    const size_t span =
+        config->fftSize +
+        (config->averages - 1) * (config->fftSize * (100 - config->overlapPercent) / 100);
+    return config->zoomFactor == 1
+               ? span
+               : (span - 1) * config->zoomFactor + NG_ZOOM_TAPS(config->zoomFactor);
 }
 
 /**
@@ -251,11 +267,25 @@ int NgAnalysisValidate(const TNgAnalysisConfig *config, TNgError *error)
                       "rates 0.1..30 Hz, temporal frames 1..16, alpha (0,1], histogram "
                       "1024..262144 pairs and 16/32/64/128/256 bins");
     }
-    if (config->fftSize +
-            (config->averages - 1) * (config->fftSize * (100 - config->overlapPercent) / 100) >
-        NG_ANALYSIS_PAIRS) {
+    if (!isfinite(config->zoomOffsetHz) || config->zoomFactor < 1 ||
+        config->zoomFactor > NG_ZOOM_MAX_FACTOR ||
+        (config->zoomFactor & (config->zoomFactor - 1u)) != 0) {
         return NgFail(error,
-                      "Welch burst exceeds 262144 pairs: reduce segments or increase overlap");
+                      "Zoom FFT requires a finite offset and a supported power-of-two decimation");
+    }
+    if (SpectrumInputPairs(config) > NG_ANALYSIS_PAIRS) {
+        return NgFail(
+            error,
+            "Spectrum burst exceeds 262144 input pairs: reduce FFT size, Welch segments or zoom decimation");
+    }
+    return NG_OK;
+}
+
+int NgAnalysisValidateBand(const TNgAnalysisConfig *config, uint32_t rateHz, TNgError *error)
+{
+    if (config->zoomFactor > 1 &&
+        fabs(config->zoomOffsetHz) + 0.4 * rateHz / config->zoomFactor > 0.5 * rateHz) {
+        return NgFail(error, "Zoom FFT passband must fit inside the complex input band");
     }
     return NG_OK;
 }
@@ -277,9 +307,10 @@ static size_t Required(const TNgAnalysisConfig *c, int kind)
     if (kind == 2) {
         return NG_WAVELET_PAIRS;
     }
-    return (kind) != 0
-               ? c->histogramPairs
-               : c->fftSize + (c->averages - 1) * (c->fftSize * (100 - c->overlapPercent) / 100);
+    if (kind == 1) {
+        return c->histogramPairs;
+    }
+    return SpectrumInputPairs(c);
 }
 
 /**
@@ -485,6 +516,11 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
 {
     const TNgAnalysisConfig *c = &b->config;
     size_t n = c->fftSize;
+    const unsigned zoomFactor = b->kind == 0 ? c->zoomFactor : 1;
+    const double spectrumRate = (double)a->sampleRate / zoomFactor;
+    const TNgSearchFftMode fftMode = c->fftMode;
+    const int zoomed = zoomFactor > 1;
+    const int scaled = fftMode == NG_SEARCH_FFT_INTEGER_SCALED;
     size_t k;
     size_t j;
     unsigned f;
@@ -608,11 +644,10 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
         s->histogramSeconds = NgMonotonicSeconds();
     }
     if (b->kind == 0) {
-        if (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED && a->plan == NULL &&
-            NgFftCreate(16384, &a->plan, &error) != NG_OK) {
+        if (scaled && a->plan == NULL && NgFftCreate(16384, &a->plan, &error) != NG_OK) {
             return 0;
         }
-        if (c->fftMode != NG_SEARCH_FFT_INTEGER_SCALED && a->searchPlanSize != n) {
+        if (!scaled && a->searchPlanSize != n) {
             NgSearchFftDestroy(a->searchPlan);
             a->searchPlan = NULL;
             a->searchPlanSize = 0;
@@ -623,13 +658,15 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
         }
         /* Offset subtraction can extend beyond the ADC range. Keep every FFT
          * component inside its Q14 contract, then restore power normalization. */
-        for (k = 0; k < 2 * b->count; ++k) {
-            if (k % 2048 == 0 && BurstCurrent(a, b) == 0) {
-                return 0;
-            }
-            if (a->centered[k] < -adcLimit || a->centered[k] > adcLimit) {
-                fftAttenuated = 1;
-                break;
+        if (!zoomed) {
+            for (k = 0; k < 2 * b->count; ++k) {
+                if (k % 2048 == 0 && BurstCurrent(a, b) == 0) {
+                    return 0;
+                }
+                if (a->centered[k] < -adcLimit || a->centered[k] > adcLimit) {
+                    fftAttenuated = 1;
+                    break;
+                }
             }
         }
         /* Window/twiddle initialization is outside the FFT sample arithmetic.
@@ -662,15 +699,51 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             a->cachedSize = n;
             a->cachedWindow = c->window;
         }
+        float zoomQ14Gain = 1;
+        if (zoomed) {
+            float peakComponent = 0;
+            NgZoomPrepare(&a->zoom, a->sampleRate, c->zoomOffsetHz, zoomFactor);
+            const size_t retained = (b->count - NG_ZOOM_TAPS(zoomFactor)) / zoomFactor + 1;
+            double phaseI = 1, phaseQ = 0;
+            for (size_t sampleIndex = 0; sampleIndex < retained; ++sampleIndex) {
+                if (sampleIndex % 128 == 0 && !BurstCurrent(a, b)) {
+                    return 0;
+                }
+                a->zoomOutput[sampleIndex] = NgZoomSample(
+                    &a->zoom, a->centered + 2 * sampleIndex * zoomFactor, phaseI, phaseQ);
+                if (scaled) {
+                    const TNgComplex sample = a->zoomOutput[sampleIndex];
+                    const float inPhase = fabsf(sample.i), quadrature = fabsf(sample.q);
+                    if (inPhase > peakComponent) {
+                        peakComponent = inPhase;
+                    }
+                    if (quadrature > peakComponent) {
+                        peakComponent = quadrature;
+                    }
+                }
+                double nextI = phaseI * a->zoom.stepI - phaseQ * a->zoom.stepQ;
+                phaseQ = phaseQ * a->zoom.stepI + phaseI * a->zoom.stepQ;
+                phaseI = nextI;
+            }
+            if (scaled && peakComponent > 0) {
+                zoomQ14Gain = 16384.0f / fmaxf(peakComponent, 1.0f / 32768.0f);
+            }
+        }
         gain = a->cachedGain;
-        memset(a->power, 0, n * sizeof(a->power[0]));
-        memset(a->alternatePower, 0, n * sizeof(a->alternatePower[0]));
+        if (scaled) {
+            memset(a->power, 0, n * sizeof(a->power[0]));
+        } else {
+            memset(a->alternatePower, 0, n * sizeof(a->alternatePower[0]));
+        }
         for (f = 0; f < c->averages; ++f) {
             size_t offset = f * (n * (100 - c->overlapPercent) / 100);
             if (BurstCurrent(a, b) == 0) {
                 return 0;
             }
-            if (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED) {
+            if (scaled && zoomed) {
+                NgZoomWindowQ14(a->input, a->zoomOutput + offset, a->window, n,
+                                zoomQ14Gain / 32768.0f);
+            } else if (scaled) {
                 for (k = 0; k < n; ++k) {
                     int iValue, qValue;
                     iValue = a->centered[2 * (offset + k)];
@@ -700,7 +773,7 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             if (BurstCurrent(a, b) == 0) {
                 return 0;
             }
-            if (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED) {
+            if (scaled) {
                 if (NgFftExecute(a->plan, n, a->input, a->output, &error) != NG_OK) {
                     return 0;
                 }
@@ -709,20 +782,29 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
                 /* Preserve the centered/windowed input before int16 narrowing. */
                 double scale = (double)fftScale * (b->format == NG_FORMAT_CI16 ? 0.5 : 1.0) *
                                (fftAttenuated ? 0.5 : 1.0) / 32768.0;
-                for (k = 0; k < n; ++k) {
-                    a->alternateInput[k].i =
-                        (float)((double)a->centered[2 * (offset + k)] * scale * a->window[k]);
-                    a->alternateInput[k].q =
-                        (float)((double)a->centered[2 * (offset + k) + 1] * scale * a->window[k]);
+                if (zoomed) {
+                    NgZoomWindow(a->alternateInput, a->zoomOutput + offset, a->window, n,
+                                 1.0f / 32768.0f);
+                } else {
+                    for (k = 0; k < n; ++k) {
+                        a->alternateInput[k].i =
+                            (float)((double)a->centered[2 * (offset + k)] * scale * a->window[k]);
+                        a->alternateInput[k].q = (float)((double)a->centered[2 * (offset + k) + 1] *
+                                                         scale * a->window[k]);
+                    }
                 }
-                NgSearchFftExecuteMode(a->searchPlan, a->alternateInput, 0, c->fftMode);
-                for (k = 0; k < n; ++k) {
-                    double i = a->alternateInput[k].i, q = a->alternateInput[k].q;
-                    a->alternatePower[k] += (i * i + q * q) / ((double)n * (double)n);
+                NgSearchFftExecuteMode(a->searchPlan, a->alternateInput, 0, fftMode);
+                if (zoomed) {
+                    NgSearchAccumulatePower(a->alternatePower, a->alternateInput, n);
+                } else {
+                    for (k = 0; k < n; ++k) {
+                        double i = a->alternateInput[k].i, q = a->alternateInput[k].q;
+                        a->alternatePower[k] += (i * i + q * q) / ((double)n * (double)n);
+                    }
                 }
             }
         }
-        s->enbwHz = (double)a->sampleRate * a->cachedEnergy / ((double)n * (double)n * gain * gain);
+        s->enbwHz = spectrumRate * a->cachedEnergy / ((double)n * (double)n * gain * gain);
         if (a->temporalRevision != b->revision || a->temporalEpoch != b->epoch ||
             a->temporalContinuity != b->continuity) {
             a->temporalCount = a->temporalIndex = 0;
@@ -730,13 +812,25 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             a->temporalEpoch = b->epoch;
             a->temporalContinuity = b->continuity;
         }
+        /* Q14 butterflies already divide by N. Float and precise return unscaled bins.
+         * Undo the zoom input gain in power and retain the same ADC full-scale reference. */
+        const double zoomFullScale = scaled ? (double)zoomQ14Gain * adcLimit : (double)n * adcLimit;
+        const double normalization = (double)c->averages * gain * gain;
+        double zoomPowerScale = zoomed ? 1.0 / (normalization * zoomFullScale * zoomFullScale) : 0;
+        if (zoomed && c->density != 0) {
+            zoomPowerScale /= s->enbwHz;
+        }
         for (k = 0; k < n; ++k) {
-            double value = (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED ? (double)a->power[k]
-                                                                       : a->alternatePower[k]) *
-                           (fftAttenuated ? 4.0 : 1.0) /
-                           ((double)c->averages * 16384 * 16384 * gain * gain);
-            if (c->density != 0) {
-                value /= s->enbwHz;
+            const double power = scaled ? (double)a->power[k] : a->alternatePower[k];
+            double value;
+            if (zoomed) {
+                value = power * zoomPowerScale;
+            } else {
+                value = power * (fftAttenuated ? 4.0 : 1.0) /
+                        ((double)c->averages * 16384 * 16384 * gain * gain);
+                if (c->density != 0) {
+                    value /= s->enbwHz;
+                }
             }
             if (c->temporal == NG_TEMPORAL_MEAN) {
                 a->history[a->temporalIndex][k] = value;
@@ -756,7 +850,8 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
         }
         a->temporalIndex = (a->temporalIndex + 1) % c->temporalFrames;
         s->spectrumBins = n < NG_ANALYSIS_BINS ? n : NG_ANALYSIS_BINS;
-        s->binHz = (double)a->sampleRate / (double)n;
+        s->binHz = spectrumRate / (double)n;
+        s->peakHz = zoomFactor > 1 ? c->zoomOffsetHz : 0;
         s->peakDbfs = -200;
         for (k = 0; k < s->spectrumBins; ++k) {
             double peak = 0;
@@ -775,7 +870,8 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             s->spectrumDbfs[k] = floor(s->spectrumDbfs[k] * 1000 + 0.5) / 1000;
             if (s->spectrumDbfs[k] > s->peakDbfs) {
                 s->peakDbfs = s->spectrumDbfs[k];
-                s->peakHz = ((double)peakIndex - (double)n / 2) * s->binHz;
+                s->peakHz = ((double)peakIndex - (double)n / 2) * s->binHz +
+                            (zoomFactor > 1 ? c->zoomOffsetHz : 0);
             }
         }
     }
@@ -930,7 +1026,8 @@ int NgAnalysisCreate(uint32_t sampleRate, const TNgAnalysisConfig *config, TNgAn
                      TNgError *error)
 {
     TNgAnalysis *a;
-    if (out == NULL || sampleRate == 0 || NgAnalysisValidate(config, error) != NG_OK) {
+    if (out == NULL || sampleRate == 0 || NgAnalysisValidate(config, error) != NG_OK ||
+        NgAnalysisValidateBand(config, sampleRate, error) != NG_OK) {
         return NG_ERROR;
     }
     *out = NULL;

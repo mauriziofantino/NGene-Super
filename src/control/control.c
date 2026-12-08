@@ -44,6 +44,8 @@ struct TNgControl {
     int busy;
     /** Pending lifecycle command protected by mutex. */
     TNgCommand pending;
+    /** Explicit source-only stream remains open until stopped or EOF. */
+    int holdInput;
     /** Copied validated configuration; owned by this instance. */
     TNgConfig config;
     /** Startup configuration frozen for the active run. */
@@ -596,7 +598,8 @@ static int ChannelWork(void *context, const TNgIqView *view, TNgError *error)
         if (c->status.state == NG_RUNNING) {
             NgAtomicSet(&c->receiverRequested, 0);
             CommandResult(c, 0, error->message);
-            if (!c->status.monitorActiveMask && c->status.recordingState == NG_REC_OFF) {
+            if (!c->holdInput && !c->status.monitorActiveMask &&
+                c->status.recordingState == NG_REC_OFF) {
                 c->status.state = NG_STOPPING;
                 c->busy = 1;
                 NgMutexUnlock(&c->mutex);
@@ -785,8 +788,8 @@ static void ApplyMonitorLanes(TNgControl *c)
 /** Determine source demand with the control lock held. */
 static int InputNeeded(const TNgControl *c)
 {
-    return !c->status.modular || c->status.receiverActive || c->status.monitorActiveMask ||
-           c->status.recordingState != NG_REC_OFF;
+    return c->holdInput || !c->status.modular || c->status.receiverActive ||
+           c->status.monitorActiveMask || c->status.recordingState != NG_REC_OFF;
 }
 
 /** Start source closure only after the last consumer has released it. */
@@ -1118,9 +1121,12 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
             NgMutexUnlock(&control->mutex);
             return NgFail(error, "Choose a replay file before starting the source");
         }
+        if (start) {
+            control->holdInput = command == NG_CMD_STREAM_MASK_0;
+        }
         if (stream && stopped) {
             control->status.modular = 1;
-            control->status.receiverRequested = 1;
+            control->status.receiverRequested = command != NG_CMD_STREAM_MASK_0;
             control->status.monitorMask = (unsigned)(command - NG_CMD_STREAM_MASK_0);
             control->status.monitorRequested = control->status.monitorMask != 0;
             valid = 1;
@@ -1425,6 +1431,13 @@ int NgControlAnalysisConfigure(TNgControl *control, const TNgAnalysisConfig *con
         control->status.state == NG_STARTING || control->status.state == NG_STOPPING) {
         NgMutexUnlock(&control->mutex);
         return NgFail(error, "Analysis change conflicts with transition or profile revision");
+    }
+    uint32_t rateHz = control->status.state == NG_RUNNING && control->info.sampleRateHz != 0
+                          ? control->info.sampleRateHz
+                          : control->config.sampleRateHz;
+    if (NgAnalysisValidateBand(config, rateHz, error) != NG_OK) {
+        NgMutexUnlock(&control->mutex);
+        return NG_ERROR;
     }
     control->config.analysis = *config;
     ++control->status.revision;
