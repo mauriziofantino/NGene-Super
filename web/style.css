@@ -420,6 +420,15 @@ td a{color:#80dce4}
 .module-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; }
 .module-card { display: flex; flex-direction: column; align-items: flex-start; padding: 1.15rem; }
 .module-card .workspace-actions { margin-top: auto; padding-top: .75rem; }
+.home-module-card { position: relative; padding-right: 4.65rem; }
+.home-module-card .module-icon {
+  position: absolute;
+  inset: 1.15rem 1.15rem auto auto;
+  width: 2.65rem;
+  height: 2.65rem;
+  margin: 0;
+}
+.home-module-card [data-module-summary]:empty { display: none; }
 .module-card [aria-disabled="true"] { opacity: .6; cursor: default; }
 .home-workflow, .monitoring-settings, .monitoring-selection { margin: 1rem 0; }
 .monitoring-settings, .monitoring-selection { padding: .8rem 1rem; }

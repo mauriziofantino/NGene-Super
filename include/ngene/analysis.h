@@ -133,6 +133,11 @@ typedef struct {
     uint64_t histogramEpoch;
     /** Actual number of complex pairs used for the PSD observation. */
     size_t observedPairs;
+
+    /** Fixed offset subtracted from the PSD input, in native ADC units. */
+    int spectrumRemovedDcI;
+    int spectrumRemovedDcQ;
+    uint32_t spectrumDcEstimatePairs;
     /** Number of populated spectrumDbfs elements. */
     size_t spectrumBins;
     /** Uniform signed-int8 bins; supports 256 individual ADC levels. */

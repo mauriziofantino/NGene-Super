@@ -52,6 +52,8 @@ typedef struct {
 
 /** Completed coherent integration, in native ADC units per sample. */
 typedef struct {
+    TNgAcquisitionResult acquisitionSeed; /**< Confirmed search used for this assignment. */
+
     TNgNavigationSnapshot navigation; /**< Demodulated data; no PVT eligibility implied. */
     unsigned reservation;             /**< 0 automatic, 1 GPS, 2 Galileo. */
     int cn0Valid;           /**< Moment estimate has accumulated enough coherent epochs. */

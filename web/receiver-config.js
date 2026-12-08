@@ -29,12 +29,12 @@ export function createReceiverConfiguration(container, sectionsFromFile) {
       }
       fieldset.append(grid); holder.append(fieldset);
     }
-    if (['receiver','acquisition'].includes(topic)) {
+    {
       const details = document.createElement('details'), summary = document.createElement('summary');
       details.className = 'receiver-reference-note';
       summary.textContent = 'Original NGene settings for unavailable modules';
       details.append(summary, note, holder); section.append(details);
-    } else section.append(note, holder);
+    }
     container.append(section); sections.set(topic, section);
   }
   return {

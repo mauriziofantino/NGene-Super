@@ -849,6 +849,9 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             ++a->temporalCount;
         }
         a->temporalIndex = (a->temporalIndex + 1) % c->temporalFrames;
+        s->spectrumRemovedDcI = removedDc[0];
+        s->spectrumRemovedDcQ = removedDc[1];
+        s->spectrumDcEstimatePairs = a->dcEstimatePairs[source];
         s->spectrumBins = n < NG_ANALYSIS_BINS ? n : NG_ANALYSIS_BINS;
         s->binHz = spectrumRate / (double)n;
         s->peakHz = zoomFactor > 1 ? c->zoomOffsetHz : 0;
@@ -957,6 +960,9 @@ static void Worker(void *context)
                 d->epoch = s->epoch;
                 d->firstSample = s->firstSample;
                 d->observedPairs = s->observedPairs;
+                d->spectrumRemovedDcI = s->spectrumRemovedDcI;
+                d->spectrumRemovedDcQ = s->spectrumRemovedDcQ;
+                d->spectrumDcEstimatePairs = s->spectrumDcEstimatePairs;
                 d->fftSize = s->fftSize;
                 d->binHz = s->binHz;
                 d->enbwHz = s->enbwHz;

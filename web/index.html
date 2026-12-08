@@ -17,8 +17,8 @@
       <a class="brand workspace-brand" href="/" aria-label="NGene receiver home"><img class="brandmark" src="/ngene-logo.svg" alt="" width="42" height="42"><span>NGene<small>SOFTWARE GNSS RECEIVER</small></span></a>
       <nav class="workspace-nav" aria-label="Workspaces">
       <button type="button" class="workspace-nav-item" data-view="journey" aria-controls="journeyView" aria-pressed="false"><span class="workspace-nav-name">Home</span></button>
-      <button type="button" id="showConfiguration" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false"><span class="workspace-nav-name">GNSS Receiver</span></button>
       <button type="button" id="showObservation" class="workspace-nav-item" data-view="rf" aria-controls="observationView" aria-pressed="false"><span class="workspace-nav-name">Signal Monitoring</span></button>
+      <button type="button" id="showConfiguration" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false"><span class="workspace-nav-name">GNSS Receiver</span></button>
       <button type="button" class="workspace-nav-item" data-view="generator" aria-controls="generatorView" aria-pressed="false"><span class="workspace-nav-name">Signal Generator</span></button>
     </nav>
       <div class="topmeta"><span id="platform">Connecting&#8230;</span><span id="connection" class="connection">Offline</span><button id="exit" class="quiet" type="button">Exit service</button></div>
@@ -46,8 +46,8 @@
           </div>
         </div>
         <div class="shared-module-status" aria-label="Processing status">
-          <button type="button" class="quiet" data-go="setup">GNSS Receiver <span class="badge" data-module-state="receiver">Inactive</span></button>
           <button type="button" class="quiet" data-go="rf">Signal Monitoring <span class="badge" data-module-state="monitoring">Inactive</span></button>
+          <button type="button" class="quiet" data-go="setup">GNSS Receiver <span class="badge" data-module-state="receiver">Inactive</span></button>
         </div>
         <div class="source-counters" aria-label="Shared RX counters">
           <span>Processed <strong data-counter="processed">0</strong> I/Q pairs</span>
@@ -70,7 +70,6 @@
 
 <nav id="gnssNavigation" class="workspace-nav workspace-section-nav gnss-navigation" hidden aria-label="GNSS receiver views">
       <button type="button" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false">Configuration</button>
-      <button type="button" class="workspace-nav-item" data-view="acquisition" aria-controls="acquisitionView" aria-pressed="false">Acquisition</button>
       <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-name">Channels &amp; tracking</span></button>
       <button type="button" class="workspace-nav-item" data-view="navigation" aria-controls="navigationView" aria-pressed="false"><span class="workspace-nav-name">Navigation data</span></button>
       <button type="button" class="workspace-nav-item" data-view="pvt" aria-controls="pvtView" aria-pressed="false"><span class="workspace-nav-name">PVT &amp; skyplot</span></button>
@@ -96,7 +95,6 @@
     <p>Synthetic generation and TX output are unavailable in this build.</p>
   </section>
 </div>
-<div id="acquisitionView" class="hidden" data-workspace-view="acquisition" role="region" aria-label="Acquisition"></div>
 <div id="trackingView" class="hidden" data-workspace-view="tracking" role="region" aria-label="Tracking"></div>
 <div id="navigationView" class="hidden" data-workspace-view="navigation" role="region" aria-label="Navigation data"></div>
 <div id="osnmaView" class="hidden" data-workspace-view="osnma" role="region" aria-label="Galileo OSNMA"></div>
@@ -128,7 +126,7 @@
 <details class="advanced"><summary>Advanced INI editor</summary><textarea id="iniEditor" spellcheck="false" aria-label="Configuration INI"></textarea><button id="useIni">Use edited INI</button><p class="muted">All changes still require validation and Apply &amp; save.</p></details>
 </section>
 </div>
-<div class="configuration-footer"><p id="configMessage" class="muted">Waiting for configuration…</p><div class="workspace-actions"><button id="apply" class="primary">Apply &amp; save full profile</button><button id="applyAndStart" type="button" hidden>Apply &amp; start</button></div></div>
+<div class="configuration-footer"><div><p id="configMessage" class="muted">Waiting for configuration…</p><p id="configLockReason" class="muted" hidden></p></div><div class="workspace-actions"><button id="apply" class="primary">Apply &amp; save full profile</button><button id="applyAndStart" type="button" hidden>Apply &amp; start</button></div></div>
 </section></div>
 <div id="sourceView" class="hidden" data-workspace-view="source" role="region" aria-label="Shared RX settings"></div>
 <div id="observationView" class="hidden" data-workspace-view="rf" role="region" aria-labelledby="rfWorkspaceTitle">

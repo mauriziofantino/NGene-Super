@@ -301,6 +301,7 @@ int NgTrackingSeed(TNgTracking *tracking, const TNgAcquisitionResult *result, TN
     tracking->snapshot.constellation = tracking->system;
     tracking->snapshot.gpsSignal = result->gpsSignal;
     tracking->snapshot.epoch = result->epoch;
+    tracking->snapshot.acquisitionSeed = *result;
     tracking->snapshot.tapCount = tracking->config.tapCount;
     double spacing = tracking->system == NG_CONSTELLATION_GPS
                          ? tracking->config.spacingChips

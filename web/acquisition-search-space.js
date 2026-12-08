@@ -117,17 +117,24 @@ export function createAcquisitionSearchSpace(root) {
   async function refresh() {
     if (!visible || !live) return;
     const found = live.acquisition?.results?.find(result => String(result.prn) === picker.value);
-    if (!found) return;
+    if (!found) {
+      request?.abort(); request = null; requestKey = ''; loadedKey = '';
+      map = null; details.textContent = ''; cursor.textContent = '';
+      emptyState('Waiting for a completed satellite search.');
+      return;
+    }
     const key = `${live.signal || 'gps'}:${live.run_id}:${found.prn}:${found.epoch}:${found.first_sample}`;
     if (key === loadedKey || key === requestKey || performance.now() < retryAfter) return;
     request?.abort(); const controller = new AbortController(); request = controller; requestKey = key;
-    if (!map || String(map.prn) !== picker.value) { map = null; emptyState('Loading completed search…'); }
+    map = null; details.textContent = ''; emptyState('Loading completed search…');
     try {
       const response = await fetch(`/api/v1/acquisition/search-space?prn=${found.prn}&signal=${live.signal || 'gps'}`, {signal: controller.signal, cache: 'no-store'});
       if (!response.ok) throw Error(`HTTP ${response.status}`);
       const next = await response.json();
       if (request !== controller) return;
-      if (!next.valid || (found.epoch != null && String(next.epoch) !== String(found.epoch))) {
+      if (!next.valid || next.prn !== found.prn ||
+          (found.epoch != null && String(next.epoch) !== String(found.epoch)) ||
+          (found.first_sample != null && String(next.first_sample) !== String(found.first_sample))) {
         retryAfter = performance.now() + 500;
         map = null; details.textContent = ''; emptyState('No completed coarse grid available for this search.'); return;
       }

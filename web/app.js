@@ -146,8 +146,6 @@ function installParameterHelp() {
     parameterHelp($(id), `${prefix}.${id}`, text);
   }
   const extra = [
-    ['#acquisitionSystem', 'acquisition.constellation_view', 'Select the constellation to inspect. This changes the displayed results and maps.'],
-    ['#acquisitionSearchSpace select', 'acquisition.completed_search', 'Select the completed satellite search shown in the 2D and 3D maps.'],
     ['[data-tracking-range]', 'channels.correlator_range', 'Plot range in ADC units per sample. This adjusts the axis without changing tracking.'],
     ['[data-tracking-channel]', 'channels.selection', 'Select the GNSS channel to inspect. This does not reassign the channel.'],
     ['.caf-prn-picker select', 'channels.completed_round', 'Select an archived acquisition round to inspect in the search-space plot.'],
@@ -281,6 +279,14 @@ function clearProfileErrors() {
   profileErrors.clear(); profileTouched.clear(); profileValidationRequested = false; profileRequestNotice = null;
 }
 function connected() { return socket?.readyState === WebSocket.OPEN; }
+function receiverDraftDirty() {
+  return [...(moduleForm?.definitions.keys() || [])].some(key => values[key] !== savedValues[key]);
+}
+function receiverDraftEditable() {
+  return editable() || (connected() && status?.state === 'running' &&
+    !status.receiver_active && (!status.receiver_requested || status.receiver_error) &&
+    !httpBusy && !pendingCommand && !calibrationBusy);
+}
 function editable() { return connected() && status && ['stopped', 'error'].includes(status.state) && !httpBusy && !pendingCommand && !calibrationBusy; }
 function pairs(value) { try { return BigInt(value || '0').toLocaleString('en-US'); } catch { return '—'; } }
 function bytes(value) { const n = Number(value); if (n < 1000) return `${n} B`; if (n < 1e6) return `${(n / 1e3).toFixed(1)} kB`; if (n < 1e9) return `${(n / 1e6).toFixed(2)} MB`; return `${(n / 1e9).toFixed(2)} GB`; }
@@ -381,7 +387,7 @@ function selectSettings(topic) {
   $('configurationTitle').textContent = shared ? 'Shared RX settings' : 'Receiver configuration';
   $('configurationDescription').textContent = shared
     ? 'One input for Signal Monitoring, GNSS Receiver and recording. Apply changes while shared RX is idle.'
-    : 'Configure GNSS signals and processing while shared RX is idle.';
+    : 'Configure GNSS signals and processing before starting the receiver.';
   $('applyAndStart').hidden = !shared;
   for (const button of document.querySelectorAll('[data-settings]')) {
     const active = button.dataset.settings === topic;
@@ -515,7 +521,9 @@ function controls() {
   const ready = editable(), running = connected() && status?.state === 'running';
   const commandPending = httpBusy || pendingCommand !== null;
   for(const id of ['showSpectrum','showWaterfall','showWaterfall3D'])$(id).disabled=commandPending||['starting','stopping'].includes(status?.state);
-  for (const field of $('configForm').elements) field.disabled = !ready;
+  for (const field of $('configForm').elements) {
+    if (field.name && !moduleForm?.definitions.has(field.name)) field.disabled = !ready;
+  }
   for (const id of ['browseReplay', 'filePreset', 'hackrfPreset', 'rtlPreset', 'bladePreset', 'sigePreset', 'deviceLimits', 'importIni', 'useIni', 'iniEditor', 'apply']) $(id).disabled = !ready;
   $('calibrateGains').disabled = !ready || ['file','sige'].includes(values['frontend.type']) || !capabilities?.[values['frontend.type']];
   $('cancelCalibration').classList.toggle('hidden', !calibrationBusy);
@@ -529,7 +537,15 @@ function controls() {
   $('sigePreset').disabled = !ready || !capabilities?.sige;
   updateSourceFields();
   const sourceSelect=document.querySelector('[name="frontend.type"]'); if(sourceSelect){for(const option of sourceSelect.options)option.disabled=option.value!=='file' && !capabilities?.[option.value];}
-  moduleForm?.update($('configForm'), values, ready);
+  moduleForm?.update($('configForm'), values, receiverDraftEditable());
+  const lock = $('configLockReason');
+  const lockReason = status?.state === 'running'
+    ? (sharedTopics.has(selectedSettings) ? 'Stop streaming to change the shared RX profile.' : status.receiver_active
+      ? 'Receiver parameters are locked during GNSS processing. Stop streaming to apply a new profile.'
+      : 'You can edit Receiver settings for the next run. Stop streaming to apply and save the draft.')
+    : '';
+  if (lock.textContent !== lockReason) lock.textContent = lockReason;
+  lock.hidden = !lockReason;
   $('validate').disabled = !connected() || httpBusy;
   const unavailable = sourceUnavailable();
   const warning = $('sourceUnavailable');
@@ -588,7 +604,7 @@ function updateModuleControls(ready, running, pending) {
       badge.dataset.state = label.toLowerCase();
     }
     const requested = module === 'receiver' ? status?.receiver_requested : status?.monitor_requested;
-    const canActivate = startable && (module !== 'monitoring' || monitorCanStart());
+    const canActivate = startable && (module === 'monitoring' ? monitorCanStart() : !receiverDraftDirty() || !running);
     const canDeactivate = online && !pending && !['starting', 'stopping'].includes(state) && requested;
     const turnOff = Boolean(requested);
     for (const button of document.querySelectorAll(`[data-module-action="${module}"]`)) {
@@ -611,7 +627,7 @@ function updateModuleControls(ready, running, pending) {
     } else {
       $('monitorSelectionState').textContent = monitorLive
         ? 'Selection applied to the live input.' : monitorCanStart() ? 'Selection takes effect when monitoring is active.' : 'Select at least one analysis to start.';
-      $('monitorDataState').textContent = monitorLive && !paused ? 'Live signal analysis'
+      $('monitorDataState').textContent = monitorLive && !paused ? (analysisSnapshot || waveletFrame ? 'Live signal analysis' : 'Waiting for valid input samples')
         : monitorLive || analysisSnapshot ? 'Plots frozen · last observation' : label;
       for (const id of analysisChoices) $(id).disabled = pending || ['starting', 'stopping'].includes(state);
     }
@@ -643,7 +659,7 @@ async function applyConfig(validateOnly = false) {
   httpBusy = true; controls();
   try {
     const result = await api(validateOnly ? 'config/validate' : 'config', {revision, ini: toIni(values)});
-    if (!validateOnly) { revision = result.revision; analysisConfigRevision=revision; analysisConfig=null; savedValues = parseIni(result.ini); values = {...savedValues}; clearProfileErrors(); buildForm(); if (!analysisDirty) buildAnalysisForm(); dirtyState(false); selectSettings(selectedSettings); syncPlotVisibility(); }
+    if (!validateOnly) { resetAnalysis(); revision = result.revision; analysisConfigRevision=revision; analysisConfig=null; savedValues = parseIni(result.ini); values = {...savedValues}; clearProfileErrors(); buildForm(); if (!analysisDirty) buildAnalysisForm(); dirtyState(false); selectSettings(selectedSettings); syncPlotVisibility(); }
     const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `Profile r${revision} saved on the receiver. Recording folder applied.`;
     profileRequestNotice = {message,error:false}; profileSummary(); notice(message); log(validateOnly ? 'Configuration validated.' : `Configuration r${revision} saved.`);
     return true;
@@ -715,6 +731,9 @@ function renderStatus(next) {
   if (next.message !== lastMessage) { lastMessage = next.message; notice(next.message, !next.command_ok || next.state === 'error', 'receiver'); log(next.message, !next.command_ok || next.state === 'error'); }
   if (next.completed_command_id !== lastCommand) { lastCommand = next.completed_command_id; refreshFiles(); }
 
+  if (next.state === 'error' || next.state === 'starting') {
+    if (analysisSnapshot || waveletFrame) resetAnalysis(next.analysis?.config);
+  }
   renderAnalysis(next.analysis,next.revision);
 
   if (next.revision !== revision && !dirty) loadConfig().catch(error => log(error.message, true));
@@ -1042,7 +1061,7 @@ $('analysisForm').addEventListener('submit',async event=>{
   } catch(error){setAnalysisNotice(error.message,true);log(error.message,true);}
   finally{httpBusy=false;controls();}
 });
-function resetAnalysis(config=null){waveletFrame=null;waveletIdentity='';analysisSnapshot=null;analysisConfig=config;analysisSequence='0';histogramSequence='';analysisRevision='';waterfallHistory=[];waterfallTime=-Infinity;waterfallScroll.reset();skippedDisplay=0;rejectedFrames=0;syncPlotVisibility();drawAnalysis();}
+function resetAnalysis(config=null){waveletFrame=null;waveletIdentity='';analysisSnapshot=null;analysisConfig=config;analysisSequence='0';histogramSequence='';analysisRevision='';waterfallHistory=[];waterfallTime=-Infinity;waterfallScroll.reset();skippedDisplay=0;rejectedFrames=0;$('spectrumInfo').textContent='Waiting for an analysis burst';$('spectrumPeak').textContent='';syncPlotVisibility();drawAnalysis();}
 function psdIntegrity(a){
   if(!Array.isArray(a.dbfs)||a.dbfs.length>1024||a.dbfs.length!==Math.min(a.fft_size,1024))return false;
   let hash=2166136261,sum=0,min=Infinity,max=-Infinity;
@@ -1407,6 +1426,10 @@ async function startRx(module) {
   if (httpBusy || pendingCommand || !status) return;
   if (module === 'monitoring' && !monitorCanStart()) {
     notice('Select an analysis under Analyses to run.', true);
+    return;
+  }
+  if (module === 'receiver' && status.state === 'running' && receiverDraftDirty()) {
+    notice('Stop streaming to apply the Receiver profile before starting.', true);
     return;
   }
   if (status.state !== 'running') {

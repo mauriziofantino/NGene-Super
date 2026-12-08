@@ -591,6 +591,9 @@ static cJSON *AnalysisJson(const TNgAnalysisSnapshot *s, unsigned mask)
     Counter(o, "skipped_bursts", s->skippedBursts);
     Counter(o, "contention_blocks", s->contentionBlocks);
     Number(o, "observed_pairs", (double)s->observedPairs);
+    Number(o, "spectrum_removed_dc_i", s->spectrumRemovedDcI);
+    Number(o, "spectrum_removed_dc_q", s->spectrumRemovedDcQ);
+    Number(o, "spectrum_dc_estimate_pairs", s->spectrumDcEstimatePairs);
     Number(o, "fft_size", (double)s->fftSize);
     Number(o, "sample_rate_hz", s->sampleRateHz);
     Number(o, "bin_hz", s->binHz);
@@ -820,6 +823,18 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             Counter(row, "first_sample", t->firstSample);
             Counter(row, "end_sample", t->endSample);
             Counter(row, "tracking_start_sample", t->trackingStartSample);
+            if (t->active && t->acquisitionSeed.prn != 0) {
+                const TNgAcquisitionResult *seed = &t->acquisitionSeed;
+                cJSON *item = cJSON_AddObjectToObject(row, "acquisition_seed");
+                Number(item, "prn", seed->prn);
+                cJSON_AddBoolToObject(item, "confirmed", seed->confirmed);
+                Number(item, "doppler_hz", seed->dopplerHz);
+                Number(item, "code_phase_chips", seed->codePhaseChips);
+                Number(item, "peak_ratio", seed->peakRatio);
+                Number(item, "successes", seed->successes);
+                Counter(item, "epoch", seed->epoch);
+                Counter(item, "first_sample", seed->firstSample);
+            }
             Counter(row, "integrations", t->integrations);
             Number(row, "doppler_hz", t->dopplerHz);
             Number(row, "code_rate_hz", t->codeRateHz);

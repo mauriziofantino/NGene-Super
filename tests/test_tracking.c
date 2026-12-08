@@ -68,6 +68,9 @@ static TNgTrackingSnapshot Run(int square, int xorMode, size_t split, int observ
     }
     NgTrackingRead(tracking, &snapshot);
     CHECK(snapshot.active && snapshot.integrations >= 8);
+    CHECK(snapshot.acquisitionSeed.prn == seed.prn && snapshot.acquisitionSeed.confirmed &&
+          snapshot.acquisitionSeed.epoch == seed.epoch &&
+          snapshot.acquisitionSeed.codePhaseChips == seed.codePhaseChips);
     CHECK(hypot(snapshot.i[snapshot.tapCount / 2], snapshot.q[snapshot.tapCount / 2]) > 40);
     CHECK(hypot(snapshot.i[snapshot.tapCount / 2], snapshot.q[snapshot.tapCount / 2]) >
           hypot(snapshot.i[snapshot.tapCount / 2 - 1], snapshot.q[snapshot.tapCount / 2 - 1]));

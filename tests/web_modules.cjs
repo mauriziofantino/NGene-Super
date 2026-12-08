@@ -229,10 +229,15 @@ histogram_update_hz=12
     await navigate('setup');
     assert(await page.locator('#gnssNavigation').isVisible());
     assert(!await page.locator('#monitorNavigation').isVisible());
-    await navigate('acquisition');
-    await until(async () => /Confirmed/.test(await page.locator('#acquisitionRows').textContent()), 'completed GPS acquisition in receiver workspace');
-    await until(async () => await page.locator('#acquisitionSearchSpace canvas').evaluateAll(canvases =>
-      canvases.length === 2 && canvases.every(canvas => canvas.dataset.prn === '7')), 'rendered GPS acquisition maps');
+    assert.equal(await page.locator('#gnssNavigation [data-view=acquisition]').count(), 0);
+    await navigate('tracking');
+    const tracked = combined.tracking.find(channel => channel.active && channel.prn === 7);
+    assert(tracked.acquisition_seed?.confirmed);
+    await page.locator('[data-channel-overview] a[href="#tracking/' + tracked.channel_id + '"]').click();
+    await until(async () => /Acquisition: confirmed/.test(await page.locator('[data-satellite-acquisition]').textContent()), 'assignment acquisition displayed during tracking');
+    await until(async () => await page.locator('[data-channel-search-space] canvas').evaluateAll(canvases =>
+      canvases.length === 2 && canvases.every(canvas => canvas.dataset.prn === '7')), 'rendered channel acquisition maps');
+    if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'tracking-acquisition.png'), fullPage:true});
     for (const route of ['tracking', 'navigation', 'osnma', 'pvt']) {
       await navigate(route);
       assert(await page.locator(`[data-workspace-view="${route}"]`).isVisible());
@@ -311,8 +316,24 @@ histogram_update_hz=12
     await navigate('setup');
     assert(!await page.locator('[name="frontend.sample_rate_hz"]').isVisible());
     assert(await page.locator('#gnssNavigation').isVisible());
+    const channels = page.locator('[name="receiver.channels"]');
+    await until(() => channels.isEnabled(), 'GNSS draft editable while only the Monitor is active').catch(async error => {
+      const s = await status();
+      throw Error(error.message + ' | ' + JSON.stringify({state:s.state, requested:s.receiver_requested,
+        active:s.receiver_active, error:s.receiver_error, notice:await page.locator('#configLockReason').textContent(), errors,
+        input:await channels.evaluate(node => node.outerHTML)}));
+    });
+    const originalChannels = await channels.inputValue();
+    await channels.fill(String(Number(originalChannels) + 1));
+    assert(await page.locator('#apply').isDisabled());
+    assert(await page.locator('#start').isDisabled());
+    assert.match((await get('config')).ini, new RegExp('channels=' + originalChannels + '\\b'));
+    await channels.fill(originalChannels);
+    if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'receiver-draft-with-monitor.png'), fullPage:true});
     await page.locator('#start').click();
     const both = await wait(s => s.receiver_active && s.monitor_active_mask === 3 && channelTracking(s), 'shared GPS tracking and RF');
+    await until(() => channels.isDisabled(), 'Receiver settings locked during tracking');
+    if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'receiver-configuration-running.png'), fullPage:true});
     await measure('GNSS and monitoring');
     await lifecycle('recording/start');
     const captureTogether = await wait(s => channelTracking(s) && BigInt(s.written_samples) > 0n, 'shared capture during tracking');
@@ -399,6 +420,36 @@ histogram_update_hz=12
       assert(await page.locator('#start').isDisabled());
       await page.locator('#quickRxSettings').click();
       assert(await page.locator('[name="frontend.type"]').isEnabled(), 'Unsupported saved source can be changed');
+    }
+    if (process.env.NGENE_TEST_SIGE_ABSENT) {
+      assert((await get('bootstrap')).sige);
+      await navigate('setup');
+      const current = await get('config');
+      const sige = await post('config', {revision:current.revision, ini:current.ini
+        .replace('type=file', 'type=sige')
+        .replace('sample_rate_hz=2400000', 'sample_rate_hz=8183800')
+        .replace('center_frequency_hz=1575420000', 'center_frequency_hz=1575381500')
+        .replace(/(\[analysis\][\s\S]*?^fft_size=)\d+/m, (_, key) => key + '16384')});
+      assert.equal((await get('analysis/config')).analysis.fft_size, 16384);
+      await page.reload();
+      const channels = page.locator('[name="receiver.channels"]');
+      await until(async () => await channels.isEnabled() &&
+        await page.locator('#configBadge').textContent() === 'r' + sige.revision, 'SiGe profile loaded and GNSS settings editable');
+      await channels.fill('5');
+      await page.locator('#apply').click();
+      await until(async () => /\bchannels=5\b/.test((await get('config')).ini), 'SiGe Receiver profile applied offline')
+        .catch(async error => { throw Error(error.message + ' | ' + await page.locator('#configMessage').textContent()); });
+      await navigate('rf');
+      const resume = page.locator('#observationView [data-module-resume="monitoring"]');
+      await (await resume.isVisible() ? resume : page.locator('#observationView [data-module-action="monitoring"]')).click();
+      const absent = await wait(s => s.state === 'error' && /SiGe USB device not found/.test(s.message), 'SiGe unavailable');
+      assert.deepEqual(absent.analysis.dbfs, []);
+      assert.equal(absent.analysis.sequence_id, '0');
+      if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'monitor-sige-absent.png'), fullPage:true});
+      await navigate('setup');
+      await until(() => channels.isEnabled(), 'GNSS settings editable after failed SiGe start');
+      await page.reload();
+      await until(async () => await channels.isEnabled() && await channels.inputValue() === '5', 'applied Receiver parameters survive reload');
     }
     assert.deepEqual(errors, []);
     console.log('PASS: module lifecycle, paced GPS replay, processing counters, recording, source change and contextual help');

@@ -11,7 +11,7 @@ const sequence = status => BigInt(status.analysis.sequence_id);
 const histogramSequence = status => BigInt(status.analysis.histogram_sequence);
 const views = {
   journey:'journeyView', source:'sourceView', setup:'configurationView', rf:'observationView',
-  generator:'generatorView', acquisition:'acquisitionView', tracking:'trackingView', navigation:'navigationView', osnma:'osnmaView',
+  generator:'generatorView', tracking:'trackingView', navigation:'navigationView', osnma:'osnmaView',
   pvt:'pvtView', record:'recordingView', health:'healthView'
 };
 
@@ -265,6 +265,8 @@ histogram_update_hz=20
 
     await select('journey');
     assert.equal(await page.locator('#workspaceTour').count(), 0);
+    assert.deepEqual(await page.locator('[aria-label="Workspaces"] [data-view]').evaluateAll(nodes => nodes.map(node => node.dataset.view)), ['journey','rf','setup','generator']);
+    assert.deepEqual(await page.locator('.shared-module-status [data-go]').evaluateAll(nodes => nodes.map(node => node.dataset.go)), ['rf','setup']);
     assert(await page.locator('#journeyView #processed').isVisible());
     await page.locator('#showConfiguration').click();
     await select('tracking');

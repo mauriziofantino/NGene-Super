@@ -108,8 +108,9 @@ policy; recordings are not dropped to keep the GUI smooth.
 | smoothing_alpha | New-frame weight (0,1]; default 0.2; used for ema |
 
 Rates bound burst start frequency; capture and computation can lower the achieved rate.
-FFT contents are not decimated: samples within each FFT are contiguous. Overlap applies to
-Welch segments inside a burst, rather than GUI updates. Histograms always use their own
+Standard FFT uses contiguous native pairs. Zoom FFT mixes and filters contiguous pairs before
+integer decimation, then uses contiguous decimated samples within each FFT. Overlap applies to
+Welch segments inside a burst. Histograms always use their own
 sample count, independently of NFFT.
 
 GET/POST `/api/v1/analysis/config`; writes require a token and revision. A new revision
@@ -119,7 +120,7 @@ changes.
 
 ## Arithmetic and display
 
-For CI8: fixed DC subtraction → ×128 → Q15 window → Q14 FFT /N → uint64 power and Welch accumulation. Segment
+For the standard scaled CI8 FFT: fixed DC subtraction → ×128 → Q15 window → Q14 FFT /N → uint64 power and Welch accumulation. Segment
 averaging uses linear power. Temporal mean/EMA uses double linear power, followed by log10
 for display. FFT butterflies remain integer. Configuration, epoch or detected discontinuity
 changes reset temporal state.
@@ -144,3 +145,6 @@ stream values before subtraction; they do not establish physical ADC or RF clipp
 documented in [calibration and DC verification](CALIBRATION_DC.md).
 
 [Implementation, tuning, ownership, benchmarks and limitations](ITERATION_04.md).
+
+See the [Receiver and Zoom FFT validation](validation/EVO_RECEIVER_ZOOMFFT_2026-12-08.md) for
+frequency mapping, spectral normalization, passband, replay results and the disconnected SiGe test.
