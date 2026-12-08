@@ -31,8 +31,7 @@ async function until(fn, label) {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base);
     await until(async () => await page.locator('#connection').textContent() === 'Connected', 'connection');
-    await page.locator('#showConfiguration').click();
-    await page.locator('[data-settings="source"]').click();
+    await page.locator('#showRxSettings').click();
     await page.locator('#hackrfPreset').click();
     assert.equal(await page.locator('[name^="conditioning."]').count(), 0);
     assert.equal(await page.locator('#analysis_spectrum_source, #analysis_histogram_source').count(), 0);

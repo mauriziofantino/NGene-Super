@@ -508,3 +508,25 @@ td a{color:#80dce4}
   border-color: #3a9576;
   background: radial-gradient(circle at 1.02rem 50%, #8ae8c3 .19rem, transparent .21rem) #163b36;
 }
+
+.receiver-app { display: block; }
+.application-header { background: #0c1829; border-bottom: 1px solid var(--line); }
+.application-bar, .application-context {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem;
+  padding: .55rem clamp(.75rem, 3vw, 2rem);
+}
+.application-bar .workspace-brand { padding: .35rem 0; min-width: 0; }
+.application-bar .topmeta { display: flex; flex-wrap: wrap; gap: .5rem; margin-left: auto; }
+.application-context { border-top: 1px solid var(--line); justify-content: space-between; }
+.application-header .workspace-nav, .gnss-navigation {
+  display: flex; flex-wrap: wrap; gap: .3rem; padding: 0; overflow: visible;
+}
+.application-header .workspace-nav-item, .gnss-navigation .workspace-nav-item {
+  width: auto; margin: 0; min-height: 2rem; padding: .4rem .65rem;
+}
+.gnss-navigation { margin: 1rem 0; }
+.source-counters { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; padding: .65rem 0; color: #a8bad0; font-size: .82rem; }
+.source-counters strong { color: #eafeff; }
+.source-unavailable { color: #ffb1b1; margin: 0 0 .65rem; }
+#journeyView .metrics { margin-top: 1rem; }
+[hidden] { display: none !important; }

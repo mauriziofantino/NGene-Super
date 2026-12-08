@@ -4,6 +4,7 @@ import {createPvtMap} from './pvt-map.js';
 let satelliteSearchSpace = null;
 const ROUTES = {
   journey: {label: 'Home', id: 'journeyView'},
+  source: {label: 'Shared RX settings', id: 'sourceView'},
   setup: {label: 'GNSS Receiver', id: 'configurationView'},
   rf: {label: 'Signal Monitoring', id: 'observationView'},
   generator: {label: 'Signal Generator', id: 'generatorView'},
@@ -14,14 +15,6 @@ const ROUTES = {
   record: {label: 'Recording & replay', id: 'recordingView'},
   health: {label: 'System health', id: 'healthView'}
 };
-const STAGES = [
-  ['setup', 'Receiver configuration', 'Configure the front end, receiver channels, acquisition, tracking and navigation.'],
-  ['rf', 'RF observation', 'Check I/Q continuity, spectrum, waterfall and amplitude.'],
-  ['tracking', 'Channels', 'Inspect active channels, acquisition and tracking state.'],
-  ['navigation', 'Navigation', 'Decode messages, satellite time and valid ephemerides.'],
-  ['pvt', 'PVT solution', 'Inspect position, velocity, time and measurement quality.'],
-  ['record', 'Record & replay', 'Save common signed I/Q and return to a recorded input.']
-];
 const SETTINGS = new Set(['source', 'receiver', 'acquisition', 'tracking', 'navigation', 'recording', 'analysis', 'display', 'profile']);
 const SOURCE_NAMES = {file: 'Recorded I/Q', hackrf: 'HackRF', rtlsdr: 'RTL-SDR', sige:'SiGe native I/Q', bladerf: 'bladeRF'};
 const UNAVAILABLE = 'Unavailable';
@@ -54,7 +47,6 @@ const empty = (title, description, icon = '—') => `<div class="workspace-empty
 const rows = entries => `<dl class="workspace-fields">${entries.map(([title, value]) => `<div><dt>${title}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
 const kpi = (label, value, detail) => `<article class="card workspace-kpi"><span>${label}</span><strong>${value}</strong><small>${detail}</small></article>`;
 const table = (columns, message) => `<div class="table-wrap workspace-table"><table><thead><tr>${columns.map(column => `<th scope="col">${column}</th>`).join('')}</tr></thead><tbody><tr><td colspan="${columns.length}" class="empty-table">${message}</td></tr></tbody></table></div>`;
-const route = (previous, next) => `<nav class="workspace-route" aria-label="Receiver workflow">${button(previous, `← ${ROUTES[previous].label}`)}<span class="muted">Follow the receiver pipeline</span>${button(next, `${ROUTES[next].label} →`)}</nav>`;
 const unavailableNote = text => `<div class="workspace-callout"><strong>Not available in this receiver build.</strong> ${text}</div>`;
 function journeyMarkup() {
   const areas = [
@@ -67,17 +59,7 @@ function journeyMarkup() {
       <span class="module-icon module-icon-${id}" aria-hidden="true"></span>
       <h2>${name}</h2><p>${text}</p><p data-module-state="${id}" class="badge">${id === 'generator' ? 'Unavailable in this build' : 'Inactive'}</p>
       <p class="muted" data-module-summary="${id}"></p><div class="workspace-actions">${button(view, 'Open workspace')}
-      <button type="button" class="module-switch" role="switch" aria-checked="false" aria-label="${name} enabled" data-module-action="${id}" ${id === 'generator' ? 'aria-disabled="true"' : 'disabled'}>Activate</button>${id === 'generator' ? '' : `<button type="button" data-module-resume="${id}" hidden>Resume</button>`}</div></section>`).join('')}</div>
-    <details class="home-workflow"><summary>Receiver workflow and session details</summary>` +
-    heading('RECEIVER WORKSPACE', 'One path from I/Q to a GNSS solution',
-    'Configure the source, inspect the signal and follow each receiver stage. Live information comes from the connected receiver; stages without an integrated module remain empty.',
-    `${button('setup', 'Configure receiver', true)}<button type="button" data-tour="start">Start guided tour</button>${button('rf', 'Open RF observation')}`) +
-    `<nav class="workspace-pipeline" aria-label="Receiver stages">${STAGES.map(([view, title, description], index) => `<button type="button" class="workspace-step" data-go="${view}"><span class="workspace-step-number">${String(index + 1).padStart(2, '0')}</span><h3>${title}</h3><p>${description}</p><span class="workspace-step-state" data-workspace-field="stage-${view}">${['setup', 'rf', 'record'].includes(view) ? 'Waiting for receiver' : 'Module unavailable'}</span></button>`).join('')}</nav>` +
-    `<div class="workspace-kpis">${kpi('INPUT SOURCE', field('sourceName'), field('formatDetail'))}${kpi('PROCESSED I/Q PAIRS', field('processed'), field('windowsDetail'))}${kpi('RECEIVER SERVICE', field('receiverState'), field('connectionDetail'))}${kpi('NATIVE I/Q CAPTURE', field('recordingState'), field('capturePoint'))}</div>` +
-    `<div class="workspace-grid workspace-grid-wide">${card('Your next step', 'Operate the real signal path before inspecting GNSS stages.',
-      `<div class="workspace-status-strip">${badge('I/Q pipeline available')}${badge('GPS / Galileo acquisition available')}</div><ol class="workspace-next-steps"><li><strong>Prepare the source.</strong> Select a live SDR or a recorded I/Q file, then apply the profile.</li><li><strong>Start reception.</strong> Activate GNSS Receiver or Signal Monitoring and inspect the shared input.</li><li><strong>Inspect the chain.</strong> Choose the receiver channel count and optional reservations, then inspect Channels. Acquisition and tracking run automatically. GPS/Galileo navigation and broadcast PVT follow validated messages.</li></ol><div class="workspace-actions">${button('setup', 'Review setup')}${button('health', 'Check system health')}</div>`)}${card('Session at a glance', 'Configured input and the current receiver connection.', rows([
-      ['Connection', field('connection')], ['Profile', field('profileState')], ['Native sample format', field('format')], ['Sample rate', field('sampleRate')], ['Signal centre', field('signalFrequency')], ['Position solution', field('stage-pvt')]
-     ]))}</div></details>`;
+      <button type="button" class="module-switch" role="switch" aria-checked="false" aria-label="${name} enabled" data-module-action="${id}" ${id === 'generator' ? 'aria-disabled="true"' : 'disabled'}>Activate</button>${id === 'generator' ? '' : `<button type="button" data-module-resume="${id}" hidden>Resume</button>`}</div></section>`).join('')}</div>`;
 }
 
 function trackingMarkup() {
@@ -168,15 +150,15 @@ function renderSkyplot(pvt) {
 function recordingMarkup() {
   return heading('STAGE 07 / RECORDING & REPLAY', 'Keep the signal, revisit the session',
     'Record common signed I/Q on the receiver computer, transfer closed captures and select an existing file as the input source.',
-    `${settingsButton('recording', 'Capture settings')}<button type="button" data-browse-replay data-workspace-replay>Choose recorded I/Q</button>${button('setup', 'Replay setup')}`) +
+    `${settingsButton('recording', 'Capture settings')}<button type="button" data-browse-replay data-workspace-replay>Choose recorded I/Q</button>${settingsButton('source', 'RX settings')}`) +
     `<div class="workspace-kpis">${kpi('CAPTURE STATE', field('recordingState'), field('recordingName'))}${kpi('CAPTURE POINT', field('capturePoint'), 'Original or conditioned I/Q')}${kpi('NATIVE FORMAT', field('format'), field('sampleRate'))}${kpi('REPLAY INPUT', field('replayState'), field('replayDetail'))}</div>` +
-    `<div class="workspace-callout">Start and stop recording with the receiver controls above. Stopping capture drains the writer queue; Stop receiver also ends the input stream. Selecting a replay file prepares a profile draft and does not start reception.</div>`;
+    `<div class="workspace-callout">Start and stop recording with the receiver controls above. Stopping capture drains the writer queue. Shared RX stays open while a processing module needs it. Selecting a replay file prepares a profile draft and does not start reception.</div>`;
 }
 
 function healthMarkup() {
   return heading('RECEIVER / SYSTEM HEALTH', 'Inspect the system behind the signal',
     'Read the connected receiver’s platform, stream capabilities and available modules. Queue and continuity measurements below come from the running service.',
-    `${button('rf', 'RF observation')}${settingsButton('receiver', 'Receiver & buffers')}`) +
+    `${button('rf', 'RF observation')}${settingsButton('source', 'RX and buffers')}`) +
     `<div class="workspace-kpis">${kpi('CONNECTION', field('connection'), field('receiverState'))}${kpi('PLATFORM', field('architecture'), field('operatingSystem'))}${kpi('RECEIVER VERSION', field('version'), field('profileState'))}${kpi('FFT BACKEND', field('fftBackend'), 'Available integer backend in this receiver build')}</div>` +
     `<div class="workspace-grid">${card('Available processing modules', 'The interface keeps source processing and GNSS solution states separate.',
       `<div class="workspace-module-list">${[
@@ -206,7 +188,7 @@ function frequency(value, suffix, scale = 1e6) {
 export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings = () => {}, onBrowseReplay = () => {}, onPlotInterestChange = () => {}, onChannelInterest = () => {}, onOsnmaAccess} = {}) {
   const renderers = {journey: journeyMarkup, tracking: trackingMarkup, navigation: navigationMarkup, pvt: pvtMarkup, osnma: osnmaMarkup};
   for (const [name, render] of Object.entries(renderers)) {
-    const panel = document.getElementById(ROUTES[name].id);
+    const panel = document.getElementById(name === 'journey' ? 'homeModules' : ROUTES[name].id);
     if (panel) panel.innerHTML = render();
   }
   for (const [name, render] of [['record', recordingMarkup], ['health', healthMarkup]]) {
@@ -214,11 +196,6 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     if (!panel) continue;
     const summary = document.createElement('div'); summary.className = 'workspace-summary'; summary.innerHTML = render(); panel.prepend(summary);
   }
-  const tour = document.createElement('section');
-  tour.id = 'workspaceTour'; tour.className = 'workspace-tour hidden'; tour.hidden = true; tour.setAttribute('aria-label', 'Guided receiver workflow');
-  tour.innerHTML = '<div><span class="eyebrow" data-tour-counter></span><h2 data-tour-title></h2><p data-tour-description></p><small class="muted">This guide changes views. Module and recording controls remain under your control.</small></div><div class="workspace-actions"><button type="button" data-tour="previous">Previous stage</button><button type="button" class="primary" data-tour="next">Next stage</button><button type="button" class="quiet" data-tour="end">End tour</button></div>';
-  const journey = document.getElementById(ROUTES.journey.id);
-  if (journey) journey.before(tour);
   const bindings = new Map();
   document.querySelectorAll('[data-workspace-field]').forEach(node => {
     const key = node.dataset.workspaceField;
@@ -300,9 +277,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
   const panels = Object.entries(ROUTES).map(([name, info]) => [name, document.getElementById(info.id)]);
   const nav = [...document.querySelectorAll('[data-view]')];
   const crumb = document.getElementById('workspaceCrumb');
-  const tourCounter = tour.querySelector('[data-tour-counter]'), tourTitle = tour.querySelector('[data-tour-title]'), tourDescription = tour.querySelector('[data-tour-description]');
-  const previous = tour.querySelector('[data-tour="previous"]'), next = tour.querySelector('[data-tour="next"]');
-  let selected = 'journey', guided = false, tourIndex = 0;
+  let selected = 'journey';
   let acquisitionSnapshot = {};
   const availabilityNotices = [...document.querySelectorAll('[data-beidou-availability]')];
   satelliteSearchSpace = createAcquisitionSearchSpace(document.querySelector('[data-channel-search-space]'));
@@ -312,15 +287,6 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     const string = String(value ?? UNAVAILABLE);
     for (const node of bindings.get(key) || []) if (node.textContent !== string) node.textContent = string;
   };
-  function updateTour() {
-    tour.hidden = !guided; tour.classList.toggle('hidden', !guided);
-    if (!guided) return;
-    const index = STAGES.findIndex(([view]) => view === selected);
-    if (index >= 0) tourIndex = index;
-    tourCounter.textContent = `GUIDED TOUR · STAGE ${tourIndex + 1} OF ${STAGES.length}`;
-    tourTitle.textContent = STAGES[tourIndex][1]; tourDescription.textContent = STAGES[tourIndex][2];
-    previous.disabled = tourIndex === 0; next.textContent = tourIndex === STAGES.length - 1 ? 'Finish tour' : 'Next stage';
-  }
   function show(view, {focus = false} = {}, writeHistory = true) {
     if (!Object.hasOwn(ROUTES, view)) return false;
     const changed = selected !== view; selected = view;
@@ -336,7 +302,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     }
     if (crumb && crumb.textContent !== ROUTES[view].label) crumb.textContent = ROUTES[view].label;
     if (writeHistory && location.hash !== `#${view}` && (changed || location.hash)) history.pushState(null, '', `#${view}`);
-    updateTour();
+    document.getElementById('gnssNavigation').hidden = !['setup', 'tracking', 'navigation', 'osnma', 'pvt'].includes(view);
     satelliteSearchSpace?.setVisible(view === 'tracking' && /^#tracking[/][0-9]+$/.test(location.hash));
     onViewChange(view);
     pvtMap.setVisible(view === 'pvt');
@@ -355,15 +321,8 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
   }
   document.addEventListener('click', event => {
     if (!(event.target instanceof Element)) return;
-    const control = event.target.closest('[data-view],[data-go],[data-open-settings],[data-browse-replay],[data-tour]');
+    const control = event.target.closest('[data-view],[data-go],[data-open-settings],[data-browse-replay]');
     if (!control || control.disabled || control.getAttribute('aria-disabled') === 'true') return;
-    if (control.hasAttribute('data-tour')) {
-      event.preventDefault(); const action = control.dataset.tour;
-      if (action === 'start') { guided = true; tourIndex = 0; show(STAGES[0][0], {focus: true}); }
-      else if (action === 'end' || action === 'next' && tourIndex === STAGES.length - 1) { guided = false; updateTour(); }
-      else if (action === 'next' || action === 'previous') show(STAGES[Math.max(0, Math.min(STAGES.length - 1, tourIndex + (action === 'next' ? 1 : -1)))][0], {focus: true});
-      return;
-    }
     if (control.hasAttribute('data-open-settings')) {
       event.preventDefault(); const topic = control.dataset.openSettings;
       if (SETTINGS.has(topic)) onOpenSettings(topic);
@@ -504,13 +463,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
       'module-analysis': capabilities ? (capabilities.periodogram ? 'Available' : 'Unavailable') : 'Waiting for receiver',
       'module-recording': capabilities ? 'Available' : 'Waiting for receiver',
       'module-acquisition': capabilities?.gps_acquisition ? 'Available' : UNAVAILABLE,
-      'module-gnss': 'Not integrated',
-      'stage-setup': dirty ? 'Unsaved changes' : revision ? `Profile r${revision}` : 'Waiting for profile',
-      'stage-rf': state,
-      'stage-tracking': live?.tracking?.some(t => t.active && Number(t.integrations) > 0) ? 'Tracking observations' : 'Waiting for tracking observations',
-      'stage-navigation': live?.tracking?.some(t => t.active && (t.tow_valid || Number(t.valid_subframes) > 0)) ? 'Decoded messages' : 'Waiting for decoded messages',
-      'stage-pvt': live?.pvt?.available ? 'Broadcast solution available' : 'No solution available',
-      'stage-record': record
+      'module-gnss': 'Not integrated'
     };
     for (const [key, value] of Object.entries(values)) text(key, value);
     for (const node of replayButtons) {

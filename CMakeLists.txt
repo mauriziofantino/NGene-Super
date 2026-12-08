@@ -235,10 +235,11 @@ if(fft_backend_requires_neon)
     endif()
 endif()
 add_executable(ngene apps/main.c)
-target_compile_definitions(ngene PRIVATE
+set(ngene_cli_dsp_definitions
     NGENE_BUILD_Q14_AVX2=$<BOOL:${NGENE_EXPERIMENTAL_Q14_AVX2}>
     NGENE_BUILD_INT32_AVX2=$<BOOL:${NGENE_EXPERIMENTAL_INT32_AVX2}>
     NGENE_BUILD_INT32_NEON=$<BOOL:${NGENE_EXPERIMENTAL_INT32_NEON}>)
+target_compile_definitions(ngene PRIVATE ${ngene_cli_dsp_definitions})
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ngene-$<CONFIG>.path"
     CONTENT "$<TARGET_FILE:ngene>\n")
 target_include_directories(ngene PRIVATE src)
@@ -472,7 +473,8 @@ if(NGENE_BUILD_TESTS)
             src/web/server.c "${CMAKE_CURRENT_BINARY_DIR}/generated/web_assets.c"
             tests/calibration_web_fixture.c)
         target_include_directories(ngene_web_calibration_fixture PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
-        target_compile_definitions(ngene_web_calibration_fixture PRIVATE NGENE_HAVE_WEB=1)
+        target_compile_definitions(ngene_web_calibration_fixture PRIVATE NGENE_HAVE_WEB=1
+                                   ${ngene_cli_dsp_definitions})
         target_link_libraries(ngene_web_calibration_fixture PRIVATE ngene_control ngene_http
                               ngene_osnma_access)
         add_executable(ngene_control_tests tests/test_control.c tests/fixtures.c)

@@ -10,7 +10,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const sequence = status => BigInt(status.analysis.sequence_id);
 const histogramSequence = status => BigInt(status.analysis.histogram_sequence);
 const views = {
-  journey:'journeyView', setup:'configurationView', rf:'observationView',
+  journey:'journeyView', source:'sourceView', setup:'configurationView', rf:'observationView',
   generator:'generatorView', tracking:'trackingView', navigation:'navigationView',
   pvt:'pvtView', record:'recordingView', health:'healthView'
 };
@@ -159,7 +159,14 @@ histogram_update_hz=20
       assert(await nav.isVisible(), `${key} navigation remains available`);
       assert.equal(await nav.getAttribute('aria-current'), 'page', `${key} navigation has accessible current state`);
     };
-    const select = async key => { await page.locator(`[data-view="${key}"]`).first().click(); await shown(key); };
+    const select = async key => {
+      const button = page.locator(`[data-view="${key}"]`).first();
+      if (!await button.isVisible()) {
+        await page.locator(['tracking','navigation','pvt'].includes(key) ? '#showConfiguration' : '[data-view="journey"]').first().click();
+      }
+      await button.click();
+      await shown(key);
+    };
     const screenshot = async name => {
       if (!process.env.NGENE_WORKSPACE_SCREENSHOTS) return;
       fs.mkdirSync(process.env.NGENE_WORKSPACE_SCREENSHOTS, {recursive:true});
@@ -175,8 +182,9 @@ histogram_update_hz=20
         .map(control => control.dataset.referenceParam)), [], 'Unintegrated GNSS parameters must remain disabled, unnamed and outside operational forms');
     };
     const configurationShown = async topic => {
-      await shown('setup');
-      assert.equal(await page.locator('#workspaceCrumb').textContent(), 'GNSS Receiver');
+      const shared = ['source', 'recording', 'profile'].includes(topic);
+      await shown(shared ? 'source' : 'setup');
+      assert.equal(await page.locator('#workspaceCrumb').textContent(), shared ? 'Shared RX settings' : 'GNSS Receiver');
       assert.equal(await page.locator(`[data-settings="${topic}"]`).getAttribute('aria-pressed'), 'true');
       for (const reference of referenceTopics) {
         assert.equal(await page.locator(`[data-receiver-settings="${reference}"]`).isVisible(), reference === topic,
@@ -188,7 +196,7 @@ histogram_update_hz=20
     };
 
     await shown('journey');
-    assert.equal(await page.locator('[data-workspace-view]').count(), 10, 'All receiver workspaces are present');
+    assert.equal(await page.locator('[data-workspace-view]').count(), 11, 'All receiver workspaces are present');
     assert.deepEqual(await page.evaluate(() => {
       const seen = new Set();
       return [...document.querySelectorAll('[id]')].map(node => node.id).filter(id => seen.has(id) || !seen.add(id));
@@ -212,6 +220,7 @@ histogram_update_hz=20
     assert.deepEqual(await page.locator('[data-settings]').evaluateAll(buttons => buttons.map(button => button.dataset.settings)), configurationTopics);
     const beforeConfiguration = writes.length;
     for (const topic of configurationTopics) {
+      await select(['source','recording','profile'].includes(topic) ? 'source' : 'setup');
       await page.locator(`[data-settings="${topic}"]`).click();
       await configurationShown(topic);
       assert.equal(await page.locator('#apply').isDisabled(), referenceOnlyTopics.includes(topic),
@@ -252,24 +261,15 @@ histogram_update_hz=20
     }
 
     await select('journey');
-    const beforeTour = writes.length;
-    await page.locator('.home-workflow summary').click();
-    await page.locator('[data-tour="start"]').click();
-    await shown('setup');
-    assert.match(await page.locator('#workspaceTour').innerText(), /Receiver configuration/, 'Guided stage uses the complete receiver configuration name');
-    assert(await page.locator('#workspaceTour').isVisible(), 'The guided workflow explains its current stage');
-    assert(await page.locator('#workspaceTour [data-tour="previous"]').isDisabled(), 'The first guided stage has no predecessor');
-    for (const key of ['rf', 'tracking', 'navigation', 'pvt', 'record']) {
-      await page.locator('#workspaceTour [data-tour="next"]').click();
-      await shown(key);
-    }
-    await page.locator('#workspaceTour [data-tour="next"]').click();
-    assert.equal(await page.locator('#workspaceTour').isVisible(), false, 'Finishing the guide closes it');
-    assert.equal(writes.length, beforeTour, 'The guided tour must not start signal processing or save settings');
-    assert.equal((await get('status')).state, 'stopped', 'The guided tour leaves receiver operation under user control');
-    await select('journey');
+    assert.equal(await page.locator('#workspaceTour').count(), 0);
+    assert(await page.locator('#journeyView #processed').isVisible());
+    await page.locator('#showConfiguration').click();
     await select('tracking');
-    await page.goBack(); await shown('journey');
+    await page.goto(`${base}/#journey`);
+    await connected();
+    await page.locator('#showConfiguration').click();
+    await select('tracking');
+    await page.goBack(); await shown('setup');
     await page.goForward(); await shown('tracking');
     await page.goto(`${base}/#navigation`); await connected(); await shown('navigation');
     await page.reload(); await connected(); await shown('navigation');
@@ -286,10 +286,11 @@ histogram_update_hz=20
     await pfa.fill('1.0e-09');
     assert(await page.locator('[name="beidou_acquisition.first_prn"]').isVisible());
     assert(await page.locator('[name="dsp.gps_fft"]').isVisible());
-    await page.locator('[data-settings="receiver"]').click();
+    await select('source');
     const ring = page.locator('[name="buffer.ring_blocks"]');
     assert(await ring.isEnabled(), 'Implemented receiver buffers remain editable alongside unavailable GNSS controls');
     await ring.fill('32'); await ring.blur();
+    await select('setup');
     await page.locator('[data-settings="tracking"]').click();
     assert(await page.locator('[name="dsp.tracking_mixer_bits"]').isVisible());
     await page.locator('[name="tracking.beidou_spacing_chips"]').fill('0.21');
@@ -324,7 +325,7 @@ histogram_update_hz=20
       assert(await page.locator('#apply').isDisabled(), 'Telemetry must not enable Apply for a reference-only topic, even with another unsaved draft');
     }
     assert.equal(await ring.inputValue(), '32', 'Reference navigation preserves the real receiver draft');
-    await page.locator('[data-settings="source"]').click();
+    await select('source');
     const rate = page.locator('[name="frontend.sample_rate_hz"]');
     await rate.fill('0'); await rate.blur();
     await until(() => rate.getAttribute('aria-invalid').then(value => value === 'true'), 'visible invalid sample-rate feedback');
@@ -337,6 +338,7 @@ histogram_update_hz=20
     await until(() => page.locator('#configBadge').textContent().then(value => /^r\d+$/.test(value)), 'valid profile saved');
     const applied = await get('config');
     assert.doesNotMatch(applied.ini, /^\[beidou_acquisition\]\r?\nenabled=/m);
+    await select('setup');
     await page.locator('[data-settings="acquisition"]').click();
     assert.equal(await pfa.inputValue(), '1e-9');
     await select('rf');
@@ -448,6 +450,7 @@ histogram_update_hz=20
     await screenshot('workspace-rf-mobile-real-replay.png');
     await select('setup');
     for (const topic of ['source', ...referenceTopics]) {
+      await select(topic === 'source' ? 'source' : 'setup');
       await page.locator(`[data-settings="${topic}"]`).click();
       await configurationShown(topic);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),

@@ -2,13 +2,28 @@
 
 ## Operating model
 
-Home retains the receiver workflow and session overview under a disclosure panel. Its three cards use distinct icons, with separate workspace buttons and switches for the requested state. The sidebar links directly to the areas and keeps GNSS channel diagnostics, navigation and PVT together. Shared input and capture status are visible across the application. Source settings use the existing profile, replay picker, device capability checks and gain calibration. To replace the source, deactivate its processing consumers, stop capture, then apply the new source profile.
+The top bar links to Home and the three workspaces. GNSS detail navigation appears within the Receiver workspace. Home shows the module cards and four common stream counters. A compact set of RX counters remains visible in the shared RX bar.
+
+RX settings open a dedicated workspace directly from that bar. The single INI form and draft are shared with GNSS configuration. Source, replay, session limits, buffers, recording and profile tools are available from the shared RX workspace. GNSS tabs cover signals, acquisition, tracking and navigation. The TX configuration area is reserved for Signal Generator and displays its availability.
 
 Signal Monitoring reuses the spectrum/PSD, two waterfalls, two Morlet scalograms, I/Q histograms and amplitude statistics. Choose producers with **Analyses to run**. **Analysis settings** changes the numerical settings. **Display settings**, the plot switches and **Pause plots** control browser presentation. The spectrum and two waterfalls share one PSD calculation. The two scalograms share one wavelet result. Waterfall history and rendering are browser-side and advance while the RF views request snapshots. Histogram statistics and Morlet transforms are independent of PSD.
 
 GNSS Receiver retains configuration, channel allocation, acquisition and tracking observations, correlators, navigation and Galileo OSNMA access, and PVT/map/sky view. The complete INI remains editable while the shared input is idle. Analysis settings use the established live analysis configuration endpoint. Full-profile save is required for persistence. The module requests and monitor lane mask are runtime state, and plot settings are browser presentation state. A newly started service waits for an explicit operational command.
 
 Signal Generator has an informational workspace with an unavailable control. The executable exposes neither file synthesis nor a synthetic frontend. Synthetic samples in test fixtures and development profiling are outside the operator service. File output and internal routing are future capabilities.
+
+### SiGe RX availability
+
+A saved SiGe profile can be opened by a replay-only executable. The shared RX
+bar reports missing SiGe support using the connected service capability and
+blocks starting the source from the console. The profile remains editable.
+
+Build with `cmake -DMULTISDR=ON -P build.cmake` and use the exact executable on
+the script's `Launch:` line. The executable's `--version` must report
+`native-SiGe=yes`. Then use `--list-devices` to check USB enumeration. SiGe can
+appear as FX2 boot `1781:0b39` or native I/Q `16c0:072f`. Opening the boot
+device loads the embedded firmware and waits for the runtime USB device. USB
+access is needed for both identities.
 
 ## Common sample path and lifecycle
 

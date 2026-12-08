@@ -37,9 +37,9 @@ const fields = [
   ['File replay', 'replay.sample_limit', 'Range length', 'number', null, 'pairs', '0 = remainder of file'],
   ['File replay', 'replay.realtime', 'Real-time pacing', 'select', ['true', 'false']],
   ['File replay', 'replay.loop', 'Repeat range', 'select', ['true', 'false'], '', 'Each rewind reports a discontinuity'],
-  ['Receiver', 'receiver.mode', 'Mode', 'select', ['capture', 'record']],
-  ['Receiver', 'receiver.run_seconds', 'Run duration', 'number', null, 's', '0 = until Stop'],
-  ['Receiver', 'receiver.idle_timeout_ms', 'Input timeout', 'number', null, 'ms'],
+  ['RX session', 'receiver.mode', 'Mode', 'select', ['capture', 'record']],
+  ['RX session', 'receiver.run_seconds', 'Run duration', 'number', null, 's', '0 = until Stop'],
+  ['RX session', 'receiver.idle_timeout_ms', 'Input timeout', 'number', null, 'ms'],
   ['Buffers', 'buffer.window_samples', 'Common window', 'number', null, 'pairs'],
   ['Buffers', 'buffer.ingress_blocks', 'Frontend slots', 'number'],
   ['Buffers', 'buffer.ring_blocks', 'Central ring slots', 'number'],
@@ -348,14 +348,34 @@ const settingsTopics = {
   recording: ['Capture to disk', 'Choose a name, receiver-side folder and pre/post capture point.', 'Before start'],
   profile: ['Profile tools', 'Import, export, validate or inspect the complete receiver profile.', 'INI profile']
 };
-/** Show a bounded set of settings without changing the INI profile or diagnostics subscription. */
+const sharedTopics = new Set(['source', 'recording', 'profile']);
+function openProfileSettings(topic) {
+  selectSettings(topic);
+  showView(sharedTopics.has(topic) ? 'source' : 'setup');
+}
+
+/** Use one configuration form and one draft across the shared RX and GNSS routes. */
 function selectSettings(topic) {
   if (!Object.hasOwn(settingsTopics, topic)) return;
   selectedSettings = topic;
-  document.querySelectorAll('[data-settings]').forEach(button => { const active = button.dataset.settings === topic; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
+  const shared = sharedTopics.has(topic);
+  const host = $(shared ? 'sourceView' : 'configurationView');
+  const shell = $('configurationShell');
+  if (shell.parentNode !== host) host.append(shell);
+  $('configurationTitle').textContent = shared ? 'Shared RX settings' : 'Receiver configuration';
+  $('configurationDescription').textContent = shared
+    ? 'One input for Signal Monitoring, GNSS Receiver and recording. Apply changes while shared RX is idle.'
+    : 'Configure GNSS signals and processing while shared RX is idle.';
+  $('receiverModuleControls').hidden = shared;
+  for (const button of document.querySelectorAll('[data-settings]')) {
+    const active = button.dataset.settings === topic;
+    button.hidden = sharedTopics.has(button.dataset.settings) !== shared;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
   const [title, hint, mode] = settingsTopics[topic]; $('settingsTitle').textContent = title; $('settingsHint').textContent = hint; $('settingsMode').textContent = mode;
-  $('configForm').classList.toggle('hidden', !['source', 'receiver', 'recording'].includes(topic) && ![...(moduleForm?.groups.values() || [])].some(g => g.topic === topic));
-  const groups = {source: ['Frontend', 'HackRF', 'RTL-SDR', 'bladeRF', 'File replay'], receiver: ['Receiver', 'Buffers'], acquisition: [], recording: ['Recording']};
+  $('configForm').classList.toggle('hidden', !['source', 'recording'].includes(topic) && ![...(moduleForm?.groups.values() || [])].some(g => g.topic === topic));
+  const groups = {source: ['Frontend', 'HackRF', 'RTL-SDR', 'bladeRF', 'File replay', 'RX session', 'Buffers'], receiver: [], acquisition: [], recording: ['Recording']};
   document.querySelectorAll('#fields [data-group]').forEach(group => group.classList.toggle('topic-hidden', !(groups[topic] || []).includes(group.dataset.group) && moduleForm?.groups.get(group.dataset.group)?.topic !== topic));
   $('sourcePresets').classList.toggle('hidden', topic !== 'source');
   $('calibrationStatus').classList.toggle('hidden', topic !== 'source');
@@ -370,7 +390,7 @@ function validateProfileFields() {
   const invalid = [...$('configForm').elements].find(input => profileErrors.has(input.name));
   if (!invalid) return true;
   const group = invalid.closest('[data-group]')?.dataset.group;
-  selectSettings(moduleForm?.groups.get(group)?.topic || (group === 'Recording' ? 'recording' : ['GPS acquisition','Acquisition refinement'].includes(group) ? 'acquisition' : ['Receiver', 'Buffers','GPS receiver'].includes(group) ? 'receiver' : 'source'));
+  openProfileSettings(moduleForm?.groups.get(group)?.topic || (group === 'Recording' ? 'recording' : ['GPS acquisition','Acquisition refinement'].includes(group) ? 'acquisition' : group === 'GPS receiver' ? 'receiver' : 'source'));
   invalid.focus(); return false;
 }
 function buildForm() {
@@ -494,6 +514,10 @@ function controls() {
   const sourceSelect=document.querySelector('[name="frontend.type"]'); if(sourceSelect){for(const option of sourceSelect.options)option.disabled=option.value!=='file' && !capabilities?.[option.value];}
   moduleForm?.update($('configForm'), values, ready);
   $('validate').disabled = !connected() || httpBusy;
+  const unavailable = sourceUnavailable();
+  const warning = $('sourceUnavailable');
+  if (warning.textContent !== unavailable) warning.textContent = unavailable;
+  warning.classList.toggle('hidden', !unavailable);
   updateModuleControls(ready, running, commandPending);
   $('recordStart').disabled = !(running || ready && !dirty && sourceConfigured()) || commandPending || status?.recording_state !== 'off';
   $('recordStop').disabled = !running || commandPending || status.recording_state !== 'recording';
@@ -501,7 +525,14 @@ function controls() {
   for (const input of $('analysisForm').elements) input.disabled = !connected() || httpBusy || pendingCommand !== null || ['starting', 'stopping'].includes(status?.state);
   receiverWorkspace?.update({status, capabilities, profile:savedValues, draft:values, revision, dirty, connected:connected(), editable:ready});
 }
-const sourceConfigured = () => savedValues['frontend.type'] !== 'file' || Boolean(savedValues['replay.path']);
+function sourceUnavailable() {
+  const name = savedValues['frontend.type'];
+  if (!capabilities || !name || name === 'file' || capabilities[name] !== false) return '';
+  const label = {sige:'SiGe', hackrf:'HackRF', rtlsdr:'RTL-SDR', bladerf:'bladeRF'}[name] || name;
+  return label + ' support is not compiled into this executable. Build with cmake -DMULTISDR=ON -P build.cmake, then start the executable from the -multisdr directory.';
+}
+const sourceConfigured = () => !sourceUnavailable() &&
+  (savedValues['frontend.type'] === 'file' ? Boolean(savedValues['replay.path']) : Boolean(savedValues['frontend.type']));
 const analysisChoices = ['computeSpectrum', 'computeHistogram', 'computeWavelet'];
 let lastAppliedMonitorMask;
 function selectedAnalyses() {
@@ -639,6 +670,10 @@ function renderStatus(next) {
   $('written').textContent = bytes(BigInt(next.written_samples) * (['SC16_Q11','CI16'].includes(next.sample_format)?4n:2n));
   $('recordState').textContent = next.recording_state === 'recording' ? 'Recording active' : `Recording ${next.recording_state}`;
   $('dropped').textContent = pairs(next.known_dropped_samples); $('gaps').textContent = `${pairs(next.gap_events)} gap events`;
+  for (const counter of document.querySelectorAll('[data-counter]')) {
+    const value = $(counter.dataset.counter).textContent;
+    if (counter.textContent !== value) counter.textContent = value;
+  }
   $('inputQueue').textContent = `${pairs(next.input_queued_samples)} pairs`; $('recordQueue').textContent = `${pairs(next.recording_queued_samples)} pairs`;
   $('inputProgress').value = next.ingress_available ? Number(next.ingress_occupancy_percent) : 0;
   $('recordProgress').value = 100 * Number(next.recording_queued_samples) / (Number(savedValues['recording.queue_blocks']) * Number(savedValues['buffer.window_samples']) || 1);
@@ -873,7 +908,7 @@ function syncPlotVisibility(){
     const enabled=plotEnabled(id),message=$(`${id}Disabled`);
     $(`${id}Body`).classList.toggle('hidden',!enabled);
     message.classList.toggle('hidden',enabled);
-    const text=computation?`${id==='spectrum'?'Spectrum':'Waterfall'} disabled.`:'FFT computation is off. Use Enable to restart it.';
+    const text=computation?`${id==='spectrum'?'Spectrum':'Waterfall'} disabled.`:'Enable Spectrum / PSD in Analysis settings to make spectral data available.';
     if(message.textContent!==text)message.textContent=text;
   }
 }
@@ -1425,6 +1460,9 @@ receiverWorkspace = createReceiverWorkspace({
   },
   onViewChange(view) {
     activeWorkspaceView = view;
+    $('rxSession').hidden = view === 'generator';
+    if (view === 'source' && !sharedTopics.has(selectedSettings)) selectSettings('source');
+    if (view === 'setup' && sharedTopics.has(selectedSettings)) selectSettings('receiver');
     requestStatus();
     if (view === 'rf') requestAnimationFrame(drawAnalysis);
   },
@@ -1435,15 +1473,14 @@ receiverWorkspace = createReceiverWorkspace({
       panel.open = true;
       panel.querySelector('summary').focus();
     } else {
-      showView('setup');
-      selectSettings(topic);
+      openProfileSettings(topic);
       document.querySelector(`[data-settings="${topic}"]`)?.focus();
     }
   },
   onPlotInterestChange() { requestStatus(); },
   onBrowseReplay() {
     if (!editable()) { notice('Stop the receiver before choosing another input file.', true); return; }
-    showView('setup'); selectSettings('source'); $('browseReplay').click();
+    openProfileSettings('source'); $('browseReplay').click();
   }
 });
 installParameterHelp();
@@ -1543,7 +1580,7 @@ $('pickerUse').addEventListener('click', () => {
   const keys = ['frontend.type','replay.format','replay.path','replay.start_sample','replay.sample_limit','receiver.run_seconds','receiver.mode','recording.enabled'];
   if (replaySelection.metadata_available) keys.push('frontend.sample_rate_hz','frontend.center_frequency_hz','frontend.signal_frequency_hz','hackrf.bandwidth_hz','buffer.window_samples','replay.spectrum_inverted');
   for (const key of keys) values[key] = draft[key];
-  buildForm(); dirtyState(true); selectSettings('source'); $('showConfiguration').click();
+  buildForm(); dirtyState(true); openProfileSettings('source');
   notice(replaySelection.metadata_available ? 'Replay metadata loaded into the draft. Review, Apply & save, then Start receiver.' : 'File selected. Set sampling rate and RF parameters, then Apply & save.');
   $('replayFileDialog').close();
 });

@@ -93,8 +93,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert(await page.locator('#analysisForm').evaluate(form => form.noValidate), 'Analysis validation must not use transient native popups');
     await page.locator('#showObservation').click();
     await page.locator('#refresh').selectOption('33');
-    await page.locator('#showConfiguration').click();
-    await page.locator('[data-settings=source]').click();
+    await page.locator('#showRxSettings').click();
     await page.locator('#rtlPreset').click();
     const rate = field('frontend.sample_rate_hz');
     assert.equal(await rate.inputValue(), '2.4');
@@ -148,7 +147,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert(await ppm.evaluate(input => input.checkValidity()), 'Negative frequency correction is valid');
     await correctedField(ppm);
 
-    await page.locator('[data-settings="receiver"]').click();
+    await page.locator('[data-settings="source"]').click();
     const ring = field('buffer.ring_blocks');
     for (const value of ['1.5', '0', '']) {
       await ring.fill(value);
@@ -163,7 +162,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.locator('[data-settings="profile"]').click();
     await page.locator('#apply').click();
     await invalidField(windowSamples);
-    assert.equal(await page.locator('[data-settings="receiver"]').getAttribute('aria-pressed'), 'true', 'Validation must reveal the topic containing the invalid field');
+    assert.equal(await page.locator('[data-settings="source"]').getAttribute('aria-pressed'), 'true', 'Validation must reveal the topic containing the invalid field');
     await windowSamples.fill('2400');
     await correctedField(windowSamples);
     const timeout = field('receiver.idle_timeout_ms');

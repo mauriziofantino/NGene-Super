@@ -169,12 +169,16 @@ histogram_update_hz=12
     await page.goto(base);
     await until(async () => await page.locator('#connection').textContent() === 'Connected', 'browser connected');
     assert(await page.locator('#journeyView').isVisible());
+    assert(await page.locator('#journeyView #processed').isVisible());
+    assert.equal(await page.locator('.workspace-sidebar').count(), 0);
     assert.equal(await page.locator('#journeyView .module-icon').count(), 3);
     const monitorSwitch = page.getByRole('switch', {name:'Signal Monitoring enabled'});
     assert.equal(await monitorSwitch.getAttribute('aria-checked'), 'false');
     await measure('all inactive');
     await navigate('generator');
     assert.equal(await page.locator('#generatorView [data-module-action]').getAttribute('aria-disabled'), 'true');
+    assert(await page.getByRole('heading', {name:'TX configuration'}).isVisible());
+    assert(!await page.locator('#rxSession').isVisible());
     await navigate('rf');
     await page.locator('#computeHistogram').uncheck();
     await page.locator('[data-open-settings="analysis"]').first().click();
@@ -186,8 +190,11 @@ histogram_update_hz=12
     assert(await page.getByRole('tooltip').isVisible());
     await page.getByRole('heading', {name:'Signal Monitoring', exact:true}).hover();
     assert.equal(await page.getByRole('tooltip').count(), 0, 'Tooltip hides after pointer leaves');
-    await navigate('setup');
-    await page.locator('[data-settings="source"]').click();
+    assert(!await page.locator('#processed').isVisible());
+    await page.locator('#showRxSettings').click();
+    assert(await page.locator('#sourceView').isVisible());
+    assert(!await page.locator('#configurationView').isVisible());
+    assert(!await page.locator('[data-settings="receiver"]').isVisible());
     const editableField = page.locator('[name="frontend.sample_rate_hz"]');
     assert(await editableField.isEnabled());
     assert.match(await editableField.getAttribute('aria-description'), /pairs per second/);
@@ -228,6 +235,8 @@ histogram_update_hz=12
 
     const channelTracking = s => s.tracking?.some(channel => channel.active && BigInt(channel.integrations) > 0n);
     await navigate('setup');
+    assert(!await page.locator('[name="frontend.sample_rate_hz"]').isVisible());
+    assert(await page.locator('#gnssNavigation').isVisible());
     await page.locator('#start').click();
     const both = await wait(s => s.receiver_active && s.monitor_active_mask === 3 && channelTracking(s), 'shared GPS tracking and RF');
     await measure('GNSS and monitoring');
@@ -291,6 +300,21 @@ histogram_update_hz=12
     const failed = await wait(s => s.state === 'error', 'unavailable source');
     assert.equal(failed.monitor_active_mask, 0);
     noGnss(failed);
+    if (!(await get('bootstrap')).sige) {
+      await navigate('rf');
+      const current = await get('config');
+      await post('config', {revision:current.revision, ini:current.ini
+        .replace('type=file', 'type=sige')
+        .replace('sample_rate_hz=2400000', 'sample_rate_hz=8183800')
+        .replace('center_frequency_hz=1575420000', 'center_frequency_hz=1575381500')});
+      await until(() => page.locator('#sourceUnavailable').isVisible(), 'unsupported SiGe warning');
+      assert.match(await page.locator('#sourceUnavailable').textContent(), /SiGe.*MULTISDR=ON/);
+      assert(await page.locator('#recordStart').isDisabled());
+      await navigate('setup');
+      assert(await page.locator('#start').isDisabled());
+      await page.locator('#showRxSettings').click();
+      assert(await page.locator('[name="frontend.type"]').isEnabled(), 'Unsupported saved source can be changed');
+    }
     assert.deepEqual(errors, []);
     console.log('PASS: module lifecycle, paced GPS replay, processing counters, recording, source change and contextual help');
   } finally {

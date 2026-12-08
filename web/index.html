@@ -12,48 +12,59 @@
 <body>
 <a class="skip-link" href="#receiverWorkspace">Skip to receiver workspace</a>
 <div class="receiver-app">
-  <aside class="workspace-sidebar" aria-label="Application navigation">
-    <a class="brand workspace-brand" href="/" aria-label="NGene receiver home"><img class="brandmark" src="/ngene-logo.svg" alt="" width="42" height="42"><span>NGene<small>SOFTWARE GNSS RECEIVER</small></span></a>
-    <p class="workspace-side-title">WORKSPACES</p>
-    <nav class="workspace-nav" aria-label="Workspaces and services">
+  <header class="application-header">
+    <div class="application-bar">
+      <a class="brand workspace-brand" href="/" aria-label="NGene receiver home"><img class="brandmark" src="/ngene-logo.svg" alt="" width="42" height="42"><span>NGene<small>SOFTWARE GNSS RECEIVER</small></span></a>
+      <nav class="workspace-nav" aria-label="Workspaces">
       <button type="button" class="workspace-nav-item" data-view="journey" aria-controls="journeyView" aria-pressed="false"><span class="workspace-nav-name">Home</span></button>
       <button type="button" id="showConfiguration" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false"><span class="workspace-nav-name">GNSS Receiver</span></button>
       <button type="button" id="showObservation" class="workspace-nav-item" data-view="rf" aria-controls="observationView" aria-pressed="false"><span class="workspace-nav-name">Signal Monitoring</span></button>
       <button type="button" class="workspace-nav-item" data-view="generator" aria-controls="generatorView" aria-pressed="false"><span class="workspace-nav-name">Signal Generator</span></button>
     </nav>
-    <p class="workspace-side-title">GNSS RECEIVER</p>
-    <nav class="workspace-nav" aria-label="GNSS receiver views">
-      <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-name">Channels</span></button>
-      <button type="button" class="workspace-nav-item" data-view="navigation" aria-controls="navigationView" aria-pressed="false"><span class="workspace-nav-name">Navigation data</span></button>
-      <button type="button" class="workspace-nav-item" data-view="pvt" aria-controls="pvtView" aria-pressed="false"><span class="workspace-nav-name">PVT solution</span></button>
-    </nav>
-    <p class="workspace-side-title">SHARED SERVICES</p>
-    <nav class="workspace-nav" aria-label="Shared services">
+      <div class="topmeta"><span id="platform">Connecting&#8230;</span><span id="connection" class="connection">Offline</span><button id="exit" class="quiet" type="button">Exit service</button></div>
+    </div>
+    <div class="application-context">
+      <strong id="workspaceCrumb">Home</strong>
+      <nav class="workspace-nav" aria-label="Shared services">
       <button type="button" class="workspace-nav-item" data-view="record" aria-controls="recordingView" aria-pressed="false"><span class="workspace-nav-name">Recording & replay</span></button>
       <button type="button" class="workspace-nav-item" data-view="health" aria-controls="healthView" aria-pressed="false"><span class="workspace-nav-name">System health</span></button>
     </nav>
-  </aside>
+    </div>
+  </header>
   <div class="workspace-main">
-    <header class="topbar workspace-topbar"><div class="workspace-breadcrumb">NGENE EVO <span aria-hidden="true">/</span> <strong id="workspaceCrumb">Home</strong></div><div class="topmeta"><span id="platform">Connecting&#8230;</span><span id="connection" class="connection">Offline</span><button id="exit" class="quiet" type="button">Exit service</button></div></header>
     <div class="workspace"><main id="receiverWorkspace" tabindex="-1">
-      <section class="session card" aria-labelledby="receiverSessionTitle">
+      <section id="rxSession" class="session card" aria-labelledby="receiverSessionTitle">
         <div class="source-bar">
-          <div><h2 id="receiverSessionTitle">Shared input</h2><p id="streamDescription" class="muted">Connecting…</p></div>
+          <div><h2 id="receiverSessionTitle">Shared RX</h2><p id="streamDescription" class="muted">Connecting…</p></div>
           <div class="controls"><span id="runState" class="state">Stopped</span><span id="revision" class="muted"></span>
-            <button type="button" data-open-settings="source">Source settings</button>
+            <button type="button" id="showRxSettings" data-open-settings="source" data-view="source" aria-controls="sourceView">RX settings</button>
             <button id="recordStart" class="record-button" type="button"><span class="rec-dot" aria-hidden="true"></span> Start recording</button>
             <button id="recordStop" class="secondary" type="button">Stop recording</button>
             <span id="sharedRecording" class="badge">Recording off</span>
           </div>
         </div>
+        <div class="source-counters" aria-label="Shared RX counters">
+          <span>Processed <strong data-counter="processed">0</strong> I/Q pairs</span>
+          <span>Delivery <strong data-counter="rate">—</strong></span>
+          <span>Lost <strong data-counter="dropped">0</strong> I/Q pairs</span>
+          <span>Written <strong data-counter="written">0 B</strong></span>
+        </div>
+        <p id="sourceUnavailable" class="source-unavailable hidden" role="status"></p>
         <div id="notice" role="status" aria-live="polite" class="notice">The console is connecting to the local receiver.</div>
       </section>
-<div id="journeyView" class="hidden" data-workspace-view="journey" role="region" aria-label="Overview"></div>
+<div id="journeyView" class="hidden" data-workspace-view="journey" role="region" aria-label="Home"><div id="homeModules"></div><section class="metrics" aria-label="Live counters"><article class="metric card"><span>PROCESSED I/Q PAIRS</span><strong id="processed">0</strong><small id="windows">0 common windows</small></article><article class="metric card"><span>INPUT DELIVERY RATE</span><strong id="rate">—</strong><small id="elapsed">Elapsed 00:00</small></article><article class="metric card"><span>I/Q WRITTEN</span><strong id="written">0 B</strong><small id="recordState">Recording off</small></article><article class="metric card"><span>KNOWN INPUT LOSSES</span><strong id="dropped">0</strong><small id="gaps">0 gap events</small></article></section></div>
+<nav id="gnssNavigation" class="workspace-nav gnss-navigation" hidden aria-label="GNSS receiver views">
+      <button type="button" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false">Configuration</button>
+      <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-name">Channels</span></button>
+      <button type="button" class="workspace-nav-item" data-view="navigation" aria-controls="navigationView" aria-pressed="false"><span class="workspace-nav-name">Navigation data</span></button>
+      <button type="button" class="workspace-nav-item" data-view="pvt" aria-controls="pvtView" aria-pressed="false"><span class="workspace-nav-name">PVT solution</span></button>
+    </nav>
 <div id="generatorView" class="hidden" data-workspace-view="generator" role="region" aria-labelledby="generatorTitle">
   <section class="card module-card"><h1 id="generatorTitle">Signal Generator</h1>
     <p class="badge" data-module-state="generator">Unavailable in this build</p>
     <button type="button" aria-disabled="true" data-module-action="generator">Activate</button>
-    <p>This build has no operational synthetic I/Q generator. Saving generated samples and using them as the shared input are unavailable.</p>
+    <h2>TX configuration</h2>
+    <p>Synthetic generation and TX output are unavailable in this build.</p>
   </section>
 </div>
 <div id="trackingView" class="hidden" data-workspace-view="tracking" role="region" aria-label="Tracking"></div>
@@ -61,14 +72,14 @@
 <div id="osnmaView" class="hidden" data-workspace-view="osnma" role="region" aria-label="Galileo OSNMA"></div>
 <div id="pvtView" class="hidden" data-workspace-view="pvt" role="region" aria-label="PVT solution"></div>
 <div id="configurationView" class="hidden" data-workspace-view="setup" role="region" aria-label="Receiver configuration">
-<section class="card configuration-shell">
-<div class="configuration-heading"><div><span class="eyebrow">NGENE / SETTINGS</span><h2>Receiver configuration</h2><p class="muted">Configure signals, acquisition, tracking and navigation. Profile changes apply while the shared input is stopped.</p></div><span id="configBadge" class="badge">Loading</span></div>
-<div class="module-controls"><span class="badge" data-module-state="receiver">Inactive</span>
+<section id="configurationShell" class="card configuration-shell">
+<div class="configuration-heading"><div><h2 id="configurationTitle">Receiver configuration</h2><p id="configurationDescription" class="muted">Profile changes apply while shared RX is stopped.</p></div><span id="configBadge" class="badge">Loading</span></div>
+<div id="receiverModuleControls" class="module-controls"><span class="badge" data-module-state="receiver">Inactive</span>
   <button id="start" type="button" class="primary">Activate receiver</button>
   <button id="stop" type="button">Deactivate receiver</button>
 </div>
 <nav class="settings-tabs" aria-label="Configuration sections">
-<button type="button" data-settings="source" aria-pressed="false">Front end</button>
+<button type="button" data-settings="source" aria-pressed="false">RX front end</button>
 <button type="button" data-settings="receiver" aria-pressed="true" class="active">Receiver &amp; signals</button>
 <button type="button" data-settings="acquisition" aria-pressed="false">Acquisition</button>
 <button type="button" data-settings="tracking" aria-pressed="false">Tracking</button>
@@ -79,7 +90,7 @@
 <div class="settings-context"><div><h3 id="settingsTitle">Front end</h3><p id="settingsHint" class="muted">Choose the input source, sample format, RF tuning and gain before starting.</p></div><span id="settingsMode" class="badge">Before start</span></div>
 <div class="settings-content">
 <div class="preset-row" id="sourcePresets"><button id="browseReplay">Browse I/Q files…</button><button id="filePreset">Recorded I/Q</button><button id="hackrfPreset">HackRF L1</button><button id="rtlPreset">RTL-SDR L1</button><button id="bladePreset">bladeRF L1</button><button id="sigePreset">SiGe native I/Q</button><button id="deviceLimits">Query device limits</button><button id="calibrateGains" type="button">Calibrate gains</button></div>
-<p class="muted hidden" id="sigeInfo">SiGe native I/Q ? Fs 8.1838 MHz ? GPS L1 ? IF +38.4 kHz ? 1-bit I and Q stored as signed bytes. Hardware parameters are fixed; native-I/Q firmware must already be loaded.</p>
+<p class="muted hidden" id="sigeInfo">SiGe native I/Q · 8.1838 Msps · GPS L1 · +38.5 kHz IF. The receiver loads the embedded firmware when it opens a compatible FX2 boot device.</p>
 <button id="cancelCalibration" type="button" class="danger hidden" title="Stop measurements, release the SDR and keep existing gains" disabled>Stop calibration</button>
 <p class="muted" id="calibrationStatus" role="status">Calibrate compares native ADC loading while the receiver is stopped. Progress and cancellation remain available. This does not measure GNSS sensitivity; review the suggestion before Apply &amp; save.</p>
 <div id="gnssSettings" class="hidden"></div>
@@ -91,6 +102,7 @@
 </div>
 <div class="configuration-footer"><p id="configMessage" class="muted">Waiting for configuration…</p><button id="apply" class="primary">Apply &amp; save full profile</button></div>
 </section></div>
+<div id="sourceView" class="hidden" data-workspace-view="source" role="region" aria-label="Shared RX settings"></div>
 <div id="observationView" class="hidden" data-workspace-view="rf" role="region" aria-labelledby="rfWorkspaceTitle">
   <header class="workspace-hero"><div><h1 id="rfWorkspaceTitle">Signal Monitoring</h1><p id="monitorDataState" class="muted">Waiting for the local service</p></div><div class="workspace-actions"><span class="badge" data-module-state="monitoring">Inactive</span><button type="button" data-module-action="monitoring" class="primary">Activate</button><button type="button" data-module-resume="monitoring" hidden>Resume</button></div></header>
   <fieldset class="card monitoring-selection"><legend>Analyses to run</legend>
@@ -109,7 +121,7 @@
 <label class="field">Histogram scale<select id="histScale"><option value="count">Counts</option><option value="percent">Percent</option></select></label><label class="field">Histogram Y maximum<input id="histMax" type="number" min="0" step="any" value="0"><small>0 = automatic</small></label>
 <button id="autoScale" type="button">Fit current spectrum &amp; colours</button></div><p id="displayNotice" class="muted">Plots show the full frequency band. Time increases to the right. Both waterfalls share history and colour limits. Time ticks use the configured snapshot rate.</p></fieldset></section>
 </details>
-<div class="diagnostic-toolbar"><label><input type="checkbox" id="showHistogram" checked> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div><section class="metrics" aria-label="Live counters"><article class="metric card"><span>PROCESSED I/Q PAIRS</span><strong id="processed">0</strong><small id="windows">0 common windows</small></article><article class="metric card"><span>INPUT DELIVERY RATE</span><strong id="rate">—</strong><small id="elapsed">Elapsed 00:00</small></article><article class="metric card"><span>I/Q WRITTEN</span><strong id="written">0 B</strong><small id="recordState">Recording off</small></article><article class="metric card"><span>KNOWN INPUT LOSSES</span><strong id="dropped">0</strong><small id="gaps">0 gap events</small></article></section>
+<div class="diagnostic-toolbar"><label><input type="checkbox" id="showHistogram" checked> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div>
 <section id="spectrumPanel" class="card spectrum-card" aria-labelledby="plotsTitle">
 <div class="panel-heading"><div><span class="eyebrow">FREQUENCY DOMAIN</span><h2 id="plotsTitle">Spectrum &amp; waterfall</h2></div><div class="plot-controls"><span id="fftBackend" class="badge">Integer FFT</span><label>Refresh <select id="refresh"><option value="33">30 Hz</option><option value="50">20 Hz</option><option value="100">10 Hz</option><option value="250" selected>4 Hz</option><option value="500">2 Hz</option><option value="1000">1 Hz</option></select></label><button type="button" data-open-settings="analysis" class="quiet">Spectrum settings</button><button id="pausePlot" class="quiet">Pause plots</button></div></div>
 <p id="plotNotice" class="plot-disabled error hidden" role="alert"></p>

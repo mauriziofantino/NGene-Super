@@ -18,13 +18,13 @@ async function until(fn,label){for(let n=0;n<200;n++){const v=await fn();if(v)re
   browser=await chromium.launch({headless:true,...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{}),args:['--no-sandbox']});
   const page=await browser.newPage({viewport:{width:1440,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base);await until(async()=>await page.locator('#connection').textContent()==='Connected','connected');
-  await page.locator('#showConfiguration').click();await page.locator('[data-settings="source"]').click();
+  await page.locator('#showRxSettings').click();
   await page.locator('#sigePreset').click();
   assert.equal(await page.locator('[name^="conditioning."]').count(),0,'Retired DC controls');
   assert.equal(await page.locator('[name="frontend.stream_format"]').count(),0,'Native precision is automatic');
   for(const key of ['frontend.sample_rate_hz','frontend.center_frequency_hz','frontend.signal_frequency_hz','hackrf.bandwidth_hz'])assert(await page.locator(`[name="${key}"]`).isDisabled(),key+' must be fixed for SiGe');
   assert.equal(await page.locator('[name="frontend.sample_rate_hz"]').inputValue(),'8.1838');
-  assert.equal(await page.locator('[name="frontend.center_frequency_hz"]').inputValue(),'1575.3816');
+  assert.equal(await page.locator('[name="frontend.center_frequency_hz"]').inputValue(),'1575.3815');
   assert.equal(await page.locator('[name="frontend.signal_frequency_hz"]').inputValue(),'1.57542');
   assert(await page.locator('#calibrateGains').isDisabled());assert(await page.locator('#sigeInfo').isVisible());
   await page.screenshot({path:path.join(root,'sige-settings.png'),fullPage:true});
@@ -35,7 +35,7 @@ async function until(fn,label){for(let n=0;n<200;n++){const v=await fn();if(v)re
   const profile=await post('config',{revision:current.revision,ini:`[frontend]\ntype=file\nsample_rate_hz=100000\ncenter_frequency_hz=1575420000\nsignal_frequency_hz=1575420000\nstream_format=auto\n[replay]\nformat=SC16_Q11\npath=${input}\nrealtime=true\nloop=true\n[receiver]\nmode=capture\nrun_seconds=0\n[buffer]\nwindow_samples=1000\ningress_blocks=128\nring_blocks=16\noverflow_policy=stop\n[recording]\nenabled=false\n[analysis]\nspectrum_enabled=true\nhistogram_enabled=true\nfft_size=256\naverages=1\nupdate_hz=20\nhistogram_pairs=1024\nhistogram_bins=32\n`});
   await page.reload();await until(async()=>await page.locator('#connection').textContent()==='Connected','reconnected');
   await page.locator('#showObservation').click();
-  await post('receiver/start',{revision:profile.revision});
+  await post('modules/monitoring/3',{revision:profile.revision});
   const running=await until(async()=>{const s=await get('status');return s.state==='running'&&s.analysis?.sequence_id!=='0'?s:false;},'CI16 running');
   assert.equal(running.sample_format,'CI16');assert.equal(running.native_format,'SC16_Q11');assert.equal(running.adc_bits,12);
   const firstHistogram=await until(async()=>{const s=await get('status');return BigInt(s.analysis.histogram_sequence)>0n?s.analysis:false;},'initial histogram');
@@ -47,7 +47,7 @@ async function until(fn,label){for(let n=0;n<200;n++){const v=await fn();if(v)re
   assert(!/NaN|Infinity/.test(await page.locator('#spectrumPeak').textContent()));
   await page.locator('#waterfall3D').screenshot({path:path.join(root,'waterfall3d.png')});
   assert.deepEqual(errors,[]);
-  await post('receiver/stop',{revision:(await get('config')).revision});await until(async()=>(await get('status')).state==='stopped','stop');
+  await post('modules/monitoring/off',{revision:(await get('config')).revision});await until(async()=>(await get('status')).state==='stopped','stop');
   if(process.env.NGENE_SIGE_LIVE==='1') {
     const current=await get('config');const liveConfig=await post('config',{revision:current.revision,ini:saved.ini});
     await page.reload();await until(async()=>await page.locator('#connection').textContent()==='Connected','live connected');

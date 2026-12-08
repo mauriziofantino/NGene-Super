@@ -396,7 +396,7 @@ histogram_update_hz=30
     // unrelated unsaved receiver fields or unsubmitted Diagnostics edits.
     await post('receiver/stop', {revision:(await get('analysis/config')).revision});
     await until(() => page.locator('#runState').textContent().then(text => text === 'Idle'), 'receiver stopped for unsaved profile edits');
-    await page.locator('#showConfiguration').click();
+    await page.locator('#showRxSettings').click();
     await page.locator('[data-settings="recording"]').click();
     await page.locator('[name="recording.prefix"]').fill('unsaved_plot_draft');
     await showAnalysisSettings();
@@ -416,6 +416,7 @@ histogram_update_hz=30
     assert.equal(await page.locator('#analysis_fft_size').inputValue(), '1024', 'Header updates must preserve the dirty FFT-size input');
     assert.equal(await page.locator('#analysis_window').inputValue(), 'blackman', 'Header updates must preserve the dirty window input');
     assert.equal(await page.locator('#analysis_spectrum_enabled').inputValue(), 'true', 'Diagnostics master input must reflect the header update');
+    await page.locator('#showRxSettings').click();
     await page.locator('[data-settings="recording"]').click();
     assert.equal(await page.locator('[name="recording.prefix"]').inputValue(), 'unsaved_plot_draft', 'Header updates must preserve the unsaved receiver profile');
     assert(await page.locator('#apply').isEnabled(), 'The preserved receiver profile must remain editable');
