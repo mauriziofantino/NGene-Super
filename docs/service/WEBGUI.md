@@ -4,6 +4,8 @@
 
 The English GUI is included in the same project and C executable as the kernel. The local service remains running after Stop receiver. Closing the browser tab does not interrupt reception or recording; reopening the page shows the current state. Do not run multiple instances against the same device or profile directory.
 
+The workspace UI now uses explicit module control and shared input on demand. See the [operating model and validation](WEB_WORKSPACES.md). Legacy API examples below use whole-session receiver controls.
+
 ## Parameters and persistence
 
 The Acquisition view colours the active satellite search amber and completed confirmed

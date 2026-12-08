@@ -19,6 +19,8 @@ estimates again. Residual means remain observable rather than forced to zero per
 There is no IIR or streaming DC remover; shared and recorded samples remain unchanged.
 See [frontend decisions](FRONTEND_STREAM_DECISIONS.md).
 
+Workspace operation separates lane selection and presentation subscriptions. The explicit active mask independently controls PSD, histogram/statistics and wavelet producers, all fed from the common ring. The lease-driven behavior below describes the legacy whole-session start API. See [workspace processing control](WEB_WORKSPACES.md).
+
 ## Capture and ownership
 
 An optional worker computes PSD and histograms. Each lane has two private bursts of at most

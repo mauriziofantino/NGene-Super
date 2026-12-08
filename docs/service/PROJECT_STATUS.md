@@ -183,6 +183,8 @@ byte rescaling. The new candidates remain experimental. The bench verifies
 phase continuity and measures prompt deflection and saturation.
 [F5 offline bench](../../development/profiling/F5/README.md).
 
+The web Home opens Signal Monitoring, GNSS Receiver and the unavailable Signal Generator workspace. Explicit module controls share one input ring with the independent recorder. Monitor lane selection survives browser navigation. Local Windows replay validation and remaining platform checks are recorded in [WEB_WORKSPACES.md](WEB_WORKSPACES.md).
+
 Channels is a stable table with numeric C/N0 and horizontal bars. Total slots,
 GPS/Galileo reservations and automatic preference are configurable. Only the
 selected channel computes optional taps/current search display; confirmed maps

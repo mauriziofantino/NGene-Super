@@ -244,6 +244,7 @@ static int OpenRecording(TNgControl *c, TNgError *error)
     memset(&c->status.recording, 0, sizeof(c->status.recording));
     snprintf(c->status.recordingName, sizeof(c->status.recordingName), "%s", name);
     c->status.recordingState = NG_REC_ACTIVE;
+    NgConditionSignal(&c->managerWake);
     NgMutexUnlock(&c->mutex);
     return NG_OK;
 }

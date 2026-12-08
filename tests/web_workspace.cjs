@@ -11,7 +11,7 @@ const sequence = status => BigInt(status.analysis.sequence_id);
 const histogramSequence = status => BigInt(status.analysis.histogram_sequence);
 const views = {
   journey:'journeyView', setup:'configurationView', rf:'observationView',
-  tracking:'trackingView', navigation:'navigationView',
+  generator:'generatorView', tracking:'trackingView', navigation:'navigationView',
   pvt:'pvtView', record:'recordingView', health:'healthView'
 };
 
@@ -150,7 +150,7 @@ histogram_update_hz=20
     const shown = async key => {
       await until(() => page.locator(`#${views[key]}`).isVisible(), `${key} workspace visible`);
       const hash = new URL(page.url()).hash;
-      assert(hash === `#${key}` || (key === 'rf' && hash === ''), `${key} deep link (${hash})`);
+      assert(hash === `#${key}` || (key === 'journey' && hash === ''), `${key} deep link (${hash})`);
       for (const [other, id] of Object.entries(views)) {
         assert.equal(await page.locator(`#${id}`).isVisible(), other === key, `Only ${key} workspace should be displayed (${other})`);
         assert.equal(await page.locator(`#${id}`).getAttribute('data-workspace-view'), other, `${other} workspace identity`);
@@ -165,7 +165,7 @@ histogram_update_hz=20
       fs.mkdirSync(process.env.NGENE_WORKSPACE_SCREENSHOTS, {recursive:true});
       await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, name), fullPage:true});
     };
-    const configurationTopics = ['source', 'receiver', 'acquisition', 'tracking', 'navigation', 'recording', 'analysis', 'display', 'profile'];
+    const configurationTopics = ['source', 'receiver', 'acquisition', 'tracking', 'navigation', 'recording', 'profile'];
     const referenceTopics = ['receiver', 'acquisition', 'navigation'];
     const referenceOnlyTopics = [];
     const referencesDisabled = async () => {
@@ -176,7 +176,7 @@ histogram_update_hz=20
     };
     const configurationShown = async topic => {
       await shown('setup');
-      assert.equal(await page.locator('#workspaceCrumb').textContent(), 'Receiver configuration');
+      assert.equal(await page.locator('#workspaceCrumb').textContent(), 'GNSS Receiver');
       assert.equal(await page.locator(`[data-settings="${topic}"]`).getAttribute('aria-pressed'), 'true');
       for (const reference of referenceTopics) {
         assert.equal(await page.locator(`[data-receiver-settings="${reference}"]`).isVisible(), reference === topic,
@@ -187,8 +187,8 @@ histogram_update_hz=20
       await referencesDisabled();
     };
 
-    await shown('rf');
-    assert.equal(await page.locator('[data-workspace-view]').count(), 9, 'All receiver workspaces are present');
+    await shown('journey');
+    assert.equal(await page.locator('[data-workspace-view]').count(), 10, 'All receiver workspaces are present');
     assert.deepEqual(await page.evaluate(() => {
       const seen = new Set();
       return [...document.querySelectorAll('[id]')].map(node => node.id).filter(id => seen.has(id) || !seen.add(id));
@@ -208,7 +208,7 @@ histogram_update_hz=20
 
     // Receiver configuration groups the full chain while keeping unavailable modules read-only.
     await select('setup');
-    assert.equal(await page.locator('#showConfiguration .workspace-nav-name').textContent(), 'Receiver configuration');
+    assert.equal(await page.locator('#showConfiguration .workspace-nav-name').textContent(), 'GNSS Receiver');
     assert.deepEqual(await page.locator('[data-settings]').evaluateAll(buttons => buttons.map(button => button.dataset.settings)), configurationTopics);
     const beforeConfiguration = writes.length;
     for (const topic of configurationTopics) {
@@ -253,6 +253,7 @@ histogram_update_hz=20
 
     await select('journey');
     const beforeTour = writes.length;
+    await page.locator('.home-workflow summary').click();
     await page.locator('[data-tour="start"]').click();
     await shown('setup');
     assert.match(await page.locator('#workspaceTour').innerText(), /Receiver configuration/, 'Guided stage uses the complete receiver configuration name');
@@ -338,7 +339,8 @@ histogram_update_hz=20
     assert.doesNotMatch(applied.ini, /^\[beidou_acquisition\]\r?\nenabled=/m);
     await page.locator('[data-settings="acquisition"]').click();
     assert.equal(await pfa.inputValue(), '1e-9');
-    await page.locator('[data-settings="analysis"]').click();
+    await select('rf');
+    await page.locator('#monitorSettings summary').click();
     assert(await page.locator('#analysis_fft_mode').isVisible());
     assert.match(applied.ini, /gps_pll_bandwidth_hz=14(?:\r?\n|$)/);
     assert.match(applied.ini, /galileo_fll_gain=1.25(?:\r?\n|$)/);
@@ -358,7 +360,7 @@ histogram_update_hz=20
     // Real file replay drives RF, while no GNSS processing result is manufactured.
     await select('rf');
     await page.locator('#refresh').selectOption('33');
-    await page.locator('#start').click();
+    await post('receiver/start', {revision:(await get('config')).revision});
     await until(async () => (await get('status')).state === 'running', 'sample pipeline running');
     await until(async () => (await snapshot()).history.length >= 3, 'real waterfall history');
     const first = await get('status');
@@ -465,7 +467,7 @@ histogram_update_hz=20
     await until(async () => (await get('status')).state === 'stopped', 'receiver stopped');
     await post('shutdown', {});
     assert.equal(await exit, 0);
-    console.log('PASS: eight real receiver workspaces; nine receiver configuration topics and module shortcuts; original NGene reference values isolated from operational profiles and locked across telemetry; preserved front-end validation and receiver buffer save; hash/history/keyboard navigation; honest unavailable GNSS modules; loop replay PSD and 2D/3D waterfall; hidden-view diagnostic worker withdrawal and fresh resumption without stopping reception; real capture/transfer access; mobile layout; production CSP and embedded asset integrity.');
+    console.log('PASS: Home, module workspaces and shared services; seven receiver configuration topics and module shortcuts; original NGene reference values isolated from operational profiles and locked across telemetry; preserved front-end validation and receiver buffer save; hash/history/keyboard navigation; honest unavailable GNSS modules; loop replay PSD and 2D/3D waterfall; hidden-view diagnostic worker withdrawal and fresh resumption without stopping reception; real capture/transfer access; mobile layout; production CSP and embedded asset integrity.');
   } finally {
     if (browser) await browser.close();
     if (child.exitCode === null) { child.kill('SIGTERM'); await exit; }

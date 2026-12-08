@@ -26,7 +26,7 @@ async function until(fn,label,attempts=160){for(let i=0;i<attempts;i++){const r=
   assert.match(config.ini,/^mode=record$/m);assert.equal(bootstrap.gps_acquisition,true);assert.equal((await fetch(base+'/api/v1/acquisition/caf')).status,404);
   browser=await chromium.launch({headless:true,...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{}),args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:1440,height:1250}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>{window.canvasCalls={};for(const name of ['clearRect','fillRect','drawImage','fill','stroke','fillText']){const original=CanvasRenderingContext2D.prototype[name];CanvasRenderingContext2D.prototype[name]=function(...args){const id=this.canvas.id;if(id)window.canvasCalls[id]=(window.canvasCalls[id]||0)+1;return original.apply(this,args);};}});
-  await page.goto(base);await until(async()=>await page.locator('#connection').textContent()==='Connected','GUI connected');await page.locator('#refresh').selectOption('33');await post('receiver/start',{revision:config.revision});
+  await page.goto(base + "/#rf");await until(async()=>await page.locator('#connection').textContent()==='Connected','GUI connected');await page.locator('#refresh').selectOption('33');await post('receiver/start',{revision:config.revision});
   const snapshot=()=>page.evaluate(async()=>({...(await import('/app.js')).diagnosticSnapshot(),calls:{...window.canvasCalls}}));
   await until(async()=>(await snapshot()).waterfall3D.history>=24,'3D live history',480);
   assert.equal(await page.locator('#expandPlots,#frequencyMin,#frequencyMax,#resetFrequency').count(),0,'Zoom controls removed');

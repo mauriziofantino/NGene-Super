@@ -122,7 +122,13 @@ histogram_update_hz=30
         frames.push({mask, time:Date.now(), status:JSON.parse(String(event.payload))});
       });
     });
-    const document = await page.goto(base);
+    const showAnalysisSettings = async () => {
+      await page.locator('#showObservation').click();
+      if (!await page.locator('#monitorSettings').evaluate(panel => panel.open)) {
+        await page.locator('#monitorSettings summary').click();
+      }
+    };
+    const document = await page.goto(base + "/#rf");
     assert(document.headers()['content-security-policy'], 'Production CSP must remain enabled');
     await until(() => page.locator('#connection').textContent().then(text => text === 'Connected'), 'GUI connection');
     await page.locator('#refresh').selectOption('33');
@@ -308,7 +314,7 @@ histogram_update_hz=30
     await until(() => page.locator('#connection').textContent().then(text => text === 'Connected'), 'GUI reconnect after external settings');
     await toggle('showWaterfall', false);
     await page.locator('#showConfiguration').click();
-    await page.locator('[data-settings="analysis"]').click();
+    await showAnalysisSettings();
     await page.locator('#analysis_fft_mode').selectOption('float');
     await page.locator('#analysis_spectrum_enabled').selectOption('false');
     await page.locator('#applyAnalysis').click();
@@ -316,7 +322,7 @@ histogram_update_hz=30
     assert.equal((await get('analysis/config')).analysis.fft_mode, 'float');
     await page.locator('#showObservation').click();
     await visibility(false, false);
-    await page.locator('#showConfiguration').click();
+    await showAnalysisSettings();
     await page.locator('#analysis_spectrum_enabled').selectOption('true');
     await page.locator('#applyAnalysis').click();
     await until(() => page.locator('#analysisNotice').textContent().then(text => text.startsWith('Applied')), 'Diagnostics form applied enable');
@@ -389,11 +395,11 @@ histogram_update_hz=30
     // Header updates fetch current applied settings and must not overwrite
     // unrelated unsaved receiver fields or unsubmitted Diagnostics edits.
     await post('receiver/stop', {revision:(await get('analysis/config')).revision});
-    await until(() => page.locator('#runState').textContent().then(text => text === 'stopped'), 'receiver stopped for unsaved profile edits');
+    await until(() => page.locator('#runState').textContent().then(text => text === 'Idle'), 'receiver stopped for unsaved profile edits');
     await page.locator('#showConfiguration').click();
     await page.locator('[data-settings="recording"]').click();
     await page.locator('[name="recording.prefix"]').fill('unsaved_plot_draft');
-    await page.locator('[data-settings="analysis"]').click();
+    await showAnalysisSettings();
     await page.locator('#analysis_fft_size').selectOption('1024');
     await page.locator('#analysis_window').selectOption('blackman');
     const appliedBeforeDraftToggles = await get('analysis/config');

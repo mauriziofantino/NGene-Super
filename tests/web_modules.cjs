@@ -1,0 +1,304 @@
+/* Embedded service regression with paced GPS C/A replay and real browser controls. */
+const assert = require('node:assert/strict');
+const {spawn, execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function until(read, label, timeout = 12000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = await read();
+    if (value) return value;
+    await delay(50);
+  }
+  throw new Error('Timed out: ' + label);
+}
+
+function writeGps(file) {
+  const code = [], iq = Buffer.alloc(2 * 2400000 * 4);
+  let g1 = 1023, g2 = 1023, random = 177;
+  for (let chip = 0; chip < 1023; chip++) {
+    code.push(((g1 >> 9) ^ g2 ^ (g2 >> 7)) & 1 ? 1 : -1);
+    const f1 = ((g1 >> 2) ^ (g1 >> 9)) & 1;
+    const f2 = ((g2 >> 1) ^ (g2 >> 2) ^ (g2 >> 5) ^ (g2 >> 7) ^ (g2 >> 8) ^ (g2 >> 9)) & 1;
+    g1 = ((g1 << 1) | f1) & 1023;
+    g2 = ((g2 << 1) | f2) & 1023;
+  }
+  const noise = () => {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    return 20 * (random / 4294967296 - 0.5);
+  };
+  for (let pair = 0; pair < iq.length / 2; pair++) {
+    const seconds = pair / 2400000;
+    const chip = code[Math.floor((231.3 + seconds * 1023000 * (1 + 1234 / 1575420000)) % 1023)];
+    const phase = 2 * Math.PI * 1234 * seconds;
+    iq.writeInt8(Math.round(5 * chip * Math.cos(phase) + noise()), 2 * pair);
+    iq.writeInt8(Math.round(5 * chip * Math.sin(phase) + noise()), 2 * pair + 1);
+  }
+  fs.writeFileSync(file, iq);
+}
+
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ngene-modules-'));
+  const input = path.join(root, 'gps.cs8');
+  const alternate = path.join(root, 'short.cs8');
+  writeGps(input);
+  fs.writeFileSync(alternate, Buffer.alloc(48000));
+  const probe = net.createServer();
+  await new Promise((resolve, reject) => {
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', resolve);
+  });
+  const {port} = probe.address();
+  await new Promise(resolve => probe.close(resolve));
+  const base = 'http://127.0.0.1:' + port;
+  const executable = path.resolve(process.env.NGENE_EXECUTABLE || 'build/ngene');
+  const child = spawn(executable, ['--web', '--port', String(port), '--output-dir', root], {stdio:'ignore'});
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  let browser, token;
+  const get = async route => (await fetch(base + '/api/v1/' + route)).json();
+  const post = async (route, body) => {
+    const response = await fetch(base + '/api/v1/' + route, {
+      method:'POST', headers:{'Content-Type':'application/json','X-NGene-Token':token},
+      body:JSON.stringify(body)
+    });
+    const data = await response.json();
+    assert(response.ok, route + ' ' + JSON.stringify(data));
+    return data;
+  };
+  const status = () => get('status');
+  const wait = (predicate, label) => until(async () => {
+    const sample = await status();
+    return predicate(sample) && sample;
+  }, label);
+  const lifecycle = async route => {
+    const {command_id:id} = await post(route, {revision:(await status()).revision});
+    const result = await wait(sample => BigInt(sample.completed_command_id) >= BigInt(id), route);
+    assert(result.command_ok, result.message);
+    return result;
+  };
+  const configure = async (file, loop) => post('config', {
+    revision:(await get('config')).revision,
+    ini:`[receiver]
+mode=capture
+channels=4
+run_seconds=0
+[frontend]
+type=file
+sample_rate_hz=2400000
+center_frequency_hz=1575420000
+signal_frequency_hz=1575420000
+[replay]
+format=CI8
+path=${file.replaceAll('\\', '/')}
+realtime=true
+loop=${loop}
+[buffer]
+window_samples=2400
+ingress_blocks=128
+ring_blocks=16
+overflow_policy=stop
+[recording]
+enabled=false
+directory=${root.replaceAll('\\', '/')}
+prefix=modules
+queue_blocks=128
+[acquisition]
+first_prn=7
+last_prn=7
+[galileo_acquisition]
+first_prn=7
+last_prn=7
+[beidou_acquisition]
+first_prn=63
+last_prn=63
+[analysis]
+spectrum_enabled=true
+histogram_enabled=true
+fft_size=512
+averages=1
+update_hz=12
+histogram_pairs=2048
+histogram_bins=32
+histogram_update_hz=12
+`});
+  const noGnss = sample => {
+    assert.equal(sample.receiver_active, false);
+    assert.equal(sample.acquisition.searches, '0');
+    assert(!sample.tracking?.some(channel => BigInt(channel.integrations || 0)));
+    assert.equal(sample.pvt.available, false);
+  };
+  const count = (sample, name) => BigInt(sample.analysis[name]);
+  const processSample = () => {
+    if (!process.env.NGENE_TEST_CPU || process.platform !== 'win32') return null;
+    const output = execFileSync('powershell.exe', ['-NoProfile', '-Command',
+      `Get-Process -Id ${child.pid} | ForEach-Object { '{0},{1}' -f $_.TotalProcessorTime.TotalMilliseconds,$_.WorkingSet64 }`],
+    {encoding:'utf8'}).trim().split(',');
+    return {cpuMs:Number(output[0]), memoryBytes:Number(output[1]), time:Date.now()};
+  };
+  const measure = async name => {
+    if (!process.env.NGENE_TEST_CPU) return;
+    const first = processSample(), source = await status();
+    await delay(850);
+    const next = await status(), last = processSample();
+    if (first && last) console.log(JSON.stringify({name, cpuPercentOfOneCore:
+      100*(last.cpuMs-first.cpuMs)/(last.time-first.time), memoryBytes:last.memoryBytes,
+      blocks:Number(BigInt(next.windows)-BigInt(source.windows)), gaps:next.gap_events,
+      drops:next.known_dropped_samples}));
+  };
+  try {
+    token = await until(async () => {
+      try { return (await get('bootstrap')).token; } catch { return ''; }
+    }, 'service ready');
+    await configure(input, true);
+    browser = await chromium.launch({headless:true,
+      ...(process.env.BROWSER_EXECUTABLE ? {executablePath:process.env.BROWSER_EXECUTABLE} : {}), args:['--no-sandbox']});
+    const page = await browser.newPage({viewport:{width:1440,height:1000}});
+    const errors = [], writes = [], waves = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => { if (request.method() === 'POST') writes.push(request.url()); });
+    page.on('websocket', socket => socket.on('framereceived', ({payload}) => {
+      const sample = JSON.parse(String(payload));
+      if (sample.analysis?.wavelet?.dbfs?.length) waves.push(sample.analysis.wavelet.sequence);
+    }));
+    const navigate = key => page.locator(`[data-view="${key}"]`).first().click();
+    await page.goto(base);
+    await until(async () => await page.locator('#connection').textContent() === 'Connected', 'browser connected');
+    assert(await page.locator('#journeyView').isVisible());
+    assert.equal(await page.locator('#journeyView .module-icon').count(), 3);
+    const monitorSwitch = page.getByRole('switch', {name:'Signal Monitoring enabled'});
+    assert.equal(await monitorSwitch.getAttribute('aria-checked'), 'false');
+    await measure('all inactive');
+    await navigate('generator');
+    assert.equal(await page.locator('#generatorView [data-module-action]').getAttribute('aria-disabled'), 'true');
+    await navigate('rf');
+    await page.locator('#computeHistogram').uncheck();
+    await page.locator('[data-open-settings="analysis"]').first().click();
+    await page.getByRole('heading', {name:'Signal Monitoring', exact:true}).hover();
+    await page.locator('#analysis_fft_size').focus();
+    assert.match(await page.getByRole('tooltip').textContent(), /frequency-bin spacing/);
+    await page.locator('#analysis_fft_size').hover();
+    await page.waitForTimeout(500);
+    assert(await page.getByRole('tooltip').isVisible());
+    await page.getByRole('heading', {name:'Signal Monitoring', exact:true}).hover();
+    assert.equal(await page.getByRole('tooltip').count(), 0, 'Tooltip hides after pointer leaves');
+    await navigate('setup');
+    await page.locator('[data-settings="source"]').click();
+    const editableField = page.locator('[name="frontend.sample_rate_hz"]');
+    assert(await editableField.isEnabled());
+    assert.match(await editableField.getAttribute('aria-description'), /pairs per second/);
+    const missingHelp = await page.locator('#configForm, #analysisForm, #displaySettings').evaluateAll(forms =>
+      forms.flatMap(form => [...form.querySelectorAll('input, select, textarea')]
+        .filter(field => !field.dataset.parameter || !field.getAttribute('aria-description'))
+        .map(field => field.name || field.id)));
+    assert.deepEqual(missingHelp, []);
+
+    assert.deepEqual(writes, [], 'Navigation and an inactive analysis selection issue no commands');
+    assert.equal((await status()).processed_samples, '0');
+    await navigate('journey');
+    await monitorSwitch.click();
+    const monitoring = await wait(s => s.monitor_active_mask === 1 && count(s,'sequence_id') > 0n, 'PSD only');
+    noGnss(monitoring);
+    await until(async () => await monitorSwitch.getAttribute('aria-checked') === 'true', 'Home switch armed');
+    assert.equal(count(monitoring,'histogram_sequence'), 0n);
+    await navigate('journey');
+    const hiddenMonitoring = await wait(s => count(s,'sequence_id') > count(monitoring,'sequence_id'), 'PSD while Home is open');
+    assert.equal(hiddenMonitoring.run_id, monitoring.run_id);
+    await measure('PSD only');
+    await navigate('rf');
+    await page.locator('#computeHistogram').check();
+    await wait(s => count(s,'histogram_sequence') > 0n, 'histograms enabled').catch(async error => { const s = await status(); throw new Error(error.message + ' | ' + JSON.stringify({state:s.state, mask:s.monitor_mask, active:s.monitor_active_mask, message:s.message, writes, notice:await page.locator('#notice').textContent(), errors})); });
+    await page.locator('#showScalogram').check();
+    await page.locator('#computeWavelet').check();
+    await wait(s => s.monitor_active_mask === 7 && s.command_id === s.completed_command_id, 'wavelet lane enabled')
+      .catch(async error => { const s = await status(); throw new Error(error.message + ' | ' + JSON.stringify({
+        state:s.state, requested:s.monitor_mask, active:s.monitor_active_mask, writes, notice:await page.locator('#notice').textContent(), errors
+      })); });
+    await until(() => new Set(waves).size >= 2, 'wavelet frames');
+    await page.locator('#computeWavelet').uncheck();
+    await wait(s => s.monitor_active_mask === 3 && s.command_id === s.completed_command_id, 'wavelet stopped');
+    await delay(350);
+    const lastWave = waves.at(-1);
+    await delay(450);
+    assert.equal(waves.at(-1), lastWave);
+
+    const channelTracking = s => s.tracking?.some(channel => channel.active && BigInt(channel.integrations) > 0n);
+    await navigate('setup');
+    await page.locator('#start').click();
+    const both = await wait(s => s.receiver_active && s.monitor_active_mask === 3 && channelTracking(s), 'shared GPS tracking and RF');
+    await measure('GNSS and monitoring');
+    await lifecycle('recording/start');
+    const captureTogether = await wait(s => channelTracking(s) && BigInt(s.written_samples) > 0n, 'shared capture during tracking');
+    assert.equal(captureTogether.run_id, both.run_id);
+    assert.equal(captureTogether.monitor_active_mask, 3);
+    const captureClosed = await lifecycle('recording/stop');
+    assert.equal(captureClosed.run_id, both.run_id);
+    assert(captureClosed.receiver_active);
+    await navigate('tracking');
+    await navigate('generator');
+    const afterNavigation = await wait(s => channelTracking(s) && BigInt(s.windows) > BigInt(both.windows), 'tracking across workspaces');
+    assert.equal(afterNavigation.run_id, both.run_id);
+    const off = await lifecycle('modules/receiver/off');
+    noGnss(off);
+    const later = await wait(s => count(s,'sequence_id') > count(off,'sequence_id'), 'PSD survives receiver shutdown');
+    noGnss(later);
+    assert.equal(later.run_id, both.run_id);
+    await measure('monitoring after GNSS off');
+    await lifecycle('modules/receiver/on');
+    await wait(s => channelTracking(s) && s.run_id === both.run_id, 'fresh GPS acquisition');
+    const receiverOnly = await lifecycle('modules/monitoring/off');
+    assert(receiverOnly.receiver_active);
+    await delay(500);
+    const stillReceiving = await status();
+    assert(stillReceiving.receiver_active);
+    assert.equal(stillReceiving.monitor_active_mask, 0);
+    for (const sequence of ['sequence_id','histogram_sequence']) {
+      assert.equal(count(stillReceiving,sequence), count(receiverOnly,sequence));
+    }
+    await measure('GNSS only');
+    assert.equal((await lifecycle('modules/receiver/off')).state, 'stopped');
+
+    const recording = await lifecycle('recording/start');
+    noGnss(recording);
+    assert.equal(recording.monitor_active_mask, 0);
+    await wait(s => BigInt(s.written_samples) > 0n, 'recording-only samples');
+    await measure('recording only');
+    const flushed = await lifecycle('recording/stop');
+    assert.equal(flushed.state, 'stopped');
+    assert(BigInt(flushed.written_samples) > 0n);
+    const files = (await get('files')).files.filter(file => file.closed && file.name.startsWith('modules_') && file.name.endsWith('.cs8'));
+    assert(files.length >= 2, 'Concurrent and independent captures were closed');
+    const original = fs.readFileSync(input);
+    for (const file of files) {
+      const prefix = fs.readFileSync(path.join(root, file.name)).subarray(0, 64);
+      assert.equal(prefix.length, 64);
+      assert(original.includes(prefix), 'The native capture contains the unchanged common input');
+    }
+    await configure(alternate, false);
+    const saved = await get('config');
+    assert(saved.ini.includes('short.cs8'));
+    await lifecycle('modules/monitoring/1');
+    const eof = await wait(s => s.state === 'stopped' && s.monitor_requested, 'finite replay EOF');
+    assert.equal(eof.monitor_active_mask, 0);
+    assert(eof.input_ended);
+    assert(BigInt(eof.processed_samples) > 0n);
+    await configure(path.join(root, 'missing.cs8'), false);
+    await post('modules/monitoring/1', {revision:(await status()).revision});
+    const failed = await wait(s => s.state === 'error', 'unavailable source');
+    assert.equal(failed.monitor_active_mask, 0);
+    noGnss(failed);
+    assert.deepEqual(errors, []);
+    console.log('PASS: module lifecycle, paced GPS replay, processing counters, recording, source change and contextual help');
+  } finally {
+    await browser?.close();
+    if (token) await post('shutdown', {}).catch(() => {});
+    await Promise.race([exited, delay(2500)]);
+    if (child.exitCode === null) child.kill();
+    await exited;
+    fs.rmSync(root, {recursive:true, force:true});
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

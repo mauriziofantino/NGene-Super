@@ -127,7 +127,7 @@ async function until(fn, label) {
     await page.locator(`[data-channel-id="${tracked.channel_id}"]`).click();
     await until(async ()=>await page.locator('[data-satellite-view]').isVisible(),'satellite detail page');
     assert.equal(new URL(page.url()).hash,`#tracking/${tracked.channel_id}`);
-    assert.match(await page.locator('[data-satellite-title]').textContent(),/GPS 7/);
+    assert.match(await page.locator('[data-satellite-title]').textContent(),/GPS C\/A 7/);
     const scatter = await page.locator('[data-tracking-scatter]').boundingBox();
     const signed = await page.locator('[data-tracking-prompt]').boundingBox();
     assert(Math.abs(scatter.y + scatter.height - signed.y - signed.height) < 1, 'Prompt plots share the lower edge');

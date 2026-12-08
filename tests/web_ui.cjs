@@ -43,8 +43,25 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     page.on('console', message => { if (message.type() === 'error' && !message.text().includes('status of 400')) errors.push(message.text()); });
     let websocketFrames = 0, websocketCloses = 0;
     page.on('websocket', ws => { ws.on('framereceived', () => websocketFrames++); ws.on('close', () => websocketCloses++); });
-    const state = text => page.waitForFunction(value => document.getElementById('runState').textContent === value, text);
+    const state = async expected => {
+      try {
+        await page.waitForFunction(value => document.getElementById('runState').dataset.state === value, expected);
+      } catch (error) {
+        const sample = await (await fetch(base + '/api/v1/status')).json();
+        throw new Error(error.message + ' | ' + sample.state + ': ' + sample.message);
+      }
+    };
+    const moduleCommand = async route => {
+      const current = await (await fetch(base + '/api/v1/config')).json();
+      assert.equal((await post(route, {revision:current.revision})).status, 202);
+    };
     const recording = text => page.waitForFunction(value => document.getElementById('recordBadge').textContent === value, text);
+    const showRfSettings = async id => {
+      await page.locator('#showObservation').click();
+      if (!await page.locator('#' + id).evaluate(panel => panel.open)) {
+        await page.locator('#' + id + ' summary').click();
+      }
+    };
     await page.goto(base);
     await page.waitForFunction(() => document.getElementById('connection').textContent === 'Connected');
     await state('stopped');
@@ -64,6 +81,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.locator('[name="replay.loop"]').selectOption('true');
     await page.locator('[data-settings="receiver"]').click();
     await page.locator('[name="buffer.window_samples"]').fill('1000');
+    await page.locator('[name="receiver.run_seconds"]').fill('0');
     await page.locator('[data-settings="recording"]').click();
     await page.locator('[name="recording.directory"]').fill(output);
     await page.locator('[name="recording.prefix"]').fill('field_test');
@@ -102,7 +120,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.deepEqual(await (await fetch(`${base}/api/v1/config`)).json(),cfg,'Rejected sidecar changed the receiver profile');
     assert.equal((await post('receiver/start',{revision:cfg.revision},'invalid')).status,403);
     assert.equal((await fetch(`${base}/api/v1/status`,{headers:{Origin:'http://other.example'}})).status,403);
-    await page.locator('#start').click(); await state('running');
+    await moduleCommand('modules/monitoring/3'); await state('running');
     assert.equal((await post('config',{revision:cfg.revision,ini:cfg.ini})).status,409);
     assert(await page.locator('[name="recording.directory"]').isDisabled());
     await page.locator('#showObservation').click();
@@ -137,7 +155,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.equal(initialAnalysis.analysis.histogram_i.reduce((a,b)=>a+b,0),65536);
     await page.locator('#showConfiguration').click();
     assert(await page.locator('[name="frontend.sample_rate_hz"]').isDisabled());
-    await page.locator('[data-settings="analysis"]').click();
+    await showRfSettings('monitorSettings');
     assert(await page.locator('#analysis_fft_size').isEnabled());
     await page.locator('#analysis_fft_size').selectOption('4096');
     await page.locator('#analysis_window').selectOption('blackman');
@@ -149,15 +167,20 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.locator('#analysis_smoothing_alpha').fill('0.35');
     await page.locator('#analysis_histogram_update_hz').fill('3');
     await page.locator('#applyAnalysis').click();
-    await page.locator('[data-settings="display"]').click();
+    await showRfSettings('plotSettings');
     await page.locator('#frequencyReference').selectOption('signal');
-    await page.locator('[data-settings="analysis"]').click();
+    await showRfSettings('monitorSettings');
     await page.locator('#applyAnalysis').click();
     await page.waitForFunction(() => document.getElementById('analysisNotice').textContent.startsWith('Applied'));
     if(process.env.NGENE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_SCREENSHOTS,'webgui-configuration.png'),fullPage:true});
     await page.locator('#showObservation').click();
     await page.waitForFunction(() => document.getElementById('spectrumInfo').textContent.includes('4096-point'));
-    const runtime=await (await fetch(`${base}/api/v1/status`)).json();
+    let runtime;
+    for (let attempt = 0; attempt < 100; ++attempt) {
+      runtime = await (await fetch(`${base}/api/v1/status`)).json();
+      if (runtime.analysis.histogram_i.length === 128) break;
+      await delay(50);
+    }
     assert.equal(runtime.state,'running');assert.equal(runtime.run_id,initialAnalysis.run_id);
     assert.equal(runtime.analysis.config.overlap_percent,37);
     assert.equal(runtime.analysis.config.update_hz,12.5);
@@ -215,7 +238,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     const dormant=await (await fetch(`${base}/api/v1/status`)).json();
     await delay(350);
     const dormant2=await (await fetch(`${base}/api/v1/status`)).json();
-    assert.equal(dormant2.analysis.sequence,dormant.analysis.sequence,'Hidden diagnostic producers must stop');
+    assert(BigInt(dormant2.analysis.sequence)>BigInt(dormant.analysis.sequence),'Active analysis continues with plots hidden');
     assert(BigInt(dormant2.processed_samples)>BigInt(dormant.processed_samples),'Receiver stopped with hidden diagnostics');
     await page.locator('#showSpectrum').check();await page.locator('#showWaterfall').check();await page.locator('#showWaterfall3D').check();await page.locator('#showHistogram').check();
     await page.locator('#refresh').selectOption('250');
@@ -233,7 +256,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     const capture = captures.files.find(file=>file.name.endsWith('.cs8'));
     const sidecar = JSON.parse(JSON.stringify(fs.readFileSync(path.join(output,`${capture.name}.meta.ini`),'utf8')));
     assert(sidecar.includes('version=2') && sidecar.includes(`data_file=${capture.name}`));
-    await page.locator('#stop').click(); await state('stopped');
+    await moduleCommand('modules/monitoring/off'); await state('stopped');
     await page.locator('#files tr').filter({hasText:capture.name}).filter({has:page.getByRole('button',{name:'Replay',exact:true})}).getByRole('button',{name:'Replay',exact:true}).click();
     await page.locator('#pickerUse').waitFor({state:'visible'});
     await page.waitForFunction(()=>!document.getElementById('pickerUse').disabled);
@@ -250,13 +273,14 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.equal(await page.locator('[name^="conditioning."]').count(),0);
     await page.locator('#apply').click();
     await page.waitForFunction(()=>!document.getElementById('configBadge').classList.contains('dirty'));
-    await page.locator('#start').click(); await state('running');
+    await moduleCommand('modules/monitoring/3'); await state('running');
     assert.equal((await (await fetch(`${base}/api/v1/status`)).json()).state,'running','Selected file did not start in the one receiver');
     assert.equal((await post('files/delete',{name:capture.name,revision:(await (await fetch(`${base}/api/v1/config`)).json()).revision})).status,409,'Running replay input must be protected');
 
     await page.locator('#showObservation').click();
     await page.locator('#recordStart').click(); await recording('recording');
-    await page.locator('#stop').click(); await state('stopped'); await recording('off');
+    await page.locator('#recordStop').click(); await recording('off');
+    await moduleCommand('modules/monitoring/off'); await state('stopped');
     const status = await (await fetch(`${base}/api/v1/status`)).json();
     assert(BigInt(status.processed_samples) > 0n && BigInt(status.run_id) > BigInt(first.run_id), "Counters reset for the newly selected source");
     assert.equal(status.output_directory, output);
@@ -420,7 +444,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
       await delay(4000);
       assert.equal(terminalBootstrapAttempts, 1, 'Terminal shutdown must suspend the UI without reconnect attempts');
     }
-    console.log('PASS: receiver-side file picker (paths with spaces), per-file metadata import, single active source/no independent replay, recording deletion/active protection/token/revision/path/symlink checks, topic settings and mobile; rectangular 2D/relief waterfalls and shared history; PSD integrity/corruption, sequence skips without separator rows, slow/latest-frame GUI, 30 Hz polling, dormant producers, independent histogram, tuning axes, gain steps, bladeRF precision, no repeated retries when the service is unreachable at startup or shuts down, terminal shutdown notification/suspension; recording, transfer, persistence and mobile.');
+    console.log('PASS: receiver-side file picker (paths with spaces), per-file metadata import, single active source/no independent replay, recording deletion/active protection/token/revision/path/symlink checks, topic settings and mobile; rectangular 2D/relief waterfalls and shared history; PSD integrity/corruption, sequence skips without separator rows, slow/latest-frame GUI, 30 Hz polling, active analysis with hidden plots, independent histogram, tuning axes, gain steps, bladeRF precision, no repeated retries when the service is unreachable at startup or shuts down, terminal shutdown notification/suspension; recording, transfer, persistence and mobile.');
   } finally {
     if (browser) await browser.close();
     if (child.exitCode === null) { child.kill('SIGTERM'); await exit; }

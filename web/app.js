@@ -7,7 +7,7 @@ import {createWaterfallSurface, createWaterfallScroll, projectSurfacePoint, reli
 const selectedSession = 'receiver';
 const sessionPrefix = () => '';
 let deviceCaps = null;
-let receiverWorkspace = null, activeWorkspaceView = 'rf';
+let receiverWorkspace = null, activeWorkspaceView = 'journey';
 /* NGene browser UI: presentation and commands only. No receiver/DSP implementation. */
 const $ = id => document.getElementById(id);
 let receiverConfiguration = null, moduleForm = null;
@@ -59,12 +59,139 @@ let calibrationPolling = false, calibrationTerminal = '';
 let calibrationSeenJob = 0n;
 let waiting = false, statusRequestPending = false, lastRequest = 0, lastResponse = -Infinity, lastSample = null, lastMessage = '', lastCommand = '', lastRun = '';
 let paused = false, fileBusy = false, lastFileRefresh = 0;
-let selectedSettings = 'source', deletingFile = false;
+let selectedSettings = 'receiver', deletingFile = false;
 let quitting = false, pendingTelemetry=null, renderPending=false;
 const profileErrors = new Map(), profileTouched = new Set(), analysisErrors = new Map(), analysisTouched = new Set();
 let profileValidationRequested = false, analysisValidationRequested = false, profileRequestNotice = null;
 let lastNotice = {error:false, owner:'receiver'};
 const analysisHelp = 'Runtime changes stay in this session. Save the full profile while stopped to persist them.';
+const profileParameterHelp = {
+  "frontend.type": "Select the SDR or file that supplies the shared I/Q stream. Apply the profile while the source is stopped.",
+  "frontend.sample_rate_hz": "Complex I/Q pairs per second. It determines sample timing and how many samples each processing interval contains.",
+  "frontend.center_frequency_hz": "Hardware tuning centre in the displayed RF units. Offset from the signal centre sets digital IF.",
+  "hackrf.lna_gain_db": "Gain of the HackRF LNA stage in dB. Higher gain raises sample levels and can cause clipping.",
+  "hackrf.vga_gain_db": "Gain of the HackRF VGA stage in dB. Adjust it to use the ADC range without excessive clipping.",
+  "hackrf.rf_amp": "Enable the HackRF RF amplifier. Strong signals can overload the receive chain.",
+  "hackrf.antenna_power": "Supply DC antenna power through the HackRF RF connector. Enable only for compatible hardware.",
+  "rtlsdr.auto_gain": "Let the tuner select gain automatically. Turn off to apply a specific tuner gain.",
+  "rtlsdr.ppm": "Oscillator correction in parts per million applied by the RTL-SDR tuner.",
+  "rtlsdr.bias_tee": "Enable DC at the RTL-SDR RF connector for a compatible powered antenna or accessory.",
+  "bladerf.bias_tee": "Enable DC at the bladeRF RX connector for a compatible powered accessory.",
+  "replay.format": "Select the file’s packed I/Q representation. A wrong format changes sample interpretation and timing.",
+  "replay.start_sample": "Skip this many complex pairs from the beginning of the file before replaying.",
+  "replay.realtime": "Pace file delivery at the configured sample rate. Unpaced replay delivers data as fast as the pipeline accepts it.",
+  "receiver.mode": "Choose capture or record-only for the legacy receiver start command. Workspace buttons select live processing explicitly.",
+  "receiver.idle_timeout_ms": "Milliseconds without received samples before the shared input run ends.",
+  "buffer.window_samples": "Number of complex pairs assembled per common dispatch window.",
+  "buffer.ingress_blocks": "Frontend queue capacity in blocks. Larger queues use more memory and can absorb longer bursts.",
+  "buffer.ring_blocks": "Central sample ring capacity in common windows. More slots reserve more memory.",
+  "buffer.overflow_policy": "Stop the run on overflow or discard the newly arrived input and report a gap.",
+  "recording.enabled": "Automatically start disk capture on legacy receiver start. The workspace recording control is independent.",
+  "recording.queue_blocks": "Number of common windows the disk-writer queue can retain. More slots absorb longer writes and use more memory."
+};
+const analysisParameterHelp = {
+  "spectrum_enabled": "Allow FFT-based spectral power in this INI profile. Select Spectrum / PSD to run it in the active workspace.",
+  "histogram_enabled": "Allow I/Q histogram and statistics in this INI profile. Select their analysis lane to run them.",
+  "fft_mode": "Select floating-point or fixed-point arithmetic and scaling for spectral transforms. It affects numerical precision and worker cost.",
+  "fft_size": "Complex pairs per transform. More points reduce frequency-bin spacing at the same sample rate and increase observation length and work.",
+  "window": "Weight each FFT segment before the transform. The choice trades main-lobe width against leakage into nearby bins.",
+  "overlap_percent": "Percentage of one FFT segment shared with the next Welch segment. Higher overlap shortens the required burst span.",
+  "averages": "Number of Welch segments averaged in linear power per spectrum. More segments increase work and reduce spectral variance.",
+  "update_hz": "Maximum spectrum burst rate in Hz. Higher rates can increase analysis CPU use.",
+  "units": "Report spectral power relative to full scale per FFT bin or per Hz using the window noise bandwidth.",
+  "temporal": "Average successive spectra in linear power using a finite mean or exponential smoothing.",
+  "temporal_frames": "Number of recent spectra contributing to the finite temporal mean.",
+  "smoothing_alpha": "Weight of the newest spectrum in the exponential mean. 1 uses only the newest frame.",
+  "histogram_update_hz": "Maximum histogram burst rate in Hz. Higher rates can increase analysis CPU use.",
+  "histogram_pairs": "Complex pairs per histogram and statistics burst. More pairs increase observation duration and work.",
+  "histogram_bins": "Number of amplitude bins for each I and Q distribution. Larger values show finer amplitude detail."
+};
+const interfaceParameterHelp = {
+  "dbMin": "Lower spectrum power-axis limit in the selected spectral units.",
+  "dbMax": "Upper spectrum power-axis limit in the selected spectral units.",
+  "colourMin": "Power mapped to the low end of the shared waterfall colour scale.",
+  "colourMax": "Power mapped to the high end of the shared waterfall colour scale.",
+  "frequencyReference": "Reference for plot frequency labels. Choose ADC baseband, offset from the signal centre, or absolute RF.",
+  "waterfallRows": "Maximum spectrum snapshots kept in the browser waterfall history. Larger values retain more history and use more memory.",
+  "waterfallRate": "Maximum rate in Hz of snapshots added to the browser waterfall history.",
+  "histScale": "Show histogram bins as counts of samples or percentages of the observed I/Q pairs.",
+  "histMax": "Upper histogram vertical limit in the selected scale. Use 0 for automatic scaling.",
+  "refresh": "Maximum browser status refresh rate. It does not set the acquisition or analysis cadence.",
+  "showSpectrum": "Show the spectrum plot. The Spectrum / PSD analysis selection controls processing.",
+  "showWaterfall": "Show the time history of the shared spectrum snapshots.",
+  "showWaterfall3D": "Render the same waterfall history as a power surface.",
+  "showHistogram": "Show the histogram and statistics panels.",
+  "showScalogram": "Show the 2D Morlet wavelet result when the transform lane supplies frames.",
+  "showScalogram3D": "Show the wavelet result as a surface using the same transform as the 2D view.",
+  "computeSpectrum": "Run the shared FFT and spectral power calculation for spectrum and waterfall views.",
+  "computeHistogram": "Accumulate I/Q amplitudes and compute their statistics independently of the FFT.",
+  "computeWavelet": "Compute a complex Morlet transform for both scalogram views. This adds a separate worker calculation.",
+  "importIni": "Load a saved INI into the editable draft. Apply the profile to use it.",
+  "iniEditor": "Edit receiver-side INI keys directly. Use edited INI to load the text as a draft.",
+  "pickerDirectory": "Directory on the receiver computer to browse for sample files.",
+  "pickerFilter": "Filter the current directory listing by filename."
+};
+
+/** The same help text and stable identifier serve pointer, keyboard and future documentation. */
+function parameterHelp(input, key, text, label = input?.closest('label')) {
+  if (!input || !text) return;
+  input.dataset.parameter = key;
+  input.setAttribute('aria-description', text);
+  const target = label || input;
+  target.dataset.parameterHelp = text;
+}
+function installParameterHelp() {
+  for (const [id, text] of Object.entries(interfaceParameterHelp)) {
+    const prefix = id.startsWith('compute') ? 'monitoring' : 'interface';
+    parameterHelp($(id), `${prefix}.${id}`, text);
+  }
+  const extra = [
+    ['[data-tracking-range]', 'channels.correlator_range', 'Plot range in ADC units per sample. This adjusts the axis without changing tracking.'],
+    ['[data-tracking-channel]', 'channels.selection', 'Select the GNSS channel to inspect. This does not reassign the channel.'],
+    ['.caf-prn-picker select', 'channels.completed_round', 'Select an archived acquisition round to inspect in the search-space plot.'],
+    ['[data-osnma-username]', 'osnma.username', 'Username of the GSC account used for the requested operation.'],
+    ['[data-osnma-password]', 'osnma.password', 'Password of the GSC account used for this request.'],
+    ['[data-osnma-fingerprint]', 'osnma.host_fingerprint', 'Verified SHA256 host fingerprint used to check the remote server identity.'],
+    ['[data-module-action="generator"]', 'generator.availability', 'The operational service has no synthetic I/Q generator in this build.']
+  ];
+  for (const [selector, key, text] of extra) {
+    for (const input of document.querySelectorAll(selector)) parameterHelp(input, key, text);
+  }
+  const tooltip = document.createElement('span');
+  tooltip.className = 'parameter-tooltip';
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.hidden = true;
+  document.body.append(tooltip);
+  let hover, timer;
+  const hide = () => { clearTimeout(timer); tooltip.hidden = true; };
+  const show = target => {
+    if (!target?.isConnected) return;
+    tooltip.textContent = target.dataset.parameterHelp;
+    tooltip.hidden = false;
+    const rect = target.getBoundingClientRect();
+    const dialog = target.closest('dialog[open]');
+    (dialog || document.body).append(tooltip);
+    tooltip.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - tooltip.offsetWidth - 8))}px`;
+    const below = rect.bottom + 6;
+    tooltip.style.top = `${below + tooltip.offsetHeight < innerHeight ? below : Math.max(8, rect.top - tooltip.offsetHeight - 6)}px`;
+  };
+  const owner = target => target instanceof Element ? target.closest('[data-parameter-help]') : null;
+  document.addEventListener('pointerover', event => {
+    const next = owner(event.target);
+    if (next === hover) return;
+    hover = next;
+    hide();
+    if (hover) timer = setTimeout(() => show(hover), 450);
+  });
+  document.addEventListener('pointerout', event => {
+    if (hover && owner(event.relatedTarget) !== hover) { hover = null; hide(); }
+  });
+  document.addEventListener('focusin', event => { hide(); show(owner(event.target)); });
+  document.addEventListener('focusout', hide);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
+  document.addEventListener('scroll', hide, true);
+}
+
 
 function log(message, error = false) {
   const item = document.createElement('li'), time = document.createElement('time'), text = document.createElement('span');
@@ -219,8 +346,6 @@ const settingsTopics = {
   tracking: ['Tracking', 'Configure worker allocation and multi-correlator geometry.', 'Before start'],
   navigation: ['Navigation & PVT', 'Configure corrections used by the navigation solution.', 'Before start'],
   recording: ['Capture to disk', 'Choose a name, receiver-side folder and pre/post capture point.', 'Before start'],
-  analysis: ['Diagnostic processing', 'NGene computes PSD and histograms. Apply these settings during reception.', 'Runtime'],
-  display: ['Plot appearance', 'Adjust axes, colours and history in this browser.', 'Display only'],
   profile: ['Profile tools', 'Import, export, validate or inspect the complete receiver profile.', 'INI profile']
 };
 /** Show a bounded set of settings without changing the INI profile or diagnostics subscription. */
@@ -236,7 +361,7 @@ function selectSettings(topic) {
   $('calibrationStatus').classList.toggle('hidden', topic !== 'source');
   receiverConfiguration?.select(topic);
   $('apply').disabled = !editable() || referenceSettingsOnly();
-  for (const [id, key] of [['analysisSettings', 'analysis'], ['displaySettings', 'display'], ['profileSettings', 'profile']]) $(id).classList.toggle('hidden', topic !== key);
+  $('profileSettings').classList.toggle('hidden', topic !== 'profile');
   updateSourceFields();
 }
 function referenceSettingsOnly() { return ['acquisition', 'tracking', 'navigation'].includes(selectedSettings) && ![...(moduleForm?.groups.values() || [])].some(g => g.topic === selectedSettings); }
@@ -312,6 +437,7 @@ function buildForm() {
     input.addEventListener('blur', () => { profileTouched.add(key); refreshProfileErrors(); });
     wrapper.append(input); if (hint) { const small = document.createElement('small'); small.textContent = hint; wrapper.append(small); } grid.append(wrapper);
     attachFieldFeedback(input, wrapper);
+    parameterHelp(input, key, profileParameterHelp[key] || hint, wrapper);
   }
   selectSettings(selectedSettings); controls(); refreshProfileErrors();
 }
@@ -368,13 +494,83 @@ function controls() {
   const sourceSelect=document.querySelector('[name="frontend.type"]'); if(sourceSelect){for(const option of sourceSelect.options)option.disabled=option.value!=='file' && !capabilities?.[option.value];}
   moduleForm?.update($('configForm'), values, ready);
   $('validate').disabled = !connected() || httpBusy;
-  $('start').disabled = !ready || dirty || (values['frontend.type']==='file' && !values['replay.path']);
-  $('stop').disabled = !connected() || !['running', 'starting'].includes(status?.state) || httpBusy;
-  $('recordStart').disabled = !running || commandPending || status.recording_state !== 'off';
+  updateModuleControls(ready, running, commandPending);
+  $('recordStart').disabled = !(running || ready && !dirty && sourceConfigured()) || commandPending || status?.recording_state !== 'off';
   $('recordStop').disabled = !running || commandPending || status.recording_state !== 'recording';
   $('exit').disabled = !connected() || httpBusy;
   for (const input of $('analysisForm').elements) input.disabled = !connected() || httpBusy || pendingCommand !== null || ['starting', 'stopping'].includes(status?.state);
   receiverWorkspace?.update({status, capabilities, profile:savedValues, draft:values, revision, dirty, connected:connected(), editable:ready});
+}
+const sourceConfigured = () => savedValues['frontend.type'] !== 'file' || Boolean(savedValues['replay.path']);
+const analysisChoices = ['computeSpectrum', 'computeHistogram', 'computeWavelet'];
+let lastAppliedMonitorMask;
+function selectedAnalyses() {
+  return analysisChoices.reduce((mask, id, index) => mask | ($(id).checked ? 1 << index : 0), 0);
+}
+function monitorCanStart() {
+  const mask = selectedAnalyses();
+  return Boolean(mask & 1 && diagnosticEnabled('spectrum_enabled') ||
+                 mask & 2 && diagnosticEnabled('histogram_enabled') || mask & 4);
+}
+function updateModuleControls(ready, running, pending) {
+  const online = connected() && status;
+  const startable = online && !pending && !calibrationBusy &&
+    (running || ready && !dirty && sourceConfigured());
+  const state = status?.state;
+  const receiverLive = running && status?.receiver_active;
+  const monitorLive = running && status?.monitor_requested && Boolean(status.monitor_active_mask);
+  const operationalLabel = (requested, active) => {
+    if (!online) return 'Disconnected';
+    if (state === 'stopping' && (pending || active)) return 'Stopping';
+    if (!requested) return active ? 'Stopping' : 'Inactive';
+    if (state === 'starting' || running && pending && !active) return 'Starting';
+    if (state === 'error') return 'Error';
+    return active ? 'Active' : 'Waiting for input';
+  };
+  const labels = {
+    receiver: online && status.receiver_error ? 'Error' : operationalLabel(status?.receiver_requested, receiverLive),
+    monitoring: online && status.monitor_requested && !status.monitor_mask ? 'No analyses selected'
+      : operationalLabel(status?.monitor_requested, monitorLive)
+  };
+  for (const [module, label] of Object.entries(labels)) {
+    for (const badge of document.querySelectorAll(`[data-module-state="${module}"]`)) {
+      if (badge.textContent !== label) badge.textContent = label;
+      badge.dataset.state = label.toLowerCase();
+    }
+    const requested = module === 'receiver' ? status?.receiver_requested : status?.monitor_requested;
+    const canActivate = startable && (module !== 'monitoring' || monitorCanStart());
+    const canDeactivate = online && !pending && !['starting', 'stopping'].includes(state) && requested;
+    const turnOff = Boolean(requested);
+    for (const button of document.querySelectorAll(`[data-module-action="${module}"]`)) {
+      button.disabled = turnOff ? !canDeactivate : !canActivate;
+      if (button.getAttribute('role') === 'switch') {
+        button.setAttribute('aria-checked', String(Boolean(requested)));
+      }
+      const label = turnOff ? 'Deactivate' : 'Activate';
+      if (button.textContent !== label) button.textContent = label;
+    }
+    for (const button of document.querySelectorAll('[data-module-resume="' + module + '"]')) {
+      button.hidden = !requested || (running && !(module === 'receiver' && status.receiver_error));
+      button.disabled = !canActivate;
+    }
+    if (module === 'receiver') {
+      $('start').disabled = !canActivate || receiverLive;
+      $('stop').disabled = !canDeactivate;
+    } else {
+      $('monitorSelectionState').textContent = monitorLive
+        ? 'Selection applied to the live input.' : 'Selection takes effect when monitoring is active.';
+      $('monitorDataState').textContent = monitorLive && !paused ? 'Live signal analysis'
+        : monitorLive || analysisSnapshot ? 'Plots frozen · last observation' : label;
+      for (const id of analysisChoices) $(id).disabled = pending || ['starting', 'stopping'].includes(state);
+    }
+  }
+  const tracking = status?.tracking?.filter(channel => channel.state === 2).length;
+  document.querySelector('[data-module-summary="receiver"]').textContent =
+    receiverLive && tracking !== undefined ? `${tracking} tracking channels` : '';
+  document.querySelector('[data-module-summary="monitoring"]').textContent =
+    monitorLive ? ['Spectrum / PSD', 'I/Q statistics', 'Wavelets']
+      .filter((_, index) => status.monitor_active_mask & (1 << index)).join(' · ') : '';
+  $('sharedRecording').textContent = online ? `Recording ${status.recording_state}` : 'Recording status unavailable';
 }
 async function api(path, body) {
   const options = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-NGene-Token': token}, body: JSON.stringify(body)};
@@ -399,8 +595,8 @@ async function applyConfig(validateOnly = false) {
 }
 async function command(path) {
   httpBusy = true; controls();
-  try { const result = await api(path, {revision}); pendingCommand = result.command_id; notice('Command accepted. Waiting for NGene…'); requestStatus(); }
-  catch (error) { notice(error.message, true); log(error.message, true); }
+  try { const result = await api(path, {revision}); pendingCommand = result.command_id; notice('Command accepted. Waiting for NGene…'); requestStatus(); return true; }
+  catch (error) { notice(error.message, true); log(error.message, true); return false; }
   finally { httpBusy = false; controls(); }
 }
 function requestStatus() {
@@ -415,13 +611,25 @@ function requestStatus() {
 function renderStatus(next) {
   status = next;
   if (pendingCommand && BigInt(next.completed_command_id) >= BigInt(pendingCommand)) pendingCommand = null;
+  if (next.monitor_requested && next.monitor_mask !== lastAppliedMonitorMask) {
+    lastAppliedMonitorMask = next.monitor_mask;
+    analysisChoices.forEach((id, index) => { $(id).checked = Boolean(next.monitor_mask & (1 << index)); });
+    resetAnalysis(next.analysis?.config);
+  }
+  if (!next.monitor_requested) lastAppliedMonitorMask = undefined;
   if (lastRun !== next.run_id) { lastSample = null; lastRun = next.run_id; resetAnalysis(); }
-  $('runState').textContent = next.state; $('runState').className = `state ${next.state}`;
+  $('runState').textContent = next.input_ended ? 'End of input' : ({stopped:'Idle', starting:'Starting', running:'Streaming', stopping:'Stopping', error:'Error'})[next.state];
+  $('runState').dataset.state = next.state;
+  $('runState').className = `state ${next.state}`;
   $('revision').textContent = next.active_revision === '0' ? 'Not started yet' : `Active profile r${next.active_revision}`;
   const source = savedValues['frontend.type'] || '—', fs = Number(savedValues['frontend.sample_rate_hz'] || 0), rf = Number(savedValues['frontend.center_frequency_hz'] || 0);
-  const hardware=next.hardware_frequency_hz||rf, signal=next.signal_frequency_hz||Number(savedValues['frontend.signal_frequency_hz'])||hardware, actual=next.actual_sample_rate_hz||fs;
-  const sourceName={hackrf:'HackRF',rtlsdr:'RTL-SDR',bladerf:'bladeRF',file:'Recorded I/Q'}[source]||source;
-  $('streamDescription').textContent = `${sourceName} · Signal ${frequencyFromHz('frontend.signal_frequency_hz', signal)} GHz · SDR ${(hardware/1e6).toFixed(6)} MHz · Digital IF ${((signal-hardware)/1e6).toFixed(6)} MHz · Fs ${(actual/1e6).toFixed(6)} Msps (configured nominal) · ${next.sample_format||'Unknown format'}`;
+  const live = next.state === 'running';
+  const hardware = live ? next.hardware_frequency_hz || rf : rf;
+  const actual = live ? next.actual_sample_rate_hz || fs : fs;
+  const replayName = savedValues['replay.path']?.split(/[\\/]/).at(-1);
+  const sourceName = source === 'file' && replayName ? 'Recorded I/Q · ' + replayName :
+    ({hackrf:'HackRF', rtlsdr:'RTL-SDR', bladerf:'bladeRF', sige:'SiGe', file:'Recorded I/Q'})[source] || source;
+  $('streamDescription').textContent = `${sourceName} · RF ${(hardware / 1e6).toFixed(6)} MHz · ${(actual / 1e6).toFixed(6)} Msps${live ? '' : ' (configured)'}`;
   $('processed').textContent = pairs(next.processed_samples); $('windows').textContent = `${pairs(next.windows)} common windows`;
   let rate = null;
   if (lastSample && next.wall_seconds > lastSample.time) rate = Number(BigInt(next.received_samples) - lastSample.samples) / (next.wall_seconds - lastSample.time);
@@ -670,7 +878,7 @@ function syncPlotVisibility(){
   }
 }
 function diagnosticMask(){
-  const visible=diagnosticVisibility();
+  const visible=diagnosticVisibility() & (status?.modular ? status.monitor_active_mask : 7);
   return (visible&1&&diagnosticEnabled('spectrum_enabled')?1:0)|(visible&2&&diagnosticEnabled('histogram_enabled')?2:0)|(visible&4);
 }
 function diagnosticInterest(){return paused?0:diagnosticMask();}
@@ -696,7 +904,7 @@ async function changePlotEnabled(event){
   if(enabled)previousPlotSelection={...selection};
   $('plotNotice').classList.add('hidden');
   syncPlotVisibility();schedulePlotDraw();requestStatus();
-  if(enabled===diagnosticEnabled('spectrum_enabled'))return;
+  if(!status || status.run_id === '0' || status.modular || enabled === diagnosticEnabled('spectrum_enabled'))return;
   plotConfigBusy=true;httpBusy=true;controls();
   try{
     // The endpoint accepts a complete analysis configuration. Use applied server
@@ -723,7 +931,9 @@ function buildAnalysisForm() {
     if(options)for(const value of options){const option=document.createElement('option');option.value=String(value);option.textContent=String(value);input.append(option);}
     else {input.type='number';input.min=min;input.max=max;input.step=step;}
     input.value=savedValues[analysisProfileKey(name)] ?? '';input.addEventListener('input',()=>{analysisDirty=true;setAnalysisNotice(analysisHelp);refreshAnalysisErrors();});
-    input.addEventListener('blur',()=>{analysisTouched.add(name);refreshAnalysisErrors();});label.append(input);attachFieldFeedback(input,label);$('analysisFields').append(label);
+    input.addEventListener('blur',()=>{analysisTouched.add(name);refreshAnalysisErrors();});label.append(input);attachFieldFeedback(input,label);
+    parameterHelp(input, analysisProfileKey(name), analysisParameterHelp[name], label);
+    $('analysisFields').append(label);
   }
   syncPlotVisibility();controls();
 }
@@ -785,7 +995,7 @@ function renderAnalysis(a,configRevision=null){
   if(configRevision!==null)analysisConfigRevision=configRevision;
   analysisConfig=a.config;
   syncPlotVisibility();
-  if(paused)return;
+  if(paused || status?.modular && (!status.monitor_requested || status.state !== 'running'))return;
   acceptWavelet(a.wavelet,a.revision);
   const mask=diagnosticMask();
   if(!mask)return;
@@ -1021,7 +1231,28 @@ $('waterfallRows').addEventListener('change',()=>{waterfallHistory.length=Math.m
 for(const id of ['dbMin','dbMax','colourMin','colourMax','waterfallRate','histScale','histMax'])$(id).addEventListener('change',()=>{if(['dbMin','dbMax','colourMin','colourMax'].includes(id))displayRangeTouched=true;drawAnalysis();});
 $('configForm').addEventListener('submit', event => event.preventDefault());
 $('apply').addEventListener('click', () => applyConfig()); $('validate').addEventListener('click', () => applyConfig(true));
-$('start').addEventListener('click', () => command('receiver/start')); $('stop').addEventListener('click', () => command('receiver/stop'));
+$('start').addEventListener('click', () => command('modules/receiver/on'));
+$('stop').addEventListener('click', () => command('modules/receiver/off'));
+document.addEventListener('click', event => {
+  const resume = event.target.closest('[data-module-resume]')?.dataset.moduleResume;
+  const module = resume || event.target.closest('[data-module-action]')?.dataset.moduleAction;
+  if (module === 'receiver') {
+    command(!resume && status.receiver_requested ? 'modules/receiver/off' : 'modules/receiver/on');
+  }
+  if (module === 'monitoring') {
+    command(!resume && status.monitor_requested ? 'modules/monitoring/off' :
+      'modules/monitoring/' + selectedAnalyses());
+  }
+});
+for (const id of analysisChoices) $(id).addEventListener('change', () => {
+  if (status?.monitor_requested && status.state === 'running') {
+    command(`modules/monitoring/${selectedAnalyses()}`).then(applied => {
+      if (!applied) analysisChoices.forEach((choice, index) => {
+        $(choice).checked = Boolean(status.monitor_mask & (1 << index));
+      });
+    });
+  } else controls();
+});
 $('recordStart').addEventListener('click', () => command('recording/start')); $('recordStop').addEventListener('click', () => command('recording/stop'));
 $('reloadFiles').addEventListener('click', refreshFiles); $('clearLog').addEventListener('click', () => $('events').replaceChildren());
 $('pausePlot').addEventListener('click', () => { paused = !paused; if(paused)waterfallScroll.pause(performance.now());else waterfallScroll.resume(performance.now());$('pausePlot').textContent = paused ? 'Resume plots' : 'Pause plots'; if (!paused && status)renderAnalysis(status.analysis,status.revision);if(!paused)animateWaterfallScroll();requestStatus(); });
@@ -1197,13 +1428,25 @@ receiverWorkspace = createReceiverWorkspace({
     requestStatus();
     if (view === 'rf') requestAnimationFrame(drawAnalysis);
   },
-  onOpenSettings(topic) { showView('setup'); selectSettings(topic); },
+  onOpenSettings(topic) {
+    if (topic === 'analysis' || topic === 'display') {
+      showView('rf');
+      const panel = $(topic === 'analysis' ? 'monitorSettings' : 'plotSettings');
+      panel.open = true;
+      panel.querySelector('summary').focus();
+    } else {
+      showView('setup');
+      selectSettings(topic);
+      document.querySelector(`[data-settings="${topic}"]`)?.focus();
+    }
+  },
   onPlotInterestChange() { requestStatus(); },
   onBrowseReplay() {
     if (!editable()) { notice('Stop the receiver before choosing another input file.', true); return; }
     showView('setup'); selectSettings('source'); $('browseReplay').click();
   }
 });
+installParameterHelp();
 connect();
 
 /* Read-only inspection for frame troubleshooting and browser regression tests. */

@@ -24,6 +24,7 @@
             },
             {
               "key": "receiver.channels",
+              "hint": "Total shared tracking slots. More concurrent channels increase correlation and navigation work.",
               "label": "Total receiver channels",
               "type": "number",
               "default": 16,
@@ -33,6 +34,7 @@
             },
             {
               "key": "receiver.gps_reserved",
+              "hint": "Slots dedicated to GPS. Reservations reduce the pool available to automatic assignments.",
               "label": "Slots reserved for GPS",
               "type": "number",
               "default": 0,
@@ -42,6 +44,7 @@
             },
             {
               "key": "receiver.galileo_reserved",
+              "hint": "Slots dedicated to Galileo. Reservations reduce the pool available to automatic assignments.",
               "label": "Slots reserved for Galileo",
               "type": "number",
               "default": 0,
@@ -51,6 +54,7 @@
             },
             {
               "key": "receiver.beidou_reserved",
+              "hint": "Slots dedicated to BeiDou. Reservations reduce the pool available to automatic assignments.",
               "label": "Slots reserved for BeiDou",
               "type": "number",
               "default": 0,
@@ -60,6 +64,7 @@
             },
             {
               "key": "receiver.auto_priority",
+              "hint": "Order used when scheduling searches for shared automatic slots. Dedicated reservations retain their constellation.",
               "label": "Automatic channel preference",
               "type": "select",
               "default": "0",
@@ -113,6 +118,7 @@
           "fields": [
             {
               "key": "tracking.workers",
+              "hint": "Number of workers available for tracking jobs. More workers can parallelize channels but consume more CPU resources.",
               "label": "Total tracking worker pool",
               "type": "number",
               "default": 4,
@@ -122,6 +128,7 @@
             },
             {
               "key": "tracking.tap_count",
+              "hint": "Number of code taps centred on Prompt. Additional taps increase correlation work and expose more of the correlation shape.",
               "label": "Tap count (odd)",
               "type": "number",
               "default": 3,
@@ -132,6 +139,7 @@
             },
             {
               "key": "tracking.spacing_chips",
+              "hint": "Spacing of adjacent GPS taps in code chips. It changes the Early/Late discriminator geometry.",
               "label": "GPS adjacent tap spacing (chips)",
               "type": "number",
               "default": 0.4,
@@ -141,6 +149,7 @@
             },
             {
               "key": "tracking.galileo_spacing_slots",
+              "hint": "Spacing of Galileo taps in half-chip slots. It changes the sampled BOC correlation geometry.",
               "label": "Galileo adjacent tap spacing (half-chip slots)",
               "type": "number",
               "default": 0.4,
@@ -161,6 +170,7 @@
             },
             {
               "key": "tracking.egnos_spacing_chips",
+              "hint": "Spacing between EGNOS taps in code chips. It changes the separation of Early and Late.",
               "label": "EGNOS adjacent tap spacing (chips)",
               "type": "number",
               "default": 0.4,
@@ -209,6 +219,7 @@
             },
             {
               "key": "dsp.tracking_xor_correlation",
+              "hint": "Use sign-only XOR correlation on supported tracking paths. It sacrifices amplitude information.",
               "label": "Correlation product",
               "type": "select",
               "default": "false",
@@ -257,6 +268,7 @@
           "fields": [
             {
               "key": "tracking.gps_dll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for code delay. It adjusts the response to input dynamics and noise.",
               "label": "DLL bandwidth (Hz)",
               "type": "number",
               "default": 2,
@@ -265,6 +277,7 @@
             },
             {
               "key": "tracking.gps_dll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for code delay; changes the response to discriminator error.",
               "label": "DLL gain",
               "type": "number",
               "default": 1,
@@ -273,6 +286,7 @@
             },
             {
               "key": "tracking.gps_fll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for carrier frequency. It adjusts the response to input dynamics and noise.",
               "label": "FLL bandwidth (Hz)",
               "type": "number",
               "default": 15,
@@ -281,6 +295,7 @@
             },
             {
               "key": "tracking.gps_fll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for carrier frequency; changes the response to discriminator error.",
               "label": "FLL gain",
               "type": "number",
               "default": 1,
@@ -289,6 +304,7 @@
             },
             {
               "key": "tracking.gps_pll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for carrier phase. It adjusts the response to input dynamics and noise.",
               "label": "PLL bandwidth (Hz)",
               "type": "number",
               "default": 15,
@@ -297,6 +313,7 @@
             },
             {
               "key": "tracking.gps_pll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for carrier phase; changes the response to discriminator error.",
               "label": "PLL gain",
               "type": "number",
               "default": 1,
@@ -312,6 +329,7 @@
           "fields": [
             {
               "key": "tracking.galileo_dll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for code delay. It adjusts the response to input dynamics and noise.",
               "label": "DLL bandwidth (Hz)",
               "type": "number",
               "default": 2,
@@ -320,6 +338,7 @@
             },
             {
               "key": "tracking.galileo_dll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for code delay; changes the response to discriminator error.",
               "label": "DLL gain",
               "type": "number",
               "default": 1,
@@ -328,6 +347,7 @@
             },
             {
               "key": "tracking.galileo_fll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for carrier frequency. It adjusts the response to input dynamics and noise.",
               "label": "FLL bandwidth (Hz)",
               "type": "number",
               "default": 15,
@@ -336,6 +356,7 @@
             },
             {
               "key": "tracking.galileo_fll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for carrier frequency; changes the response to discriminator error.",
               "label": "FLL gain",
               "type": "number",
               "default": 1,
@@ -344,6 +365,7 @@
             },
             {
               "key": "tracking.galileo_pll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for carrier phase. It adjusts the response to input dynamics and noise.",
               "label": "PLL bandwidth (Hz)",
               "type": "number",
               "default": 15,
@@ -352,6 +374,7 @@
             },
             {
               "key": "tracking.galileo_pll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for carrier phase; changes the response to discriminator error.",
               "label": "PLL gain",
               "type": "number",
               "default": 1,
@@ -367,6 +390,7 @@
           "fields": [
             {
               "key": "tracking.beidou_dll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for code delay. It adjusts the response to input dynamics and noise.",
               "label": "DLL bandwidth (Hz)",
               "type": "number",
               "default": 2,
@@ -375,6 +399,7 @@
             },
             {
               "key": "tracking.beidou_dll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for code delay; changes the response to discriminator error.",
               "label": "DLL gain",
               "type": "number",
               "default": 1,
@@ -383,6 +408,7 @@
             },
             {
               "key": "tracking.beidou_fll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for carrier frequency. It adjusts the response to input dynamics and noise.",
               "label": "FLL bandwidth (Hz)",
               "type": "number",
               "default": 15,
@@ -391,6 +417,7 @@
             },
             {
               "key": "tracking.beidou_fll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for carrier frequency; changes the response to discriminator error.",
               "label": "FLL gain",
               "type": "number",
               "default": 1,
@@ -399,6 +426,7 @@
             },
             {
               "key": "tracking.beidou_pll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for carrier phase. It adjusts the response to input dynamics and noise.",
               "label": "PLL bandwidth (Hz)",
               "type": "number",
               "default": 15,
@@ -407,6 +435,7 @@
             },
             {
               "key": "tracking.beidou_pll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for carrier phase; changes the response to discriminator error.",
               "label": "PLL gain",
               "type": "number",
               "default": 1,
@@ -422,6 +451,7 @@
           "fields": [
             {
               "key": "tracking.egnos_dll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for code delay. It adjusts the response to input dynamics and noise.",
               "label": "DLL bandwidth (Hz)",
               "type": "number",
               "default": 2,
@@ -430,6 +460,7 @@
             },
             {
               "key": "tracking.egnos_dll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for code delay; changes the response to discriminator error.",
               "label": "DLL gain",
               "type": "number",
               "default": 1,
@@ -438,6 +469,7 @@
             },
             {
               "key": "tracking.egnos_fll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for carrier frequency. It adjusts the response to input dynamics and noise.",
               "label": "FLL bandwidth (Hz)",
               "type": "number",
               "default": 15,
@@ -446,6 +478,7 @@
             },
             {
               "key": "tracking.egnos_fll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for carrier frequency; changes the response to discriminator error.",
               "label": "FLL gain",
               "type": "number",
               "default": 1,
@@ -454,6 +487,7 @@
             },
             {
               "key": "tracking.egnos_pll_bandwidth_hz",
+              "hint": "Loop bandwidth in Hz for carrier phase. It adjusts the response to input dynamics and noise.",
               "label": "PLL bandwidth (Hz)",
               "type": "number",
               "default": 15,
@@ -462,6 +496,7 @@
             },
             {
               "key": "tracking.egnos_pll_gain",
+              "hint": "Gain parameter in the loop coefficient calculation for carrier phase; changes the response to discriminator error.",
               "label": "PLL gain",
               "type": "number",
               "default": 1,
@@ -477,6 +512,7 @@
           "fields": [
             {
               "key": "tracking.fll_decision_updates",
+              "hint": "Divisor for carrier-frequency smoothing per integration. Larger values slow the decision statistic response.",
               "label": "FLL / PLL decision filter length (updates)",
               "type": "number",
               "default": 20,
@@ -486,6 +522,7 @@
             },
             {
               "key": "tracking.fll_decision_interval_ms",
+              "hint": "Interval in milliseconds between FLL-to-PLL decisions on applicable signals, rounded up to whole integrations.",
               "label": "FLL / PLL decision interval (ms)",
               "type": "number",
               "default": 100,
@@ -495,6 +532,7 @@
             },
             {
               "key": "tracking.fll_transition_hz",
+              "hint": "Maximum change in smoothed carrier frequency, in Hz, that permits switching from FLL to PLL on applicable signals.",
               "label": "FLL / PLL transition threshold (Hz)",
               "type": "number",
               "default": 1,
@@ -525,6 +563,7 @@
           "fields": [
             {
               "key": "tracking.gps_coherent_ms",
+              "hint": "GPS coherent accumulation in milliseconds. This sets the cadence of GPS tracking updates.",
               "label": "GPS coherent loop integration (ms)",
               "type": "select",
               "default": "1",
@@ -557,6 +596,7 @@
             },
             {
               "key": "tracking.gps_transition_checks",
+              "hint": "Number of transition checks required by GPS data-bit synchronization before switching integration mode.",
               "label": "GPS bit synchronization transition checks",
               "type": "number",
               "default": 5,
@@ -611,6 +651,7 @@
             },
             {
               "key": "navigation.broadcast_ionosphere",
+              "hint": "Apply supported broadcast ionosphere corrections in PVT when the required navigation data are available.",
               "label": "Broadcast ionosphere correction",
               "type": "select",
               "default": "true",
@@ -640,6 +681,7 @@
           "fields": [
             {
               "key": "receiver.egnos",
+              "hint": "Select the EGNOS GEO processing policy for the separate SBAS channel.",
               "label": "EGNOS L1",
               "type": "select",
               "default": "false",
@@ -669,6 +711,7 @@
           "fields": [
             {
               "key": "acquisition.first_prn",
+              "hint": "Inclusive lower satellite PRN searched for this constellation. Narrowing the span excludes candidates.",
               "label": "First GPS PRN",
               "type": "number",
               "default": 1,
@@ -698,6 +741,7 @@
             },
             {
               "key": "acquisition.last_prn",
+              "hint": "Inclusive upper satellite PRN searched for this constellation. Narrowing the span excludes candidates.",
               "label": "Last GPS PRN",
               "type": "number",
               "default": 32,
@@ -707,6 +751,7 @@
             },
             {
               "key": "dsp.gps_square_carrier",
+              "hint": "Use a square local carrier in this acquisition path. It changes the mixer waveform and its harmonic content.",
               "label": "Local carrier",
               "type": "select",
               "default": "false",
@@ -785,6 +830,7 @@
           "fields": [
             {
               "key": "galileo_acquisition.first_prn",
+              "hint": "Inclusive lower satellite PRN searched for this constellation. Narrowing the span excludes candidates.",
               "label": "First Galileo PRN",
               "type": "number",
               "default": 1,
@@ -829,6 +875,7 @@
             },
             {
               "key": "galileo_acquisition.last_prn",
+              "hint": "Inclusive upper satellite PRN searched for this constellation. Narrowing the span excludes candidates.",
               "label": "Last Galileo PRN",
               "type": "number",
               "default": 32,
@@ -838,6 +885,7 @@
             },
             {
               "key": "dsp.galileo_square_carrier",
+              "hint": "Use a square local carrier in this acquisition path. It changes the mixer waveform and its harmonic content.",
               "label": "Local carrier",
               "type": "select",
               "default": "false",
@@ -915,6 +963,7 @@
           "fields": [
             {
               "key": "beidou_acquisition.first_prn",
+              "hint": "Inclusive lower satellite PRN searched for this constellation. Narrowing the span excludes candidates.",
               "label": "First BeiDou PRN",
               "type": "number",
               "default": 1,
@@ -924,6 +973,7 @@
             },
             {
               "key": "beidou_acquisition.last_prn",
+              "hint": "Inclusive upper satellite PRN searched for this constellation. Narrowing the span excludes candidates.",
               "label": "Last BeiDou PRN",
               "type": "number",
               "default": 63,
@@ -943,6 +993,7 @@
             },
             {
               "key": "dsp.beidou_square_carrier",
+              "hint": "Use a square local carrier in this acquisition path. It changes the mixer waveform and its harmonic content.",
               "label": "Local carrier",
               "type": "select",
               "default": "false",

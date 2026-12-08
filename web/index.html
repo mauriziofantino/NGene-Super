@@ -12,47 +12,69 @@
 <body>
 <a class="skip-link" href="#receiverWorkspace">Skip to receiver workspace</a>
 <div class="receiver-app">
-  <aside class="workspace-sidebar" aria-label="Receiver workspace navigation">
+  <aside class="workspace-sidebar" aria-label="Application navigation">
     <a class="brand workspace-brand" href="/" aria-label="NGene receiver home"><img class="brandmark" src="/ngene-logo.svg" alt="" width="42" height="42"><span>NGene<small>SOFTWARE GNSS RECEIVER</small></span></a>
-    <p class="workspace-side-title">RECEIVER WORKSPACE</p>
-    <nav class="workspace-nav" aria-label="Receiver views">
-      <button type="button" class="workspace-nav-item" data-view="journey" aria-controls="journeyView" aria-pressed="false"><span class="workspace-nav-number" aria-hidden="true">◎</span><span class="workspace-nav-name">Overview</span></button>
-      <button type="button" id="showConfiguration" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false"><span class="workspace-nav-number" aria-hidden="true">01</span><span class="workspace-nav-name">Receiver configuration</span></button>
-      <button type="button" id="showObservation" class="workspace-nav-item active" data-view="rf" aria-controls="observationView" aria-pressed="true" aria-current="page"><span class="workspace-nav-number" aria-hidden="true">02</span><span class="workspace-nav-name">RF observation</span></button>
-      <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-number" aria-hidden="true">04</span><span class="workspace-nav-name">Channels</span></button>
-      <button type="button" class="workspace-nav-item" data-view="navigation" aria-controls="navigationView" aria-pressed="false"><span class="workspace-nav-number" aria-hidden="true">05</span><span class="workspace-nav-name">Navigation data</span></button>
-      <button type="button" class="workspace-nav-item" data-view="pvt" aria-controls="pvtView" aria-pressed="false"><span class="workspace-nav-number" aria-hidden="true">06</span><span class="workspace-nav-name">PVT solution</span></button>
-      <button type="button" class="workspace-nav-item" data-view="record" aria-controls="recordingView" aria-pressed="false"><span class="workspace-nav-number" aria-hidden="true">07</span><span class="workspace-nav-name">Recording & replay</span></button>
-      <button type="button" class="workspace-nav-item" data-view="health" aria-controls="healthView" aria-pressed="false"><span class="workspace-nav-number" aria-hidden="true">08</span><span class="workspace-nav-name">System health</span></button>
+    <p class="workspace-side-title">WORKSPACES</p>
+    <nav class="workspace-nav" aria-label="Workspaces and services">
+      <button type="button" class="workspace-nav-item" data-view="journey" aria-controls="journeyView" aria-pressed="false"><span class="workspace-nav-name">Home</span></button>
+      <button type="button" id="showConfiguration" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false"><span class="workspace-nav-name">GNSS Receiver</span></button>
+      <button type="button" id="showObservation" class="workspace-nav-item" data-view="rf" aria-controls="observationView" aria-pressed="false"><span class="workspace-nav-name">Signal Monitoring</span></button>
+      <button type="button" class="workspace-nav-item" data-view="generator" aria-controls="generatorView" aria-pressed="false"><span class="workspace-nav-name">Signal Generator</span></button>
     </nav>
-    <div class="workspace-side-bottom"><span class="workspace-side-pill">ONE RECEIVER &#183; SHARED I/Q</span><p>Configure, observe and follow the signal through the receiver.</p><span class="workspace-side-note">Native input &#183; Architecture-aware DSP</span></div>
+    <p class="workspace-side-title">GNSS RECEIVER</p>
+    <nav class="workspace-nav" aria-label="GNSS receiver views">
+      <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-name">Channels</span></button>
+      <button type="button" class="workspace-nav-item" data-view="navigation" aria-controls="navigationView" aria-pressed="false"><span class="workspace-nav-name">Navigation data</span></button>
+      <button type="button" class="workspace-nav-item" data-view="pvt" aria-controls="pvtView" aria-pressed="false"><span class="workspace-nav-name">PVT solution</span></button>
+    </nav>
+    <p class="workspace-side-title">SHARED SERVICES</p>
+    <nav class="workspace-nav" aria-label="Shared services">
+      <button type="button" class="workspace-nav-item" data-view="record" aria-controls="recordingView" aria-pressed="false"><span class="workspace-nav-name">Recording & replay</span></button>
+      <button type="button" class="workspace-nav-item" data-view="health" aria-controls="healthView" aria-pressed="false"><span class="workspace-nav-name">System health</span></button>
+    </nav>
   </aside>
   <div class="workspace-main">
-    <header class="topbar workspace-topbar"><div class="workspace-breadcrumb">RECEIVER STUDIO <span aria-hidden="true">/</span> <strong id="workspaceCrumb">RF observation</strong></div><div class="topmeta"><span id="platform">Connecting&#8230;</span><span id="connection" class="connection">Offline</span><button id="exit" class="quiet" type="button">Exit service</button></div></header>
+    <header class="topbar workspace-topbar"><div class="workspace-breadcrumb">NGENE EVO <span aria-hidden="true">/</span> <strong id="workspaceCrumb">Home</strong></div><div class="topmeta"><span id="platform">Connecting&#8230;</span><span id="connection" class="connection">Offline</span><button id="exit" class="quiet" type="button">Exit service</button></div></header>
     <div class="workspace"><main id="receiverWorkspace" tabindex="-1">
       <section class="session card" aria-labelledby="receiverSessionTitle">
-        <div class="session-title"><div><span class="eyebrow">RECEIVER SESSION</span><h2 id="receiverSessionTitle">Receiver control</h2><p id="streamDescription" class="muted">Waiting for NGene</p></div><div class="state-stack"><span id="runState" class="state">Stopped</span><span id="revision" class="muted">No active configuration</span></div></div>
-        <div class="controls"><button id="start" class="primary" type="button"><span aria-hidden="true">&#9654;</span> Start receiver</button><button id="stop" class="secondary" type="button"><span aria-hidden="true">&#9632;</span> Stop receiver</button><span class="control-divider"></span><button id="recordStart" class="record-button" type="button"><span class="rec-dot" aria-hidden="true"></span> Start recording</button><button id="recordStop" class="secondary" type="button">Stop recording</button></div>
+        <div class="source-bar">
+          <div><h2 id="receiverSessionTitle">Shared input</h2><p id="streamDescription" class="muted">Connecting…</p></div>
+          <div class="controls"><span id="runState" class="state">Stopped</span><span id="revision" class="muted"></span>
+            <button type="button" data-open-settings="source">Source settings</button>
+            <button id="recordStart" class="record-button" type="button"><span class="rec-dot" aria-hidden="true"></span> Start recording</button>
+            <button id="recordStop" class="secondary" type="button">Stop recording</button>
+            <span id="sharedRecording" class="badge">Recording off</span>
+          </div>
+        </div>
         <div id="notice" role="status" aria-live="polite" class="notice">The console is connecting to the local receiver.</div>
       </section>
 <div id="journeyView" class="hidden" data-workspace-view="journey" role="region" aria-label="Overview"></div>
+<div id="generatorView" class="hidden" data-workspace-view="generator" role="region" aria-labelledby="generatorTitle">
+  <section class="card module-card"><h1 id="generatorTitle">Signal Generator</h1>
+    <p class="badge" data-module-state="generator">Unavailable in this build</p>
+    <button type="button" aria-disabled="true" data-module-action="generator">Activate</button>
+    <p>This build has no operational synthetic I/Q generator. Saving generated samples and using them as the shared input are unavailable.</p>
+  </section>
+</div>
 <div id="trackingView" class="hidden" data-workspace-view="tracking" role="region" aria-label="Tracking"></div>
 <div id="navigationView" class="hidden" data-workspace-view="navigation" role="region" aria-label="Navigation data"></div>
 <div id="osnmaView" class="hidden" data-workspace-view="osnma" role="region" aria-label="Galileo OSNMA"></div>
 <div id="pvtView" class="hidden" data-workspace-view="pvt" role="region" aria-label="PVT solution"></div>
 <div id="configurationView" class="hidden" data-workspace-view="setup" role="region" aria-label="Receiver configuration">
 <section class="card configuration-shell">
-<div class="configuration-heading"><div><span class="eyebrow">NGENE / SETTINGS</span><h2>Receiver configuration</h2><p class="muted">Configure the front end, signals, acquisition, tracking and navigation. Receiver settings lock while running; RF diagnostics remain adjustable.</p></div><span id="configBadge" class="badge">Loading</span></div>
+<div class="configuration-heading"><div><span class="eyebrow">NGENE / SETTINGS</span><h2>Receiver configuration</h2><p class="muted">Configure signals, acquisition, tracking and navigation. Profile changes apply while the shared input is stopped.</p></div><span id="configBadge" class="badge">Loading</span></div>
+<div class="module-controls"><span class="badge" data-module-state="receiver">Inactive</span>
+  <button id="start" type="button" class="primary">Activate receiver</button>
+  <button id="stop" type="button">Deactivate receiver</button>
+</div>
 <nav class="settings-tabs" aria-label="Configuration sections">
-<button type="button" data-settings="source" aria-pressed="true" class="active">01 · Front end</button>
-<button type="button" data-settings="receiver" aria-pressed="false">02 · Receiver &amp; signals</button>
-<button type="button" data-settings="acquisition" aria-pressed="false">03 · Acquisition</button>
-<button type="button" data-settings="tracking" aria-pressed="false">04 · Tracking</button>
-<button type="button" data-settings="navigation" aria-pressed="false">05 · Navigation &amp; PVT</button>
-<button type="button" data-settings="recording" aria-pressed="false">06 · Recording</button>
-<button type="button" data-settings="analysis" aria-pressed="false">07 · RF diagnostics</button>
-<button type="button" data-settings="display" aria-pressed="false">08 · Display</button>
-<button type="button" data-settings="profile" aria-pressed="false">09 · Profile</button>
+<button type="button" data-settings="source" aria-pressed="false">Front end</button>
+<button type="button" data-settings="receiver" aria-pressed="true" class="active">Receiver &amp; signals</button>
+<button type="button" data-settings="acquisition" aria-pressed="false">Acquisition</button>
+<button type="button" data-settings="tracking" aria-pressed="false">Tracking</button>
+<button type="button" data-settings="navigation" aria-pressed="false">Navigation &amp; PVT</button>
+<button type="button" data-settings="recording" aria-pressed="false">Recording</button>
+<button type="button" data-settings="profile" aria-pressed="false">Profile</button>
 </nav>
 <div class="settings-context"><div><h3 id="settingsTitle">Front end</h3><p id="settingsHint" class="muted">Choose the input source, sample format, RF tuning and gain before starting.</p></div><span id="settingsMode" class="badge">Before start</span></div>
 <div class="settings-content">
@@ -63,37 +85,45 @@
 <div id="gnssSettings" class="hidden"></div>
 <form id="configForm"><div id="fields"></div></form>
 
-<section id="analysisSettings" class="hidden" aria-label="Runtime diagnostic settings"><form id="analysisForm"><div id="analysisFields" class="field-grid"></div><button id="applyAnalysis" class="primary wide" type="submit">Apply analysis settings</button></form><p id="analysisNotice" class="muted">Runtime changes stay in this session. Save the full profile while stopped to persist them.</p></section>
-<section id="displaySettings" class="hidden" aria-label="Display settings"><fieldset class="config-group display-settings"><legend>Display only · axes &amp; global colours</legend><div class="field-grid">
-<label class="field">Spectrum minimum<input id="dbMin" type="number" min="-250" max="99" value="-100" step="1"></label><label class="field">Spectrum maximum<input id="dbMax" type="number" min="-249" max="100" value="0" step="1"></label>
-<label class="field">Waterfall colour minimum<input id="colourMin" type="number" min="-250" max="99" value="-100"></label><label class="field">Waterfall colour maximum<input id="colourMax" type="number" min="-249" max="100" value="0"></label>
-<label class="field full">Frequency reference<select id="frequencyReference"><option value="hardware">Hardware-centered / baseband (kHz)</option><option value="signal">Signal-centered (kHz)</option><option value="rf">Absolute RF (MHz)</option></select></label>
-<label class="field">Waterfall history (snapshots)<input id="waterfallRows" type="number" min="32" max="2048" step="1" value="128"></label><label class="field">Waterfall rate limit (Hz)<input id="waterfallRate" type="number" min="0.1" max="30" step="0.1" value="4"></label>
-<label class="field">Histogram scale<select id="histScale"><option value="count">Counts</option><option value="percent">Percent</option></select></label><label class="field">Histogram Y maximum<input id="histMax" type="number" min="0" step="any" value="0"><small>0 = automatic</small></label>
-<button id="autoScale" type="button">Fit current spectrum &amp; colours</button></div><p id="displayNotice" class="muted">Plots show the full frequency band. Time increases to the right. Both waterfalls share history and colour limits. Time ticks use the configured snapshot rate.</p></fieldset></section>
 <section id="profileSettings" class="hidden" aria-label="Profile tools"><p class="muted">Import, export or inspect the complete INI profile. Changes are validated before saving on the receiver.</p><div class="profile-tools"><label class="file-button">Import INI<input id="importIni" type="file" accept=".ini,.conf,text/plain"></label><button id="exportIni">Export INI</button><button id="validate">Validate</button></div>
 <details class="advanced"><summary>Advanced INI editor</summary><textarea id="iniEditor" spellcheck="false" aria-label="Configuration INI"></textarea><button id="useIni">Use edited INI</button><p class="muted">All changes still require validation and Apply &amp; save.</p></details>
 </section>
 </div>
 <div class="configuration-footer"><p id="configMessage" class="muted">Waiting for configuration…</p><button id="apply" class="primary">Apply &amp; save full profile</button></div>
 </section></div>
-<div id="observationView" data-workspace-view="rf" role="region" aria-labelledby="rfWorkspaceTitle">
-  <div class="workspace-hero"><div><span class="eyebrow">STAGE 02 / SIGNAL MONITOR</span><h1 id="rfWorkspaceTitle">RF observation and I/Q health</h1><p>Inspect the live spectrum, 2D or 3D waterfall and native I/Q distribution before following the signal through the receiver.</p></div><div class="workspace-actions"><button type="button" data-open-settings="analysis">Analysis settings</button><button type="button" class="quiet" data-open-settings="display">Display settings</button></div></div>
+<div id="observationView" class="hidden" data-workspace-view="rf" role="region" aria-labelledby="rfWorkspaceTitle">
+  <header class="workspace-hero"><div><h1 id="rfWorkspaceTitle">Signal Monitoring</h1><p id="monitorDataState" class="muted">Waiting for the local service</p></div><div class="workspace-actions"><span class="badge" data-module-state="monitoring">Inactive</span><button type="button" data-module-action="monitoring" class="primary">Activate</button><button type="button" data-module-resume="monitoring" hidden>Resume</button></div></header>
+  <fieldset class="card monitoring-selection"><legend>Analyses to run</legend>
+    <label><input id="computeSpectrum" type="checkbox" checked> Spectrum / PSD</label>
+    <label><input id="computeHistogram" type="checkbox" checked> I/Q histogram and statistics</label>
+    <label><input id="computeWavelet" type="checkbox"> Morlet wavelet transform</label>
+    <span id="monitorSelectionState" class="muted"></span>
+  </fieldset>
+  <details class="card monitoring-settings" id="monitorSettings"><summary>Analysis settings</summary><section id="analysisSettings" aria-label="Runtime diagnostic settings"><form id="analysisForm"><div id="analysisFields" class="field-grid"></div><button id="applyAnalysis" class="primary wide" type="submit">Apply analysis settings</button></form><p id="analysisNotice" class="muted">Runtime changes stay in this session. Save the full profile while stopped to persist them.</p></section>
+</details>
+  <details class="card monitoring-settings" id="plotSettings"><summary>Display settings</summary><section id="displaySettings" aria-label="Display settings"><fieldset class="config-group display-settings"><legend>Display only · axes &amp; global colours</legend><div class="field-grid">
+<label class="field">Spectrum minimum<input id="dbMin" type="number" min="-250" max="99" value="-100" step="1"></label><label class="field">Spectrum maximum<input id="dbMax" type="number" min="-249" max="100" value="0" step="1"></label>
+<label class="field">Waterfall colour minimum<input id="colourMin" type="number" min="-250" max="99" value="-100"></label><label class="field">Waterfall colour maximum<input id="colourMax" type="number" min="-249" max="100" value="0"></label>
+<label class="field full">Frequency reference<select id="frequencyReference"><option value="hardware">Hardware-centered / baseband (kHz)</option><option value="signal">Signal-centered (kHz)</option><option value="rf">Absolute RF (MHz)</option></select></label>
+<label class="field">Waterfall history (snapshots)<input id="waterfallRows" type="number" min="32" max="2048" step="1" value="128"></label><label class="field">Waterfall rate limit (Hz)<input id="waterfallRate" type="number" min="0.1" max="30" step="0.1" value="4"></label>
+<label class="field">Histogram scale<select id="histScale"><option value="count">Counts</option><option value="percent">Percent</option></select></label><label class="field">Histogram Y maximum<input id="histMax" type="number" min="0" step="any" value="0"><small>0 = automatic</small></label>
+<button id="autoScale" type="button">Fit current spectrum &amp; colours</button></div><p id="displayNotice" class="muted">Plots show the full frequency band. Time increases to the right. Both waterfalls share history and colour limits. Time ticks use the configured snapshot rate.</p></fieldset></section>
+</details>
 <div class="diagnostic-toolbar"><label><input type="checkbox" id="showHistogram" checked> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div><section class="metrics" aria-label="Live counters"><article class="metric card"><span>PROCESSED I/Q PAIRS</span><strong id="processed">0</strong><small id="windows">0 common windows</small></article><article class="metric card"><span>INPUT DELIVERY RATE</span><strong id="rate">—</strong><small id="elapsed">Elapsed 00:00</small></article><article class="metric card"><span>I/Q WRITTEN</span><strong id="written">0 B</strong><small id="recordState">Recording off</small></article><article class="metric card"><span>KNOWN INPUT LOSSES</span><strong id="dropped">0</strong><small id="gaps">0 gap events</small></article></section>
 <section id="spectrumPanel" class="card spectrum-card" aria-labelledby="plotsTitle">
 <div class="panel-heading"><div><span class="eyebrow">FREQUENCY DOMAIN</span><h2 id="plotsTitle">Spectrum &amp; waterfall</h2></div><div class="plot-controls"><span id="fftBackend" class="badge">Integer FFT</span><label>Refresh <select id="refresh"><option value="33">30 Hz</option><option value="50">20 Hz</option><option value="100">10 Hz</option><option value="250" selected>4 Hz</option><option value="500">2 Hz</option><option value="1000">1 Hz</option></select></label><button type="button" data-open-settings="analysis" class="quiet">Spectrum settings</button><button id="pausePlot" class="quiet">Pause plots</button></div></div>
 <p id="plotNotice" class="plot-disabled error hidden" role="alert"></p>
-<section class="plot-section" aria-labelledby="spectrumTitle"><div class="panel-heading plot-heading"><h2 id="spectrumTitle">Signal spectrum</h2><label class="plot-toggle"><input type="checkbox" id="showSpectrum" checked aria-controls="spectrumBody" aria-label="Enable spectrum"><span>Enable</span></label></div>
+<section class="plot-section" aria-labelledby="spectrumTitle"><div class="panel-heading plot-heading"><h2 id="spectrumTitle">Signal spectrum</h2><label class="plot-toggle"><input type="checkbox" id="showSpectrum" checked aria-controls="spectrumBody" aria-label="Show spectrum"><span>Show</span></label></div>
 <p id="spectrumDisabled" class="plot-disabled muted hidden">Spectrum disabled.</p><div id="spectrumBody">
 <div id="spectrumWrap" class="plot-wrap spectrum-wrap"><canvas id="spectrum" aria-label="Integer FFT signal power spectrum in dBFS per FFT bin"></canvas></div>
 <div class="plot-footer"><span id="spectrumInfo">Waiting for an analysis burst</span><span id="spectrumPeak">After fixed DC removal · baseband frequency</span></div>
 </div></section>
-<section class="plot-section" aria-labelledby="waterfallTitle"><div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfallTitle">Waterfall 2D</h2><label class="plot-toggle"><input type="checkbox" id="showWaterfall" checked aria-controls="waterfallBody" aria-label="Enable waterfall"><span>Enable</span></label></div>
+<section class="plot-section" aria-labelledby="waterfallTitle"><div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfallTitle">Waterfall 2D</h2><label class="plot-toggle"><input type="checkbox" id="showWaterfall" checked aria-controls="waterfallBody" aria-label="Show waterfall"><span>Show</span></label></div>
 <p id="waterfallDisabled" class="plot-disabled muted hidden">Waterfall disabled.</p><div id="waterfallBody"><div class="plot-size-controls waterfall-tools"><span>2D waterfall</span><button id="clearWaterfall" class="quiet" title="Clear the shared 2D and relief history">Clear shared history</button></div>
 <div id="waterfallWrap" class="plot-wrap waterfall-wrap"><canvas id="waterfall" aria-label="Spectrum waterfall, newest observation at right"></canvas></div>
 <div class="plot-footer"><span id="waterfallInfo">Newest observation at right · waiting for data</span><span id="colourLegend">Global colour scale</span></div></div></section>
 <section class="plot-section" aria-labelledby="waterfall3DTitle">
-<div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfall3DTitle">Waterfall 3D <span class="subtle">/ power surface</span></h2><label class="plot-toggle"><input type="checkbox" id="showWaterfall3D" checked aria-controls="waterfall3DBody" aria-label="Enable 3D waterfall"><span>Enable</span></label></div>
+<div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfall3DTitle">Waterfall 3D <span class="subtle">/ power surface</span></h2><label class="plot-toggle"><input type="checkbox" id="showWaterfall3D" checked aria-controls="waterfall3DBody" aria-label="Show 3D waterfall"><span>Show</span></label></div>
 <p id="waterfall3DDisabled" class="plot-disabled muted hidden">3D waterfall disabled.</p><div id="waterfall3DBody">
 <div class="plot-size-controls waterfall-tools"><span>3D power surface</span><button id="clearWaterfall3D" class="quiet" title="Clear the shared 2D and relief history">Clear shared history</button></div>
 <div id="waterfall3DWrap" class="plot-wrap waterfall-wrap"><canvas id="waterfall3D" aria-label="3D spectrum history surface: time across, frequency on the vertical axis with power relief"></canvas></div>
@@ -101,18 +131,18 @@
 <section class="card" aria-labelledby="waveletTitle">
 <div class="panel-heading"><h2 id="waveletTitle">Wavelet analysis</h2></div>
 <section class="plot-section">
-<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 2D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram" aria-controls="scalogramBody" aria-label="Enable 2D scalogram"><span>Enable</span></label></div>
+<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 2D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram" aria-controls="scalogramBody" aria-label="Show 2D scalogram"><span>Show</span></label></div>
 <div id="scalogramBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram" aria-label="Morlet wavelet map of time and signed baseband frequency"></canvas></div>
 <div class="plot-footer"><span>Complex Morlet · signed baseband frequency (kHz) · colour −80 to 0 dBFS</span></div></div></section>
 <section class="plot-section">
-<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 3D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram3D" aria-controls="scalogram3DBody" aria-label="Enable 3D scalogram"><span>Enable</span></label></div>
+<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 3D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram3D" aria-controls="scalogram3DBody" aria-label="Show 3D scalogram"><span>Show</span></label></div>
 <div id="scalogram3DBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram3D" aria-label="Morlet wavelet power surface over time and signed baseband frequency"></canvas></div>
 <div class="plot-footer"><span>Complex Morlet · time × signed baseband frequency (kHz) · height and colour −80 to 0 dBFS</span></div></div></section>
 </section>
 <section id="histogramPanel" class="card histogram-card"><div class="panel-heading"><div><span class="eyebrow">AMPLITUDE DISTRIBUTION</span><h2>I/Q histograms</h2></div><span id="histogramInfo" class="badge">Waiting</span></div><div class="histogram-grid"><div><h3><i class="i-line"></i>In-phase · I</h3><canvas id="histogramI" aria-label="Histogram of I sample amplitudes"></canvas></div><div><h3><i class="q-line"></i>Quadrature · Q</h3><canvas id="histogramQ" aria-label="Histogram of Q sample amplitudes"></canvas></div></div><div class="stats-grid"><div id="statsI"></div><div id="statsQ"></div></div><p id="dcMagnitude" class="table-note muted">DC magnitude: —</p><div class="plot-footer"><span id="histogramRails">Common stream rail counts: —</span><span id="analysisCost">Worker: —</span></div></section>
 </div>
 <div id="recordingView" class="hidden" data-workspace-view="record" role="region" aria-label="Recording and replay">
-<section class="card"><div class="panel-heading"><h2>Recording session</h2><span id="recordBadge" class="badge">Off</span></div><div class="record-body"><span class="field-label">CURRENT / LAST SESSION</span><p id="sessionName" class="mono">No recording yet</p><div class="record-details"><div><span>Written pairs</span><strong id="sessionSamples">0</strong></div><div><span>Segments</span><strong id="segments">0</strong></div></div><span class="field-label">SAVED ON THE RECEIVER MACHINE</span><p id="outputDirectory" class="mono path">—</p><p class="muted">Stopping recording flushes its queue. Reception continues until you stop the receiver.</p></div></section>
+<section class="card"><div class="panel-heading"><h2>Recording session</h2><span id="recordBadge" class="badge">Off</span></div><div class="record-body"><span class="field-label">CURRENT / LAST SESSION</span><p id="sessionName" class="mono">No recording yet</p><div class="record-details"><div><span>Written pairs</span><strong id="sessionSamples">0</strong></div><div><span>Segments</span><strong id="segments">0</strong></div></div><span class="field-label">SAVED ON THE RECEIVER MACHINE</span><p id="outputDirectory" class="mono path">—</p><p class="muted">Stopping recording flushes its queue. The shared input stays open while a processing module needs it.</p></div></section>
 <section class="card files-card"><div class="panel-heading"><div><span class="eyebrow">STORAGE</span><h2>Capture files &amp; transfer</h2></div><button id="reloadFiles">Refresh files</button></div><p class="muted table-note">Files are stored on the receiver computer. Use <strong>Transfer</strong> to download a closed file to this browser’s computer; its destination follows your browser’s download settings.</p><div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>Status</th><th>To this computer</th><th>Replay</th><th>Manage</th></tr></thead><tbody id="files"><tr><td colspan="6" class="empty-table">No capture files loaded.</td></tr></tbody></table></div><p id="fileNote" class="muted table-note">Raw CI8 + sample index + capture metadata. Download becomes available after recording closes.</p></section>
 </div>
 <div id="healthView" class="hidden" data-workspace-view="health" role="region" aria-label="System health">
