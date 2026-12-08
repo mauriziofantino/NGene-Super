@@ -518,8 +518,13 @@ function updateSourceFields() {
 }
 
 function controls() {
+  syncWaterfallSnapshot();
   const ready = editable(), running = connected() && status?.state === 'running';
   const commandPending = httpBusy || pendingCommand !== null;
+  const zoomDisabled = !connected() || commandPending || ['starting','stopping'].includes(status?.state);
+  for (const control of document.querySelectorAll('#resetZoom, #zoomPowerUnits, .plot-reset-zoom')) {
+    control.disabled = zoomDisabled;
+  }
   for(const id of ['showSpectrum','showWaterfall','showWaterfall3D'])$(id).disabled=commandPending||['starting','stopping'].includes(status?.state);
   for (const field of $('configForm').elements) {
     if (field.name && !moduleForm?.definitions.has(field.name)) field.disabled = !ready;
@@ -1055,7 +1060,7 @@ $('analysisForm').addEventListener('submit',async event=>{
   try {
     const result=await api('analysis/config',body);revision=result.revision;analysisConfigRevision=revision;
     for(const [name,value] of Object.entries(result.analysis)){savedValues[analysisProfileKey(name)]=String(value);values[analysisProfileKey(name)]=String(value);}
-    analysisDirty=false;dirtyState(true);resetAnalysis(result.analysis);
+    analysisDirty=false;syncZoomControls();dirtyState(true);resetAnalysis(result.analysis);
     setAnalysisNotice('Applied to this session. Use Apply & save in Receiver configuration while stopped to persist the full profile.');
     log('Analysis parameters applied without restarting the receiver.');requestStatus();
   } catch(error){setAnalysisNotice(error.message,true);log(error.message,true);}
@@ -1125,10 +1130,16 @@ function renderAnalysis(a,configRevision=null){
     const backend = mode === 'integer_scaled' ? ' ? ' + (a.backend || 'Q14') : '';
     const zoomLabel = a.config?.zoom_factor > 1 ? ' ? Zoom ?' + a.config.zoom_factor : '';
     $('fftBackend').textContent = mode + backend + zoomLabel;
-    if (a.config.zoom_factor > 1) zoomStatus.textContent = 'Passband ' + (0.8 * a.sample_rate_hz / a.config.zoom_factor / 1000).toFixed(2) + ' kHz ? drag to select another band.';
+    if (a.config.zoom_factor > 1) {
+      const usableKHz = (0.8 * a.sample_rate_hz / a.config.zoom_factor / 1000).toFixed(2);
+      zoomStatus.textContent = 'Usable span ' + usableKHz + ' kHz. Shaded edges show the filter transition.' +
+        (a.config.units === 'dbfs_bin' ? ' Compare noise levels in dBFS/Hz.' : '');
+    }
     if(plotEnabled('spectrum')){
     $('spectrumInfo').textContent=`${a.fft_size}-point FFT · Δf ${a.bin_hz.toFixed(2)} Hz · ENBW ${a.enbw_hz.toFixed(2)} Hz · ${a.config.window} · ${a.config.averages} Welch segments · after fixed DC removal`;
-    $('spectrumPeak').textContent=`Peak ${displayFrequency(a.peak_hz).toFixed(4)} ${frequencyUnit()} · ${a.peak_dbfs.toFixed(1)} ${unit}`;
+    const zoomFactor = a.config.zoom_factor || 1;
+    const transitionPeak = zoomFactor > 1 && Math.abs(a.peak_hz - a.config.zoom_offset_hz) > 0.4 * a.sample_rate_hz / zoomFactor;
+    $('spectrumPeak').textContent=`${transitionPeak ? 'Transition peak (alias possible)' : 'Peak'} ${displayFrequency(a.peak_hz).toFixed(4)} ${frequencyUnit()} · ${a.peak_dbfs.toFixed(1)} ${unit}`;
     }
     $('frameIntegrity').textContent=`PSD #${incoming} · produced ${a.produced_seconds.toFixed(3)} s · min/max/mean ${a.min.toFixed(2)} / ${a.max.toFixed(2)} / ${a.mean.toFixed(2)} · NaN/Inf ${a.nan_count}/${a.inf_count} · hash ${a.checksum.toString(16)} · rejected ${rejectedFrames}`;
     const offset=waterfallScroll.offset(performance.now());
@@ -1154,8 +1165,9 @@ function frequencyUnit(){return $('frequencyReference').value==='rf'?'MHz':'kHz'
 function displayFrequency(bin){const ref=$('frequencyReference').value,hardware=status?.hardware_frequency_hz||Number(savedValues['frontend.center_frequency_hz'])||0,di=status?.digital_if_hz||0;return ref==='rf'?(hardware+bin)/1e6:ref==='signal'?(bin-di)/1000:bin/1000;}
 function spectrumBand() {
   const fs = analysisSnapshot?.sample_rate_hz || inputRate();
-  const factor = analysisSnapshot?.config.zoom_factor || 1;
-  const center = factor > 1 ? analysisSnapshot.config.zoom_offset_hz : 0;
+  const config = analysisSnapshot?.config || analysisConfig;
+  const factor = config?.zoom_factor || 1;
+  const center = factor > 1 ? (config.zoom_offset_hz || 0) : 0;
   return {center, span:fs / factor, factor};
 }
 function inputRate() {
@@ -1173,8 +1185,9 @@ parameterHelp($('zoomFactor'), 'analysis.zoom_factor',
 function syncZoomControls() {
   $('zoomCenter').value = Number(savedValues['analysis.zoom_offset_hz'] || 0) / 1000;
   $('zoomFactor').value = savedValues['analysis.zoom_factor'] || '1';
+  $('zoomPowerUnits').value = savedValues['analysis.units'] || 'dbfs_bin';
 }
-async function applyZoom(center, factor) {
+async function applyZoom(center, factor, units) {
   if (httpBusy) return;
   if (!Number.isFinite(center) || (factor > 1 && Math.abs(center) + inputRate() * 0.4 / factor > inputRate() / 2)) {
     zoomStatus.textContent = 'The Zoom FFT passband must fit inside the input band.';
@@ -1184,16 +1197,26 @@ async function applyZoom(center, factor) {
   try {
     const current = await api('analysis/config');
     const result = await api('analysis/config', {revision:current.revision, ...current.analysis,
-      zoom_factor:factor, zoom_offset_hz:factor > 1 ? center : 0});
+      zoom_factor:factor, zoom_offset_hz:factor > 1 ? center : 0,
+      units:units || current.analysis.units});
     revision = analysisConfigRevision = result.revision;
-    for (const key of ['zoom_factor','zoom_offset_hz']) {
+    for (const key of ['zoom_factor','zoom_offset_hz','units']) {
       savedValues[analysisProfileKey(key)] = values[analysisProfileKey(key)] = String(result.analysis[key]);
     }
+    if (units && units !== current.analysis.units && analysisSnapshot?.enbw_hz > 0) {
+      const shift = (units === 'dbfs_hz' ? -10 : 10) * Math.log10(analysisSnapshot.enbw_hz);
+      for (const id of ['dbMin','dbMax','colourMin','colourMax']) {
+        const field = $(id);
+        field.value = Math.max(Number(field.min), Math.min(Number(field.max), Math.round(Number(field.value) + shift)));
+      }
+    }
+    $('analysis_units').value = result.analysis.units;
     syncZoomControls(); resetAnalysis(result.analysis); dirtyState(true);
     zoomStatus.textContent = factor > 1 ?
       'Waiting for a Zoom FFT observation. Shaded edges mark the filter transition.' :
-      'Drag across the spectrum to select a band.';
+      'Drag across the spectrum to select a band. Use dBFS/Hz to compare noise levels across resolutions.';
   } catch (error) {
+    syncZoomControls();
     zoomStatus.textContent = error.message;
   } finally { httpBusy = false; controls(); requestStatus(); }
 }
@@ -1202,18 +1225,26 @@ $('zoomFftForm').addEventListener('submit', event => {
   if ($('zoomCenter').value !== '') applyZoom(Number($('zoomCenter').value) * 1000, Number($('zoomFactor').value));
 });
 $('resetZoom').addEventListener('click', () => applyZoom(0, 1));
+parameterHelp($('zoomPowerUnits'), 'analysis.units',
+  'dBFS/Hz normalizes by equivalent noise bandwidth for comparisons across zoom levels. dBFS/bin shows power in one resolution bandwidth.');
+$('zoomPowerUnits').addEventListener('change', event => {
+  applyZoom(Number(savedValues['analysis.zoom_offset_hz'] || 0),
+    Number(savedValues['analysis.zoom_factor'] || 1), event.target.value);
+});
 $('zoomFftArithmetic').addEventListener('click', () => {
   $('monitorSettings').open = true;
   $('analysis_fft_mode').focus();
 });
 const spectrumCanvas = $('spectrum');
+const spectrumMargins = {left:52, right:18, top:24, bottom:46};
 const selection = document.createElement('span');
 selection.className = 'zoom-selection'; selection.hidden = true;
 spectrumCanvas.parentElement.append(selection);
 let zoomDrag;
 function plotFraction(event) {
   const rect = spectrumCanvas.getBoundingClientRect();
-  return Math.max(0, Math.min(1, (event.clientX - rect.left - 52) / (rect.width - 70)));
+  return Math.max(0, Math.min(1, (event.clientX - rect.left - spectrumMargins.left) /
+    (rect.width - spectrumMargins.left - spectrumMargins.right)));
 }
 spectrumCanvas.addEventListener('pointerdown', event => {
   if (!analysisSnapshot?.dbfs.length || event.button !== 0 || !event.isPrimary) return;
@@ -1223,11 +1254,11 @@ spectrumCanvas.addEventListener('pointerdown', event => {
 spectrumCanvas.addEventListener('pointermove', event => {
   if (zoomDrag === undefined) return;
   const rect = spectrumCanvas.getBoundingClientRect();
-  const point = plotFraction(event), width = rect.width - 70;
-  selection.style.left = (spectrumCanvas.offsetLeft + 52 + Math.min(point, zoomDrag) * width) + 'px';
+  const point = plotFraction(event), width = rect.width - spectrumMargins.left - spectrumMargins.right;
+  selection.style.left = (spectrumCanvas.offsetLeft + spectrumMargins.left + Math.min(point, zoomDrag) * width) + 'px';
   selection.style.width = (Math.abs(point - zoomDrag) * width) + 'px';
-  selection.style.top = (spectrumCanvas.offsetTop + 16) + 'px';
-  selection.style.height = (rect.height - 48) + 'px';
+  selection.style.top = (spectrumCanvas.offsetTop + spectrumMargins.top) + 'px';
+  selection.style.height = (rect.height - spectrumMargins.top - spectrumMargins.bottom) + 'px';
   selection.hidden = false;
 });
 function cancelZoomDrag() { zoomDrag = undefined; selection.hidden = true; }
@@ -1252,14 +1283,32 @@ function surface(id){
   const canvas=$(id),rect=canvas.getBoundingClientRect(),w=rect.width,h=rect.height;
   if(w<5||h<5)return null;
   const d=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
-  const ctx=canvas.getContext('2d');ctx.scale(d,d);ctx.fillStyle='#0c1520';ctx.fillRect(0,0,w,h);ctx.font='11px system-ui';return {ctx,w,h,left:52,right:w-18,top:16,bottom:h-32};
+  const ctx=canvas.getContext('2d');ctx.scale(d,d);ctx.fillStyle='#0c1520';ctx.fillRect(0,0,w,h);ctx.font='11px system-ui';
+  const margins = id === 'spectrum' ? spectrumMargins : {left:52, right:18, top:16, bottom:32};
+  return {ctx,w,h,left:margins.left,right:w-margins.right,top:margins.top,bottom:h-margins.bottom};
 }
 function range(colour=false){
   const lo=Math.max(-250,Number($(colour?'colourMin':'dbMin').value)),hi=Math.min(100,Number($(colour?'colourMax':'dbMax').value));
   if(!Number.isFinite(lo)||!Number.isFinite(hi)||lo>=hi)return [-100,0];
   return [lo,hi];
 }
-function frequencyAxes(s){const {ctx,w,h,left,right}=s,[lo,hi]=frequencyRange();ctx.fillStyle='#8fa6ba';for(let j=0;j<=4;j++)ctx.fillText((lo+j*(hi-lo)/4).toFixed($('frequencyReference').value==='rf'?3:1),Math.min(w-58,Math.max(4,left+j*(right-left)/4-20)),h-10);ctx.fillText(frequencyUnit(),w-30,h-10);}
+function frequencyAxes({ctx,left,right,bottom}) {
+  const [low, high] = frequencyRange(), span = high - low;
+  const digits = Math.max($('frequencyReference').value === 'rf' ? 3 : 1,
+    Math.min(7, 1 - Math.floor(Math.log10(span / 4))));
+  const endpoints = [low, high].map(value => value.toFixed(digits));
+  const maxWidth = Math.max(...endpoints.map(label => ctx.measureText(label).width));
+  const intervals = right - left > 4 * (maxWidth + 18) ? 4 : 2;
+  ctx.fillStyle = '#8fa6ba';
+  for (let tick = 0; tick <= intervals; ++tick) {
+    ctx.textAlign = tick === 0 ? 'left' : tick === intervals ? 'right' : 'center';
+    const fraction = tick / intervals;
+    ctx.fillText((low + fraction * span).toFixed(digits), left + fraction * (right - left), bottom + 16);
+  }
+  ctx.textAlign = 'center';
+  ctx.fillText(frequencyUnit(), (left + right) / 2, bottom + 34);
+  ctx.textAlign = 'left';
+}
 function drawSpectrum(){
   if(!(diagnosticMask()&1)||!plotEnabled('spectrum'))return;
   const s=surface('spectrum');if(!s)return;++plotWork.spectrum;const [lo,hi]=range(),a=analysisSnapshot;
@@ -1289,9 +1338,11 @@ let waterfallSurface=null;
 let waterfallRender={mode:'2d',rows:0,columns:0};
 function drawColourBar(s,palette,lo,hi,graduated=false){
   const {ctx,top,bottom,right}=s,x=right+4,width=8,height=bottom-top;
-  for(let j=0;j<height;j++){
-    const colour=palette[Math.round(255*(1-j/Math.max(1,height-1)))];
-    ctx.fillStyle=`rgb(${colour.join(',')})`;ctx.fillRect(x,top+j,width,1);
+  const pixelRows = Math.max(1, Math.ceil(height));
+  for (let row = 0; row < pixelRows; ++row) {
+    const colour = palette[Math.round((palette.length - 1) * (1 - row / Math.max(1,pixelRows - 1)))];
+    ctx.fillStyle = `rgb(${colour.join(',')})`;
+    ctx.fillRect(x, top + row, width, Math.min(1, height - row));
   }
   ctx.fillStyle='#9eb6c9';
   if(graduated){
@@ -1369,6 +1420,153 @@ function drawWaterfall3D(rowOffset=waterfallScroll.offset(performance.now())){
   $('waterfall3DInfo').textContent='3D power surface | '+waterfallHistory.length+' snapshots | live scroll | synchronized with 2D';
   waterfall3DRender={mode:'3d',...geometry,newest:waterfallHistory[0]?.sequence??null,oldest:waterfallHistory.at(-1)?.sequence??null};
 }
+let snapshotArmedRun = null, snapshotArmPending = false, snapshotCapturePending = false;
+let snapshotArmFailedRun = null, snapshotReliefRenderer, pendingWaterfallFrame;
+const snapshotReliefBitmap = document.createElement('canvas');
+const snapshotToggle = $('showWaterfallSnapshot');
+const snapshotMessage = $('waterfallSnapshotStatus');
+const snapshotApi = 'analysis/waterfall-snapshot';
+
+function syncWaterfallSnapshot() {
+  const run = connected() && status?.state === 'running' ? status.run_id : null;
+  const enabled = snapshotToggle.checked;
+  $('captureWaterfallSnapshot').disabled = !run || snapshotArmedRun !== run ||
+    !enabled || snapshotArmPending || snapshotCapturePending;
+  if (!run) {
+    snapshotArmedRun = null;
+    snapshotArmFailedRun = null;
+    if (enabled && !snapshotCapturePending) snapshotMessage.textContent = 'Start streaming to capture a snapshot.';
+    return;
+  }
+  if (snapshotArmPending || snapshotArmFailedRun === run || enabled === (snapshotArmedRun === run)) return;
+  snapshotArmPending = true;
+  api(snapshotApi, {run_id:run, enabled}).then(() => {
+    snapshotArmedRun = enabled ? run : null;
+    if (enabled) snapshotMessage.textContent = 'Ready to capture the latest contiguous samples.';
+  }).catch(error => {
+    snapshotArmFailedRun = run;
+    snapshotMessage.textContent = error.message;
+  }).finally(() => {
+    snapshotArmPending = false;
+    syncWaterfallSnapshot();
+  });
+}
+
+snapshotToggle.addEventListener('change', () => {
+  snapshotArmFailedRun = null;
+  $('waterfallSnapshotBody').hidden = !snapshotToggle.checked;
+  if (snapshotToggle.checked) drawPendingWaterfallFrame();
+  syncWaterfallSnapshot();
+});
+
+function snapshotAxes(plot, frame, lo, hi, palette, projection) {
+  const {ctx,left,right,top,bottom} = plot;
+  const timeMs = 1000 * (frame.frames - 1) * frame.hop / frame.sample_rate_hz;
+  const halfWindowMs = 500 * frame.fft_size / frame.sample_rate_hz;
+  ctx.fillStyle = '#9eb6c9';
+  for (let tick = 0; tick <= 4; tick++) {
+    const fraction = tick / 4;
+    const y = Number.isFinite(projection) ? (top + bottom) / 2 + (0.5 - fraction) * (bottom - top) * projection :
+      bottom - fraction * (bottom - top);
+    ctx.textAlign = 'right';
+    ctx.fillText(((fraction - 0.5) * frame.sample_rate_hz / 1000).toFixed(0), left - 6, y + 3);
+    const x = left + fraction * (right - left);
+    ctx.textAlign = tick === 0 ? 'left' : tick === 4 ? 'right' : 'center';
+    ctx.fillText((-halfWindowMs - timeMs * (1 - fraction)).toFixed(2) + ' ms', x, bottom + 17);
+  }
+  ctx.textAlign = 'left';
+  ctx.fillText('I/Q kHz', left, top - 4);
+  drawColourBar(plot, palette, Math.round(lo), Math.round(hi), false);
+}
+
+function drawPendingWaterfallFrame() {
+  if (!pendingWaterfallFrame || !snapshotToggle.checked || activeWorkspaceView !== 'rf') return;
+  const frame = pendingWaterfallFrame;
+  pendingWaterfallFrame = null;
+  try { renderWaterfallSnapshot(frame); }
+  catch (error) { snapshotMessage.textContent = error.message; }
+}
+
+function renderWaterfallSnapshot(frame) {
+  const {bins, frames, levels_hex:hex} = frame;
+  if (!Number.isInteger(bins) || !Number.isInteger(frames) || bins < 2 || bins > 512 ||
+      frames < 2 || frames > 1024 || typeof hex !== 'string' || hex.length !== bins * frames * 2 ||
+      /[^0-9a-f]/.test(hex)) throw new Error('Invalid snapshot data.');
+
+  const rows = new Array(frames);
+  const distribution = new Uint32Array(256);
+  const bitmap = document.createElement('canvas');
+  bitmap.width = frames; bitmap.height = bins;
+  const bitmapContext = bitmap.getContext('2d');
+  const pixels = bitmapContext.createImageData(frames, bins);
+  for (let time = 0; time < frames; time++) {
+    const values = new Float32Array(bins);
+    for (let bin = 0; bin < bins; bin++) {
+      const index = 2 * (time * bins + bin);
+      const level = Number.parseInt(hex.slice(index, index + 2), 16);
+      distribution[level]++;
+      values[bin] = -160 + level * (160 / 255);
+    }
+    rows[frames - 1 - time] = {values};
+  }
+  let cumulative = 0, lower = 0, upper = 0;
+  distribution.forEach((count, level) => {
+    cumulative += count;
+    if (cumulative < bins * frames * 0.5) lower = level + 1;
+    if (count) upper = level;
+  });
+  const hi = -160 + upper * (160 / 255);
+  const lo = Math.min(hi - 15, -160 + lower * (160 / 255));
+  for (let time = 0; time < frames; time++) {
+    for (let bin = 0; bin < bins; bin++) {
+      const value = rows[frames - 1 - time].values[bin];
+      const index = 4 * ((bins - 1 - bin) * frames + time);
+      const colour = waterfallPalette[Math.max(0, Math.min(255, Math.round(255 * (value - lo) / (hi - lo))))];
+      pixels.data.set(colour, index);
+      pixels.data[index + 3] = 255;
+    }
+  }
+  bitmapContext.putImageData(pixels, 0, 0);
+  $('waterfallSnapshotPlots').hidden = false;
+
+  const map = surface('waterfallSnapshot');
+  const relief = surface('waterfallSnapshot3D');
+  if (!map || !relief) return;
+  map.ctx.imageSmoothingEnabled = false;
+  map.ctx.drawImage(bitmap, map.left, map.top, map.right - map.left, map.bottom - map.top);
+  snapshotAxes(map, frame, lo, hi, waterfallPalette);
+  snapshotReliefRenderer ??= createWaterfallSurface(snapshotReliefBitmap);
+  for (const [index, row] of rows.entries()) row.sequence = frame.run_id + ':' + frame.first_sample + ':' + frame.fft_size + ':' + frame.hop + ':' + index;
+  const width = relief.right - relief.left, height = relief.bottom - relief.top;
+  const geometry = snapshotReliefRenderer.draw(rows, bins, frames, lo, hi, Math.round(width), Math.round(height), 0);
+  relief.ctx.drawImage(snapshotReliefBitmap, relief.left, relief.top, width, height);
+  snapshotAxes(relief, frame, lo, hi, reliefPalette, geometry.projection[1]);
+}
+
+$('waterfallSnapshotForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const run = snapshotArmedRun;
+  if (!run || snapshotCapturePending || !snapshotToggle.checked) return;
+  snapshotCapturePending = true;
+  snapshotMessage.textContent = 'Calculating 2D and 3D from one frozen interval...';
+  syncWaterfallSnapshot();
+  try {
+    const frame = await api(snapshotApi, {run_id:run, duration_ms:Number($('snapshotDuration').value),
+      fft_size:Number($('snapshotFft').value), overlap_percent:Number($('snapshotOverlap').value)});
+    if (!snapshotToggle.checked) return;
+    pendingWaterfallFrame = frame;
+    const ms = samples => (1000 * samples / frame.sample_rate_hz).toFixed(3);
+    const group = frame.bins < frame.fft_size ? ' · display ' + (frame.sample_rate_hz / frame.bins / 1000).toFixed(2) + ' kHz/group' : '';
+    snapshotMessage.textContent = `${ms(frame.pairs)} ms captured · ${frame.frames} frames · Hann ${ms(frame.fft_size)} ms · step ${ms(frame.hop)} ms · Δf ${(frame.sample_rate_hz / frame.fft_size).toFixed(1)} Hz${group} · dBFS/bin · run ${frame.run_id} / sample ${frame.first_sample}`;
+    drawPendingWaterfallFrame();
+  } catch (error) {
+    snapshotMessage.textContent = error.message;
+  } finally {
+    snapshotCapturePending = false;
+    syncWaterfallSnapshot();
+  }
+});
+
 function animateWaterfallScroll(){
   if(waterfallAnimationFrame||waterfallHistory.length<2||paused||!(plotEnabled('waterfall')||plotEnabled('waterfall3D')))return;
   let last=0;
@@ -1663,7 +1861,7 @@ receiverWorkspace = createReceiverWorkspace({
     if (view === 'source' && !sharedTopics.has(selectedSettings)) selectSettings('source');
     if (view === 'setup' && sharedTopics.has(selectedSettings)) selectSettings('receiver');
     requestStatus();
-    if (view === 'rf') requestAnimationFrame(drawAnalysis);
+    if (view === 'rf') requestAnimationFrame(() => { drawAnalysis(); drawPendingWaterfallFrame(); });
     if (receiverWorkspace) controls();
   },
   onOpenSettings(topic) {
@@ -1793,11 +1991,12 @@ function addPlotFullscreen() {
   let expanded = null;
   const update = () => {
     for (const button of document.querySelectorAll('.plot-fullscreen-toggle')) {
-      const active = button.parentElement === document.fullscreenElement || button.parentElement === expanded;
+      const panel = button.closest('.plot-fullscreen');
+      const active = panel === document.fullscreenElement || panel === expanded;
       button.setAttribute('aria-pressed', String(active));
       button.title = button.getAttribute('aria-label').replace(/^(?:Exit fullscreen|Fullscreen)/, active ? 'Exit fullscreen' : 'Fullscreen');
       button.setAttribute('aria-label', button.title);
-      const scatter = button.parentElement.querySelector('[data-tracking-scatter]');
+      const scatter = panel.querySelector('[data-tracking-scatter]');
       if (scatter) scatter.setAttribute('viewBox', active ? '185 0 270 260' : '0 0 640 260');
     }
   };
@@ -1815,7 +2014,20 @@ function addPlotFullscreen() {
     const panel = plot.matches('[data-pvt-map]') ? plot : plot.parentElement;
     if (panel.classList.contains('plot-fullscreen')) continue;
     panel.classList.add('plot-fullscreen');
+    let actions = panel;
     if (plot instanceof HTMLCanvasElement) {
+      actions = document.createElement('div');
+      actions.className = 'plot-actions';
+      plot.before(actions);
+      if (plotIds.includes(plot.id)) {
+        const reset = document.createElement('button');
+        reset.type = 'button';
+        if (plot.id === 'spectrum') reset.id = 'resetPlotZoom';
+        reset.className = 'plot-reset-zoom';
+        reset.textContent = 'Reset zoom';
+        reset.addEventListener('click', () => applyZoom(0, 1));
+        actions.append(reset);
+      }
       const capture = document.createElement('button');
       capture.type = 'button';
       capture.className = 'plot-snapshot';
@@ -1829,7 +2041,7 @@ function addPlotFullscreen() {
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       }));
-      panel.append(capture);
+      actions.append(capture);
     }
     const button = document.createElement('button');
     button.type = 'button';
@@ -1864,7 +2076,7 @@ function addPlotFullscreen() {
       }
       update();
     });
-    panel.append(button);
+    actions.append(button);
   }
   update();
 }

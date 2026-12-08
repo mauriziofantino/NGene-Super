@@ -258,8 +258,13 @@ histogram_update_hz=12
     await page.locator('#zoomCenter').fill('50');
     await page.locator('#zoomFactor').selectOption('4');
     await page.locator('#zoomFftForm button[type=submit]').click();
-    await until(async () => /Passband/.test(await page.locator('#zoomFftStatus').textContent()), 'numeric zoom FFT');
+    await until(async () => /Usable span/.test(await page.locator('#zoomFftStatus').textContent()), 'numeric zoom FFT');
     assert.equal((await get('analysis/config')).analysis.zoom_offset_hz, 50000);
+    await page.locator('#zoomPowerUnits').selectOption('dbfs_hz');
+    await until(async () => {
+      const config = (await get('analysis/config')).analysis;
+      return config.units === 'dbfs_hz' && config.zoom_factor === 4 && config.zoom_offset_hz === 50000;
+    }, 'comparable PSD scale keeps the selected band');
     await page.locator('#zoomFftArithmetic').click();
     for (const mode of ['integer_precise', 'float', 'integer_scaled']) {
       await page.locator('#analysis_fft_mode').selectOption(mode);
@@ -285,9 +290,49 @@ histogram_update_hz=12
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#spectrumWrap .plot-snapshot').click()]);
     assert.match(download.suggestedFilename(), /^spectrum-.*\.png$/);
     assert.equal(await download.failure(), null);
+    assert.equal(await page.locator('#waterfallBody .plot-reset-zoom, #waterfall3DBody .plot-reset-zoom').count(), 2);
+    await page.locator('#resetPlotZoom').click();
+    await until(async () => (await get('analysis/config')).analysis.zoom_factor === 1, 'full-band reset in fullscreen');
     await page.locator('#spectrumWrap .plot-fullscreen-toggle').click();
-    await page.locator('#resetZoom').click();
-    await until(async () => (await get('analysis/config')).analysis.zoom_factor === 1, 'full-band reset');
+    const canvasBox = await page.locator('#spectrum').boundingBox();
+    const controlsBox = await page.locator('#spectrumWrap .plot-actions').boundingBox();
+    assert(controlsBox.y + controlsBox.height <= canvasBox.y, 'plot actions stay outside the graph');
+    if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.locator('#spectrumWrap').screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'spectrum-reset.png')});
+    const waterfallResets = [['showWaterfall','#waterfallBody'], ['showWaterfall3D','#waterfall3DBody']];
+    for (const [toggle, panel] of waterfallResets) {
+      await page.locator('#' + toggle).check();
+      await page.locator('#zoomFactor').selectOption('4');
+      await page.locator('#zoomFftForm button[type=submit]').click();
+      await until(async () => (await get('analysis/config')).analysis.zoom_factor === 4, 'zoom shared with ' + panel);
+      await page.locator(panel + ' .plot-reset-zoom').click();
+      await until(async () => (await get('analysis/config')).analysis.zoom_factor === 1, 'band restored from ' + panel);
+    }
+    const beforeSnapshot = (await get('analysis/config')).analysis;
+    await page.locator('#showWaterfallSnapshot').check();
+    await until(async () => !(await page.locator('#captureWaterfallSnapshot').isDisabled()),
+      'snapshot history armed during streaming');
+    assert(await page.locator('#waterfallSnapshotPlots').isHidden(), 'arming performs no STFT');
+    await delay(250);
+    await page.locator('#snapshotDuration').selectOption('10');
+    await page.locator('#snapshotFft').selectOption('512');
+    await page.locator('#snapshotOverlap').selectOption('75');
+    const captureResponse = page.waitForResponse(response => response.url().endsWith('/analysis/waterfall-snapshot'));
+    await page.locator('#captureWaterfallSnapshot').click();
+    const captured = await captureResponse;
+    assert.equal(captured.status(), 200, await captured.text());
+    const frame = await captured.json();
+    assert.equal(frame.fft_size, 512);
+    assert.equal(frame.hop, 128);
+    assert.equal(frame.pairs, 24000);
+    assert.equal(frame.levels_hex.length, 2 * frame.bins * frame.frames);
+    await until(async () => /Hann.*step/.test(await page.locator('#waterfallSnapshotStatus').textContent()),
+      'both waterfall snapshots rendered');
+    assert.deepEqual((await get('analysis/config')).analysis, beforeSnapshot);
+    assert.equal((await status()).run_id, monitoring.run_id);
+    if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.locator('#waterfallSnapshotBody').screenshot({
+      path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'waterfall-snapshot.png')
+    });
+    await page.locator('#showWaterfallSnapshot').uncheck();
     assert(!await page.locator('#quickRxPanel').isVisible());
     assert.equal(count(monitoring,'histogram_sequence'), 0n);
     await navigate('journey');

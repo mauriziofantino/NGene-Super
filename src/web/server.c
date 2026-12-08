@@ -64,6 +64,7 @@ typedef struct {
     TNgMutex jsonMutex;
     /** Serializes start/stop requests with file ownership checks and device capability queries. */
     TNgMutex commandMutex;
+    int waterfallBusy; /**< Bounds concurrent frozen STFT allocations; guarded by commandMutex. */
     /** Atomic shutdown request polled by the service owner. */
     TNgAtomicInt quit;
     /** Terminal stop requested; clients receive one final shutdown event before close. */
@@ -1224,9 +1225,9 @@ static int ConfigReply(TNgControl *control, struct mg_connection *connection)
  *
  * @return Nonzero if parsed, zero otherwise.
  */
-static int ParseRevision(cJSON *object, uint64_t *revision)
+static int ParseCounter(cJSON *object, const char *name, uint64_t *revision)
 {
-    cJSON *item = cJSON_GetObjectItemCaseSensitive(object, "revision");
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(object, name);
     char *end;
     unsigned long long value;
     const char *p;
@@ -1626,6 +1627,105 @@ static int PickerInspect(TNgWebServer *server, TNgControl *control,
     String(reply, "recorded_conditioning", metadata.conditioningName);
     String(reply, "sample_rate_basis", "configured_nominal");
     return JsonReply(connection, 200, reply);
+}
+
+static int ParseRevision(cJSON *object, uint64_t *revision)
+{
+    return ParseCounter(object, "revision", revision);
+}
+
+/** Read a bounded whole number from a snapshot request. */
+static int WaterfallNumber(cJSON *body, const char *name, unsigned max, unsigned *out)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(body, name);
+    if (!cJSON_IsNumber(item) || !isfinite(item->valuedouble) || item->valuedouble < 0 ||
+        item->valuedouble > max || floor(item->valuedouble) != item->valuedouble) {
+        return 0;
+    }
+    *out = (unsigned)item->valuedouble;
+    return 1;
+}
+
+/** Freeze the latest consecutive pairs, then compute outside all controller locks. */
+static int WaterfallReply(TNgWebServer *server, struct mg_connection *connection, cJSON *body)
+{
+    uint64_t runId;
+    unsigned durationMs, fftSize, overlap;
+    TNgError error = {{0}};
+    TNgWaterfallCapture capture = {0};
+    TNgWaterfallImage image = {0};
+    if (!ParseCounter(body, "run_id", &runId)) {
+        return Failure(connection, 400, "Expected a streaming run ID");
+    }
+    const cJSON *enabled = cJSON_GetObjectItemCaseSensitive(body, "enabled");
+    if (enabled != NULL) {
+        if (!cJSON_IsBool(enabled)) {
+            return Failure(connection, 400, "Expected a boolean snapshot history setting");
+        }
+        if (NgControlWaterfallArm(server->control, runId, cJSON_IsTrue(enabled), &error) != NG_OK) {
+            return Failure(connection, 409, error.message);
+        }
+        return JsonReply(connection, 200, cJSON_CreateObject());
+    }
+    if (!WaterfallNumber(body, "duration_ms", NG_WATERFALL_MAX_MS, &durationMs) ||
+        !WaterfallNumber(body, "fft_size", 16384, &fftSize) ||
+        !WaterfallNumber(body, "overlap_percent", 90, &overlap)) {
+        return Failure(connection, 400, "Expected integer duration, FFT size and overlap");
+    }
+    NgMutexLock(&server->commandMutex);
+    if (server->waterfallBusy) {
+        NgMutexUnlock(&server->commandMutex);
+        return Failure(connection, 409, "A waterfall snapshot is already being calculated");
+    }
+    server->waterfallBusy = 1;
+    NgMutexUnlock(&server->commandMutex);
+
+    int code;
+    if (NgControlWaterfallFreeze(server->control, runId, durationMs, fftSize, overlap, &capture,
+                                 &error) != NG_OK) {
+        code = Failure(connection, 409, error.message);
+    } else if (NgWaterfallCompute(&capture, &image, &error) != NG_OK) {
+        code = Failure(connection, 500, error.message);
+    } else {
+        const size_t count = (size_t)image.frames * image.bins;
+        char *hex = malloc(2 * count + 1);
+        cJSON *reply = cJSON_CreateObject();
+        if (hex == NULL || reply == NULL) {
+            free(hex);
+            cJSON_Delete(reply);
+            code = Failure(connection, 500, "Cannot encode waterfall snapshot");
+        } else {
+            static const char digits[] = "0123456789abcdef";
+            for (size_t index = 0; index < count; ++index) {
+                hex[index * 2] = digits[image.levels[index] >> 4];
+                hex[index * 2 + 1] = digits[image.levels[index] & 15u];
+            }
+            hex[count * 2] = '\0';
+            Counter(reply, "run_id", runId);
+            Counter(reply, "first_sample", capture.firstSample);
+            Counter(reply, "epoch", capture.epoch);
+            Number(reply, "pairs", (double)capture.pairs);
+            Number(reply, "sample_rate_hz", capture.rateHz);
+            Number(reply, "fft_size", capture.fftSize);
+            Number(reply, "hop", capture.hop);
+            Number(reply, "frames", image.frames);
+            Number(reply, "bins", image.bins);
+            const cJSON *levels = cJSON_AddStringToObject(reply, "levels_hex", hex);
+            free(hex);
+            if (levels) {
+                code = JsonReply(connection, 200, reply);
+            } else {
+                cJSON_Delete(reply);
+                code = Failure(connection, 500, "Cannot encode waterfall snapshot");
+            }
+        }
+    }
+    free(capture.samples);
+    free(image.levels);
+    NgMutexLock(&server->commandMutex);
+    server->waterfallBusy = 0;
+    NgMutexUnlock(&server->commandMutex);
+    return code;
 }
 
 /**
@@ -2050,6 +2150,8 @@ static int Handle(struct mg_connection *connection, void *context)
                 code = JsonReply(connection, 200, reply);
             }
         }
+    } else if (strcmp(path, "/api/v1/analysis/waterfall-snapshot") == 0) {
+        code = WaterfallReply(server, connection, body);
     } else if (strcmp(path, "/api/v1/analysis/config") == 0) {
         TNgAnalysisConfig config;
         uint64_t revision;

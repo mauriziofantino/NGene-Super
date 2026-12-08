@@ -2,6 +2,7 @@
 #ifndef NGENE_ANALYSIS_H
 #define NGENE_ANALYSIS_H
 #include "ngene/types.h"
+#include "ngene/waterfall.h"
 #include "ngene/dsp/search.h"
 /** @brief Maximum telemetry PSD bins; larger FFTs are reduced for display. */
 #define NG_ANALYSIS_BINS 1024
@@ -259,6 +260,16 @@ int NgAnalysisSetSampleRate(TNgAnalysis *analysis, uint32_t sampleRateHz);
  * @param analysis Diagnostic instance to destroy.
  */
 void NgAnalysisDestroy(TNgAnalysis *analysis);
+
+/** Enable or disable raw shared-stream history for operator snapshots. */
+int NgAnalysisWaterfallArm(TNgAnalysis *analysis, int enabled, TNgError *error);
+
+/** Retain the latest post-conditioning block when history is armed. */
+void NgAnalysisWaterfallOffer(TNgAnalysis *analysis, const TNgIqView *view);
+
+/** Freeze snapshot input while the caller owns the analysis lifetime. */
+int NgAnalysisWaterfallFreeze(TNgAnalysis *analysis, unsigned durationMs, unsigned fftSize,
+                              unsigned overlap, TNgWaterfallCapture *capture, TNgError *error);
 /**
  * @brief Publish new diagnostic settings and invalidate older results.
  *

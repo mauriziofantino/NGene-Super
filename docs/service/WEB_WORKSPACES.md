@@ -42,15 +42,15 @@ The manager and receiver owner acknowledge operations separately from UI navigat
 
 | Operation | Requested and effective behavior |
 | --- | --- |
-| Activate GNSS | Start or join the shared stream. Create the existing acquisition instances, tracking banks and two-wave channel scheduler. |
-| Deactivate GNSS | Retire the channel dispatcher between input reads, join its dependent work and clear live GNSS snapshots. Preserve input and sample time for other consumers. A new activation creates fresh channels for acquisition and tracking. |
+| Activate GNSS | Start or join the shared stream. For hot activation the manager prepares acquisition, tracking and scheduling resources, then the input thread attaches them between reads. |
+| Deactivate GNSS | Detach the dispatcher between input reads. The manager joins its workers and clears GNSS snapshots. Preserve input and sample time for other consumers. A new activation creates fresh channels for acquisition and tracking. |
 | Activate Monitoring | Apply the selected PSD, histogram and wavelet lanes independently of status/plot subscriptions. The legacy INI enable flags apply to legacy session startup. Start the source if needed. |
 | Remove a Monitoring lane | Stop submitting bursts, invalidate partial and pending work, cancel and retire in-flight work before acknowledging. Plot/network subscriptions control presentation and array delivery. |
 | Start or stop recording | Open the source on demand, attach/detach the existing recorder, and drain its queue on stop. GNSS and Monitoring are optional. |
 | Release the last consumer | Stop the source and join the workers. The idle controller sleeps on a condition variable. |
 | End of file or source failure | Report input end or error, close source and recording and cease processing. Previously enabled modules can be resumed explicitly. A saved source can be changed while idle. |
 
-Module transitions preserve the GNSS algorithms, their scheduling waves and their normal sample intervals. GNSS creation and destruction occur at an input read boundary. In particular, activation time can temporarily occupy the source owner during a hot transition. Hardware queue margin and real-time deadlines still need physical validation.
+Module transitions preserve the GNSS algorithms, their scheduling waves and their normal sample intervals. During a hot transition, only attachment and detachment require an input read boundary. Channel allocation and worker joins run on the manager so that shared RX can keep draining. Hardware queue margin and real-time deadlines still need physical validation.
 
 The existing revision guard and command IDs identify completion. The modular routes are POST /api/v1/modules/receiver/on, /off, and /api/v1/modules/monitoring/{0..7,off}. The mask uses PSD=1, histogram/statistics=2 and wavelet=4. POST /api/v1/stream/start/0 holds the source open without activating a processing module. POST /api/v1/stream/start/{1..7} retains the combined start behavior for clients that use it. If the applied sample rate cannot initialize GNSS, selected monitoring continues with the receiver error shown. Status exposes requested and effective GNSS state, requested and effective analysis masks and the input-end flag. Legacy receiver/start and receiver/stop retain whole-session semantics and legacy plot interest leases. The browser uses explicit module operations.
 
@@ -58,7 +58,7 @@ The existing revision guard and command IDs identify completion. The modular rou
 
 ## Zoom FFT and plot export
 
-In Signal Monitoring, drag a band on the spectrum or enter a center offset in kHz and a decimation factor in Zoom FFT. The factor sets the FFT sample rate to the input rate divided by that factor. The shaded outer 10% at each edge is the filter transition. The spectrum and both waterfalls use the resulting frequency scale. Full band restores the input bandwidth. Spectrum FFT arithmetic applies in both modes. The PNG button captures the canvas at its current resolution, including in fullscreen.
+In Signal Monitoring, drag a band on the spectrum or enter a center offset in kHz and a decimation factor in Zoom FFT. The factor sets the FFT sample rate to the input rate divided by that factor. The shaded outer 10% at each edge is the filter transition. The spectrum and both waterfalls use the resulting frequency scale. Full band and Reset zoom in the spectrum and waterfall toolbars restore the shared input bandwidth, including in fullscreen. Use dBFS/Hz to compare noise across resolutions. Spectrum FFT arithmetic applies in both modes. The PNG button captures the canvas at its current resolution, including in fullscreen.
 
 The analysis worker processes a contiguous copied I/Q burst from the existing diagnostic tap. Its Blackman-windowed complex FIR combines translation and anti-alias filtering, evaluates only retained outputs, and leaves the shared ring untouched. FIR dispatch uses AVX2 on supported x86-64 builds, SSE2 or NEON where available, and a scalar fallback. Zoom reuses the configured FFT arithmetic and the same platform dispatch as the receiver kernels. The scaled integer path windows and converts the filtered samples directly into the Q14 FFT buffer. Float and precise integer use the shared search plan. All three retain Welch averaging and calibrated PSD. The format of the source samples (for example signed 8-bit CI8) is selected in RX settings, independently of FFT arithmetic. CI8 input is supported by all three choices. The burst cap is 262144 input pairs. Reduce decimation, FFT size or Welch segments to fit. [Zoom FFT tutorial](https://www.arc.id.au/ZoomFFT.html)
 
@@ -111,3 +111,87 @@ A single short process sample per mode produced the following results. CPU is ex
 Replay rewinds contribute discontinuity events. The recording-only run started with a fresh source. These process samples show the effect of retiring GNSS work on this replay. The smaller differences between GNSS-only and combined processing vary with search scheduling and host load. Counter checks provide the independent evidence for disabled PSD, histogram and wavelet work. GPU use, per-window execution time, end-to-end latency and deadline misses were not measured. There is no matched whole-executable baseline against the previous revision.
 
 Native Linux and macOS verification, physical front-end disconnect/recovery and RF real-time qualification remain pending. A real navigation fix is outside the single-PRN fixture. Generator file output and synthetic routing require an operational generator implementation before those acceptance cases apply.
+
+## Restoring the hot-transition and plot fixes on the GUI branch
+
+The GUI branch and `main` had diverged from `316b4be`. The GUI branch was
+missing the plot toolbar and live channel lifecycle changes from the local
+`main` commit `31eafd3`. Reintegrating those changes preserves the receiver
+configuration and per-channel diagnostics on the GUI branch.
+
+Before the lifecycle fix, the shared input thread called channel allocation
+and joined acquisition/tracking workers during a module switch. While the
+input thread was occupied, the producer could fill the common ring and report
+`Common stream reader stalled for 50 ms; ring full, continuity lost`. With the
+fix, the manager prepares and retires channels, and the input thread only
+attaches or detaches them at the window boundary. The 50 ms safety timeout
+and the stream continuity contract are unchanged. The message alone identifies
+a full ring and a delayed reader; it gives no timing attribution for a failure
+outside a module transition.
+
+Browser regression covers Reset zoom on the spectrum in fullscreen and on both
+waterfalls with the same shared analysis configuration. It also checks PNG export,
+GNSS activation and retirement on the same streaming run, and the editable
+receiver profile after an absent SiGe error.
+
+Windows Release MultiSDR replayed a recorded SiGe CI8 stream at 8.1838 Msps
+with the 16K spectrum at x4, histogram and wavelet lanes enabled. Seven GNSS
+switches kept the same run alive. After 135 seconds of continued joint
+operation, the run had consumed 1,125,021,744 pairs, tracked up to 15 channels,
+and reported zero known dropped pairs and zero gaps. The common ingress peak
+was 37 of 128 slots. Logs and the run script are in `build/evo-stall-merge/`.
+The USB receive path was not exercised with a connected SiGe in this run.
+
+## Waterfall snapshot
+
+In Signal Monitoring, enable **Waterfall snapshot** below the live waterfalls
+and above Wavelet analysis. Choose a look-back window from 1 to 200 ms, an FFT
+of 256 to 16384 points, and the overlap. **Capture snapshot** freezes the
+latest complete interval and renders a 2D image and a 3D surface from the
+same result. Both have independent PNG and fullscreen controls. The time
+labels are FFT window centers relative to the newest captured sample. The
+frequency axis is signed baseband in kHz. The results remain frozen while
+the live plots continue.
+
+The enabled feature retains up to 200 ms of post-conditioning I/Q in a
+separate capped circular history. It copies samples without DSP and never
+borrows the receiver ring. The writer uses try-lock and a missed block
+invalidates contiguity. The request makes one bounded copy so analysis can
+continue after releasing the history and controller locks. A low-priority
+worker computes the STFT with complete, periodic-Hann windows, no padding,
+and complex signed frequencies. The step in samples is
+`floor(N × (100 - overlap_percent)/100)`. The newest FFT ends at the newest
+captured pair. The snapshot uses the complete native baseband and its own
+settings. There is no snapshot DC subtraction, ZoomFFT decimation, Welch
+averaging or temporal smoothing. Output is coherent-gain-normalized
+dBFS/bin with 512 display groups maximum, retaining each group's peak.
+The HTTP response encodes [-160, 0] dBFS/bin in bytes.
+
+A gap, insufficient history, or fewer than two complete FFT frames is
+reported explicitly. More than 1024 frames is rejected so the user can
+shorten the interval, reduce overlap, or increase the FFT length. The
+capture currently supports input rates up to 20 Msps. 3D rendering uses
+WebGL. Only one snapshot computation can run at a time for the service.
+
+### Evidence
+
+- A C fixture wraps the history ring and separates a continuous 10 ms
+  chirp that crosses zero from an incomplete interval after a gap.
+  It checks the dominant bin against the instantaneous frequency in
+  each FFT frame.
+- The Edge integration test checks the arm-only state, both images after
+  capture, 10 ms of samples at 2.4 Msps and unchanged live FFT settings.
+- A 1 ms synthetic chirp at 8.1838 Msps, swept from -1.5 to +1.5 MHz,
+  was visible in both images from one 10 ms capture. At FFT 256 and 50%
+  overlap, the time step was 15.64 µs.
+- On the same synthetic replay, a 200 ms snapshot with FFT 8192 and 75%
+  overlap returned 796 frames and 512 groups in 263 ms end to end,
+  with zero reported input drops. This is a replay measurement.
+- Windows tests repeated the independent ZoomFFT reference against
+  synthetic and previously recorded SiGe I/Q. The browser now keeps the
+  configured band while a new frame is pending and labels a peak in the
+  shaded transition as potentially aliased. The DSP equations and
+  [previous validation](validation/EVO_RECEIVER_ZOOMFFT_2026-12-08.md)
+  still apply. The branch retains the hot Receiver lifecycle fix and
+  the reset controls. Native Linux/macOS and connected-SiGe RF validation
+  remain pending.

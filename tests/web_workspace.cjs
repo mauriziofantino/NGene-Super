@@ -453,6 +453,12 @@ histogram_update_hz=20
     await select('rf');
     await until(async () => (await snapshot()).waterfall3D.mode === '3d', 'real 3D waterfall projection');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '3D RF view must fit the mobile viewport');
+    const histogramControls = page.locator('.plot-actions:has(+ #histogramI)');
+    assert(await histogramControls.isVisible(), 'The histogram plot actions are accessible on mobile');
+    const histogramCanvas = await page.locator('#histogramI').boundingBox();
+    const histogramToolbar = await histogramControls.boundingBox();
+    assert(histogramToolbar.y + histogramToolbar.height <= histogramCanvas.y,
+      'PNG and fullscreen controls stay clear of histogram annotations');
     await screenshot('workspace-rf-mobile-real-replay.png');
     await select('setup');
     for (const topic of ['source', ...referenceTopics]) {

@@ -151,10 +151,10 @@
   <label><input type="checkbox" id="showHistogram" checked> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div>
 <section id="spectrumPanel" class="card spectrum-card" aria-labelledby="plotsTitle">
 <div class="panel-heading"><div><span class="eyebrow">FREQUENCY DOMAIN</span><h2 id="plotsTitle">Spectrum &amp; waterfall</h2></div><div class="plot-controls"><span id="fftBackend" class="badge">Integer FFT</span><label>Refresh <select id="refresh"><option value="33">30 Hz</option><option value="50">20 Hz</option><option value="100">10 Hz</option><option value="250" selected>4 Hz</option><option value="500">2 Hz</option><option value="1000">1 Hz</option></select></label><button type="button" data-open-settings="analysis" class="quiet">Spectrum settings</button><button id="pausePlot" class="quiet">Pause plots</button></div></div>
-<form id="zoomFftForm" class="zoom-fft-tools"><strong>Zoom FFT</strong><label>Center offset (kHz) <input id="zoomCenter" type="number" step="any" value="0"></label><label>Decimation <select id="zoomFactor"><option value="1">Off</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option></select></label><button type="submit">Apply zoom</button><button type="button" id="zoomFftArithmetic">FFT arithmetic</button><button type="button" id="resetZoom">Full band</button><small id="zoomFftStatus" role="status">Drag across the spectrum to select a band.</small></form><p id="plotNotice" class="plot-disabled error hidden" role="alert"></p>
+<form id="zoomFftForm" class="zoom-fft-tools"><strong>Zoom FFT</strong><label class="field"><span>Center offset (kHz)</span><input id="zoomCenter" type="number" step="any" value="0"></label><label class="field"><span>Decimation</span><select id="zoomFactor"><option value="1">Off</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option></select></label><label class="field"><span>Power scale</span><select id="zoomPowerUnits"><option value="dbfs_bin">dBFS/bin</option><option value="dbfs_hz">dBFS/Hz</option></select></label><button type="submit">Apply zoom</button><button type="button" id="zoomFftArithmetic">FFT arithmetic</button><button type="button" id="resetZoom">Full band</button><small id="zoomFftStatus" role="status">Drag across the spectrum to select a band. Use dBFS/Hz to compare noise levels across resolutions.</small></form><p id="plotNotice" class="plot-disabled error hidden" role="alert"></p>
 <section class="plot-section" aria-labelledby="spectrumTitle"><div class="panel-heading plot-heading"><h2 id="spectrumTitle">Signal spectrum</h2><label class="plot-toggle"><input type="checkbox" id="showSpectrum" checked aria-controls="spectrumBody" aria-label="Show spectrum"><span>Show</span></label></div>
 <p id="spectrumDisabled" class="plot-disabled muted hidden">Spectrum disabled.</p><div id="spectrumBody">
-<div id="spectrumWrap" class="plot-wrap spectrum-wrap"><canvas id="spectrum" aria-label="Integer FFT signal power spectrum in dBFS per FFT bin"></canvas></div>
+<div id="spectrumWrap" class="plot-wrap spectrum-wrap"><canvas id="spectrum" aria-label="Signal power spectrum"></canvas></div>
 <div class="plot-footer"><span id="spectrumInfo">Waiting for an analysis burst</span><span id="spectrumPeak">After fixed DC removal · baseband frequency</span></div>
 </div></section>
 <section class="plot-section" aria-labelledby="waterfallTitle"><div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfallTitle">Waterfall 2D</h2><label class="plot-toggle"><input type="checkbox" id="showWaterfall" checked aria-controls="waterfallBody" aria-label="Show waterfall"><span>Show</span></label></div>
@@ -167,6 +167,22 @@
 <div class="plot-size-controls waterfall-tools"><span>3D power surface</span><button id="clearWaterfall3D" class="quiet" title="Clear the shared 2D and relief history">Clear shared history</button></div>
 <div id="waterfall3DWrap" class="plot-wrap waterfall-wrap"><canvas id="waterfall3D" aria-label="3D spectrum history surface: time across, frequency on the vertical axis with power relief"></canvas></div>
 <div class="plot-footer"><span id="waterfall3DInfo">3D surface &middot; synchronized with 2D &middot; height = power</span><span>Frequency / time / power</span></div></div></section></section>
+<section class="card" aria-labelledby="waterfallSnapshotTitle">
+  <div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfallSnapshotTitle">Waterfall snapshot</h2><label class="plot-toggle"><input type="checkbox" id="showWaterfallSnapshot" aria-controls="waterfallSnapshotBody" aria-label="Enable waterfall snapshot"><span>Show</span></label></div>
+  <div id="waterfallSnapshotBody" hidden>
+    <form id="waterfallSnapshotForm" class="zoom-fft-tools">
+      <label class="field"><span>Capture window</span><select id="snapshotDuration"><option value="1">1 ms</option><option value="2">2 ms</option><option value="5">5 ms</option><option value="10">10 ms</option><option value="20" selected>20 ms</option><option value="50">50 ms</option><option value="100">100 ms</option><option value="200">200 ms</option></select></label>
+      <label class="field"><span>FFT points</span><select id="snapshotFft"><option>256</option><option>512</option><option selected>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option></select></label>
+      <label class="field"><span>Overlap</span><select id="snapshotOverlap"><option value="0">0%</option><option value="25">25%</option><option value="50" selected>50%</option><option value="75">75%</option><option value="90">90%</option></select></label>
+      <button id="captureWaterfallSnapshot" class="primary" type="submit" disabled><span aria-hidden="true">&#128247;</span> Capture snapshot</button>
+      <small id="waterfallSnapshotStatus" role="status">Start streaming to capture a snapshot.</small>
+    </form>
+    <div id="waterfallSnapshotPlots" hidden>
+      <section class="plot-section"><div class="panel-heading plot-heading"><h3>Snapshot 2D</h3></div><div class="plot-wrap waterfall-wrap"><canvas id="waterfallSnapshot" aria-label="Frozen 2D waterfall"></canvas></div></section>
+      <section class="plot-section"><div class="panel-heading plot-heading"><h3>Snapshot 3D</h3></div><div class="plot-wrap waterfall-wrap"><canvas id="waterfallSnapshot3D" aria-label="Frozen 3D waterfall"></canvas></div></section>
+    </div>
+  </div>
+</section>
 <section class="card" aria-labelledby="waveletTitle">
 <div class="panel-heading"><h2 id="waveletTitle">Wavelet analysis</h2><span id="waveletStatus" class="muted"></span></div>
 <section class="plot-section">

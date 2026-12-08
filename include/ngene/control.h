@@ -4,6 +4,8 @@
 #include "ngene/receiver.h"
 #include "ngene/pvt.h"
 
+#include "ngene/waterfall.h"
+
 /** @brief Opaque owned TNgControl handle; release with the matching destroy operation. */
 typedef struct TNgControl TNgControl;
 
@@ -284,4 +286,12 @@ int NgControlConfigure(TNgControl *control, const TNgConfig *config, uint64_t ex
  */
 int NgControlDeleteFile(TNgControl *control, const char *name, uint64_t expectedRevision,
                         TNgError *error);
+/** Enable raw snapshot history for the indicated streaming run. */
+int NgControlWaterfallArm(TNgControl *control, uint64_t runId, int enabled, TNgError *error);
+
+/** Freeze raw history from the indicated run before doing FFT work outside the controller. */
+int NgControlWaterfallFreeze(TNgControl *control, uint64_t runId, unsigned durationMs,
+                             unsigned fftSize, unsigned overlap, TNgWaterfallCapture *capture,
+                             TNgError *error);
+
 #endif

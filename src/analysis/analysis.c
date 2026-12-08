@@ -60,6 +60,8 @@ typedef struct {
 
 /** @brief Bounded diagnostic tap, worker and immutable published snapshot. */
 struct TNgAnalysis {
+    TNgWaterfallHistory
+        *waterfallHistory; /**< Independent snapshot input; never used by live DSP. */
     /** Protects shared state; never perform transport or disk I/O while holding it. */
     TNgMutex mutex;
     /** Notification for a complete copied observation. */
@@ -1050,6 +1052,12 @@ int NgAnalysisCreate(uint32_t sampleRate, const TNgAnalysisConfig *config, TNgAn
         free(a);
         return NgFail(error, "Cannot initialize analysis wakeup");
     }
+    if (NgWaterfallHistoryCreate(&a->waterfallHistory, error) != NG_OK) {
+        NgConditionDestroy(&a->ready);
+        NgMutexDestroy(&a->mutex);
+        free(a);
+        return NG_ERROR;
+    }
     a->interestUntil[0] = a->interestUntil[1] = 1e100; /* Library consumers default active. */
     a->sampleRate = sampleRate;
     a->config = *config;
@@ -1058,6 +1066,7 @@ int NgAnalysisCreate(uint32_t sampleRate, const TNgAnalysisConfig *config, TNgAn
     a->snapshot.config = *config;
     a->filling[0] = a->filling[1] = a->filling[2] = -1;
     if (NgThreadStart(&a->thread, Worker, a) != 0) {
+        NgWaterfallHistoryDestroy(a->waterfallHistory);
         NgFftDestroy(a->plan);
         NgSearchFftDestroy(a->searchPlan);
         NgConditionDestroy(&a->ready);
@@ -1086,6 +1095,7 @@ void NgAnalysisDestroy(TNgAnalysis *analysis)
         NgConditionSignal(&analysis->ready);
         NgMutexUnlock(&analysis->mutex);
         NgThreadJoin(analysis->thread);
+        NgWaterfallHistoryDestroy(analysis->waterfallHistory);
         NgFftDestroy(analysis->plan);
         NgSearchFftDestroy(analysis->searchPlan);
         NgSearchFftDestroy(analysis->waveletPlan);
@@ -1382,4 +1392,23 @@ int NgAnalysisSetSampleRate(TNgAnalysis *analysis, uint32_t sampleRateHz)
     }
     NgMutexUnlock(&analysis->mutex);
     return result;
+}
+
+int NgAnalysisWaterfallArm(TNgAnalysis *analysis, int enabled, TNgError *error)
+{
+    return NgWaterfallHistoryArm(analysis->waterfallHistory, analysis->sampleRate, enabled, error);
+}
+
+void NgAnalysisWaterfallOffer(TNgAnalysis *analysis, const TNgIqView *view)
+{
+    if (analysis != NULL) {
+        NgWaterfallHistoryOffer(analysis->waterfallHistory, view);
+    }
+}
+
+int NgAnalysisWaterfallFreeze(TNgAnalysis *analysis, unsigned durationMs, unsigned fftSize,
+                              unsigned overlap, TNgWaterfallCapture *capture, TNgError *error)
+{
+    return NgWaterfallHistoryFreeze(analysis->waterfallHistory, durationMs, fftSize, overlap,
+                                    capture, error);
 }

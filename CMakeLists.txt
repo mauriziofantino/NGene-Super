@@ -73,7 +73,7 @@ add_library(ngene_core
     src/stream/ring.c
     src/frontend/frontend.c src/frontend/common.c src/frontend/file.c src/frontend/sige_decode.c src/frontend/ingress.c src/frontend/calibration.c
     src/conditioning/bypass.c src/recording/recording.c src/recording/metadata.c
-    src/tracking/bank.c src/tracking/egnos.c src/analysis/analysis.c src/analysis/zoom_fft.c src/acquisition/acquisition.c src/acquisition/gps.c src/acquisition/galileo.c)
+    src/tracking/bank.c src/tracking/egnos.c src/analysis/analysis.c src/analysis/waterfall.c src/analysis/zoom_fft.c src/acquisition/acquisition.c src/acquisition/gps.c src/acquisition/galileo.c)
 target_include_directories(ngene_core PUBLIC include "${CMAKE_CURRENT_BINARY_DIR}/generated" PRIVATE src)
 target_link_libraries(ngene_core PUBLIC ngene_platform ngene_dsp)
 target_link_libraries(ngene_core PUBLIC ngene_tracking)
