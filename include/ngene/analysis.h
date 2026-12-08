@@ -305,6 +305,11 @@ void NgAnalysisSubmit(TNgAnalysis *analysis, const TNgIqView *view);
  * lanes.
  */
 void NgAnalysisInterest(TNgAnalysis *analysis, unsigned mask, double expiresSeconds);
+/** @brief Apply explicit lanes and wait for removed lanes to finish cancelling.
+ * @param analysis Live diagnostic worker, or NULL. Called only by the control plane.
+ * @param mask Selected lanes: bit 0 PSD, bit 1 histogram, bit 2 wavelet.
+ */
+void NgAnalysisSetLanes(TNgAnalysis *analysis, unsigned mask);
 /**
  * @brief Copy a coherent diagnostic snapshot by value.
  *

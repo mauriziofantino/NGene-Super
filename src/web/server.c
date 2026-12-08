@@ -1022,7 +1022,15 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
     Number(object, "adc_bits", status->adcBits);
     String(object, "sample_rate_basis", "device_reported_nominal");
     String(object, "state", states[status->state]);
+    cJSON_AddBoolToObject(object, "input_ended", status->receiver.inputEnded);
     String(object, "recording_state", recordStates[status->recordingState]);
+    cJSON_AddBoolToObject(object, "modular", status->modular);
+    cJSON_AddBoolToObject(object, "receiver_requested", status->receiverRequested);
+    cJSON_AddBoolToObject(object, "receiver_active", status->receiverActive);
+    cJSON_AddBoolToObject(object, "monitor_requested", status->monitorRequested);
+    Number(object, "monitor_mask", status->monitorMask);
+    Number(object, "monitor_active_mask", status->monitorActiveMask);
+    cJSON_AddBoolToObject(object, "receiver_error", status->receiverError);
     String(object, "message", status->message);
     String(object, "recording_name", status->recordingName);
     String(object, "output_directory", status->outputDirectory);
@@ -1380,7 +1388,9 @@ static int GuardedCommand(TNgWebServer *server, TNgControl *control, TNgCommand 
     int result;
     NgMutexLock(&server->commandMutex);
     result =
-        server->calibrationState == 1 && command == NG_CMD_START
+        server->calibrationState == 1 &&
+                (command == NG_CMD_START || command == NG_CMD_RECEIVER_ON ||
+                 command == NG_CMD_RECORD_START || command >= NG_CMD_MONITOR_MASK_0)
             ? NgFail(error, "Gain calibration owns the SDR; cancel it before starting the receiver")
             : NgControlRequest(control, command, revision, id, error);
     NgMutexUnlock(&server->commandMutex);
@@ -2100,6 +2110,20 @@ static int Handle(struct mg_connection *connection, void *context)
         }
         if (strcmp(path, "/api/v1/recording/stop") == 0) {
             command = NG_CMD_RECORD_STOP;
+        }
+        if (strcmp(path, "/api/v1/modules/receiver/on") == 0) {
+            command = NG_CMD_RECEIVER_ON;
+        } else if (strcmp(path, "/api/v1/modules/receiver/off") == 0) {
+            command = NG_CMD_RECEIVER_OFF;
+        } else if (strcmp(path, "/api/v1/modules/monitoring/off") == 0) {
+            command = NG_CMD_MONITOR_OFF;
+        } else {
+            const char prefix[] = "/api/v1/modules/monitoring/";
+            const size_t length = sizeof(prefix) - 1;
+            if (strncmp(path, prefix, length) == 0 && path[length] >= '0' && path[length] <= '7' &&
+                path[length + 1] == '\0') {
+                command = (TNgCommand)(NG_CMD_MONITOR_MASK_0 + path[length] - '0');
+            }
         }
         if (command == 0) {
             code = Failure(connection, 404, "Unknown command");

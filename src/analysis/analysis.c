@@ -608,6 +608,10 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
         s->histogramSeconds = NgMonotonicSeconds();
     }
     if (b->kind == 0) {
+        if (c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED && a->plan == NULL &&
+            NgFftCreate(16384, &a->plan, &error) != NG_OK) {
+            return 0;
+        }
         if (c->fftMode != NG_SEARCH_FFT_INTEGER_SCALED && a->searchPlanSize != n) {
             NgSearchFftDestroy(a->searchPlan);
             a->searchPlan = NULL;
@@ -870,6 +874,7 @@ static void Worker(void *context)
                 d->sampleRateHz = s->sampleRateHz;
                 memcpy(d->waveletDbfs, s->waveletDbfs, sizeof(d->waveletDbfs));
                 a->buffers[index].state = 0;
+                NgConditionSignal(&a->ready);
                 NgMutexUnlock(&a->mutex);
                 continue;
             } else {
@@ -901,6 +906,7 @@ static void Worker(void *context)
             d->skippedBursts = s->skippedBursts;
         }
         a->buffers[index].state = 0;
+        NgConditionSignal(&a->ready);
         NgMutexUnlock(&a->mutex);
     }
 }
@@ -941,15 +947,6 @@ int NgAnalysisCreate(uint32_t sampleRate, const TNgAnalysisConfig *config, TNgAn
         free(a);
         return NgFail(error, "Cannot initialize analysis wakeup");
     }
-    if (NgFftCreate(16384, &a->plan, error) != NG_OK ||
-        NgSearchFftCreate(config->fftSize, &a->searchPlan, error) != NG_OK) {
-        NgFftDestroy(a->plan);
-        NgConditionDestroy(&a->ready);
-        NgMutexDestroy(&a->mutex);
-        free(a);
-        return NG_ERROR;
-    }
-    a->searchPlanSize = config->fftSize;
     a->interestUntil[0] = a->interestUntil[1] = 1e100; /* Library consumers default active. */
     a->sampleRate = sampleRate;
     a->config = *config;
@@ -1058,6 +1055,34 @@ void NgAnalysisInterest(TNgAnalysis *analysis, unsigned mask, double expiresSeco
             }
             analysis->interestUntil[kind] = expiresSeconds;
         }
+    }
+    NgMutexUnlock(&analysis->mutex);
+}
+
+/** @brief Change the operational selection independently of transient client leases. */
+void NgAnalysisSetLanes(TNgAnalysis *analysis, unsigned mask)
+{
+    if (analysis == NULL) {
+        return;
+    }
+    NgMutexLock(&analysis->mutex);
+    for (unsigned kind = 0; kind < 3; ++kind) {
+        int enabled = (mask & (1u << kind)) != 0;
+        if (!enabled || analysis->interestUntil[kind] != 1e100) {
+            CancelLane(analysis, kind);
+        }
+        analysis->interestUntil[kind] = enabled ? 1e100 : 0;
+    }
+    for (unsigned index = 0; index < 6; ++index) {
+        while ((mask & (1u << (index / 2))) == 0 && analysis->buffers[index].state == 3) {
+            NgConditionWait(&analysis->ready, &analysis->mutex, UINT_MAX);
+        }
+    }
+    if ((mask & 1u) == 0) {
+        analysis->snapshot.spectrumBins = 0;
+    }
+    if ((mask & 2u) == 0) {
+        analysis->snapshot.histogramBins = 0;
     }
     NgMutexUnlock(&analysis->mutex);
 }

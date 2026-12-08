@@ -25,6 +25,8 @@ typedef struct {
     size_t ringHighWater;
     /** Elapsed run duration from the monotonic process clock. */
     double wallSeconds;
+    /** Nonzero when the frontend reached its natural end. */
+    int inputEnded;
     /** Selected transport implementation or frontend statistics, according to the object. */
     TNgFrontendStats frontend;
     /** Copied disk-writer statistics; not a borrowed recorder handle. */
@@ -75,6 +77,10 @@ typedef struct {
     int (*rawBlock)(void *context, const TNgIqView *view, TNgError *error);
     /** Receiver-owner backpressure sample, at most200Hz; no GUI, DSP, I/O or allocation. */
     void (*backpressure)(void *context, const TNgFrontendStats *stats);
+    /** Optional owner-thread channel work. NULL view reconciles lifecycle between reads.
+     * A non-NULL view is the same borrowed window used by the static scheduler.
+     */
+    int (*channelWork)(void *context, const TNgIqView *view, TNgError *error);
 } TNgReceiverHooks;
 
 /** @brief Run the shared-stream engine with optional bounded parallel channel dispatch.

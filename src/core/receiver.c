@@ -58,6 +58,11 @@ static int Dispatch(TNgRing *ring, const TNgIqView *input, TNgChannel *channels,
         }
         channels[k].state = next;
     }
+    if (hooks != NULL && hooks->channelWork != NULL &&
+        hooks->channelWork(hooks->context, &window, error) != NG_OK) {
+        NgRingRelease(ring);
+        return NG_ERROR;
+    }
     if (recorder != NULL && NgRecorderSubmit(recorder, &window) != NG_OK) {
         NgRingRelease(ring);
         return NgFail(
@@ -182,6 +187,11 @@ int NgReceiverRunScheduled(const TNgConfig *config, TNgFrontend *frontend,
         uint64_t missing = 0;
         int missingKnown = 0;
         double now = NgMonotonicSeconds();
+        if (hooks && hooks->channelWork &&
+            hooks->channelWork(hooks->context, NULL, error) != NG_OK) {
+            result = NG_ERROR;
+            break;
+        }
         if (hooks && hooks->backpressure && now - lastLoad >= 0.005 && frontend->ops->stats) {
             TNgFrontendStats load;
             frontend->ops->stats(frontend->context, &load);
@@ -203,6 +213,7 @@ int NgReceiverRunScheduled(const TNgConfig *config, TNgFrontend *frontend,
         }
         result = frontend->ops->acquire(frontend->context, &input, 50, error);
         if (result == NG_END) {
+            stats->inputEnded = 1;
             result = NG_OK;
             break;
         }

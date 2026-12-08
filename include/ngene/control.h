@@ -14,7 +14,17 @@ typedef enum { NG_STOPPED, NG_STARTING, NG_RUNNING, NG_STOPPING, NG_FAILED } TNg
 typedef enum { NG_REC_OFF, NG_REC_STARTING, NG_REC_ACTIVE, NG_REC_STOPPING } TNgRecordState;
 
 /** @brief Asynchronous lifecycle commands accepted by a controller. */
-typedef enum { NG_CMD_START = 1, NG_CMD_STOP, NG_CMD_RECORD_START, NG_CMD_RECORD_STOP } TNgCommand;
+typedef enum {
+    NG_CMD_START = 1,
+    NG_CMD_STOP,
+    NG_CMD_RECORD_START,
+    NG_CMD_RECORD_STOP,
+    NG_CMD_RECEIVER_ON,
+    NG_CMD_RECEIVER_OFF,
+    NG_CMD_MONITOR_OFF,
+    NG_CMD_MONITOR_MASK_0,
+    NG_CMD_MONITOR_MASK_7 = NG_CMD_MONITOR_MASK_0 + 7
+} TNgCommand;
 
 /** @brief Owned controller snapshot; no live sample pointers or file handles. */
 typedef struct {
@@ -22,6 +32,18 @@ typedef struct {
     TNgRunState state;
     /** Disk capture lifecycle, independent of receiver run state. */
     TNgRecordState recordingState;
+    /** Operational controls have taken ownership of this session. */
+    int modular;
+    /** Requested GNSS state and acknowledged existence of the live channel scheduler. */
+    int receiverRequested;
+    int receiverActive;
+    /** Requested monitoring state and selected analysis lanes. */
+    int monitorRequested;
+    unsigned monitorMask;
+    /** Acknowledged lanes with an enabled analysis configuration. */
+    unsigned monitorActiveMask;
+    /** Receiver activation failed while the source remained usable. */
+    int receiverError;
     /** Configuration revision associated with this immutable snapshot. */
     uint64_t revision;
     /** Revision frozen when the current receiver run started. */
