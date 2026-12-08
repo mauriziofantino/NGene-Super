@@ -45,77 +45,70 @@ directory. The [operator manual](https://github.com/mauriziofantino/nav-ngene-ev
 | SiGe native I/Q | Marker-tagged one-bit I/Q, decoded to signed CI8 | Embedded FX2 firmware loads from 1781:0b39 to 16c0:072f over libusb; fixed Fs 8.1838 Msps and IF +38.4 kHz |
 | Recorded I/Q | CI8, CU8, SC16 Q11 or CI16 Q15 | Closed raw file and its stream parameters, preferably a metadata sidecar |
 
-Windows, Linux and macOS build paths are provided. Optimized FFT targets include x86-64,
-32-bit x86, ARM64 and ARMv7 with NEON, subject to OS and toolchain support. Building a target
-does not establish RF hardware validation on every platform.
-
 ## Build and launch
 
-Run the same commands from the repository root on Windows, Linux and macOS:
+[build.cmake](build.cmake) is the single build entry point on Windows, Linux and macOS.
+Run it from the repository root on the target machine with a native C11 toolchain.
+The script detects the host architecture, builds Release, runs CTest and prints
+the exact command to launch the Web UI.
+
+| Host | Native architecture detected by the script | Prerequisites |
+| --- | --- | --- |
+| Windows | x86-64, ARM64 or 32-bit x86 | Git, Visual Studio 2026 with the C/C++ workload, Windows SDK and the MSVC tools for the target, CMake 4.2 or later on PATH |
+| Linux | x86-64, 32-bit x86, ARM64 or 32-bit ARMv7/ARMv8 | Native GCC or Clang with a C11 toolchain, CMake 3.26 or later |
+| macOS | Apple Silicon (ARM64) or Intel (x86-64) | Xcode Command Line Tools, CMake 3.26 or later |
+
+On Windows, Visual Studio Developer PowerShell makes the bundled CMake available.
+On Apple Silicon, the script selects ARM64 even if CMake runs under Rosetta.
+The 32-bit x86 and ARM entries require a compatible native system and toolchain.
+The script selects the host architecture automatically. A 32-bit shell on a
+64-bit Windows host still selects the native 64-bit target.
+
+Use the same commands on each architecture:
 
 ```sh
 cmake -P build.cmake
+cmake -DMULTISDR=ON -P build.cmake
 cmake -DACTION=clean -P build.cmake
 cmake -DACTION=rebuild -DJOBS=4 -P build.cmake
 ```
 
-CMake must be on PATH (4.2 or later on Windows, 3.26 or later elsewhere).
-On Windows a Visual Studio Developer PowerShell normally exposes the bundled CMake.
-The script selects the native architecture and matching DSP backend, builds in Release
-and runs CTest. Outputs go under `build/native-<os>-<arch>/`.
+The default build supports file replay. Use **MULTISDR** for HackRF, RTL-SDR,
+bladeRF and SiGe. Keep the same setting when using **clean** or **rebuild**.
+On Windows the first MultiSDR build may download pinned dependencies. USB
+drivers are a separate setup step. On Linux and macOS, install the development
+libraries for libusb, libhackrf, librtlsdr and libbladeRF before building MultiSDR.
+The SiGe FX2 firmware is embedded and uploaded when EVO opens the device.
 
-Add `-DMULTISDR=ON` before `-P` to build the native SDR adapters. Use the same
-option to clean that build. On Linux and macOS, install the development libraries
-for libusb, libhackrf, librtlsdr and libbladeRF first.
-After compiling, the script checks the executable's adapter list and prints its
-exact launch command. Use that executable to open the Web UI. The default build
-and the MultiSDR build are in different directories, and each running service
-reports the adapters compiled into its own executable.
-On x86, the report also shows SSE2 and AVX2 support on the current host.
-Native builds probe AVX2 and compile the additional Q14 and INT32 kernels when
-the CPU and OS support it. The required SSE2 fallback remains available on x86-64.
-ARM64 builds include the NEON INT32 kernel. The report shows which kernels are
-compiled and which Q14 FFT backend is active. Use `-DAUTO_SIMD=OFF` before
-`-P` to keep the baseline build. This option leaves the configured FFT arithmetic
-mode in the receiver profile intact.
+Outputs are written to `build/native-<os>-<arch>/` or
+`build/native-<os>-<arch>-multisdr/`. The final `Launch:` line prints the
+executable path and `--web` argument. The same executable path is also stored
+in `ngene-Release.path` inside the build directory.
 
-### Windows
-
-Install Git, Visual Studio 2026 with the C/C++ workload and Windows SDK, and CMake 4.2 or
-later (the Visual Studio CMake component is supported). The first build may download pinned dependencies. USB drivers remain a separate setup
-step; the SiGe FX2 firmware is embedded and loaded into RAM when Evo opens the receiver.
-See [Getting started](https://github.com/mauriziofantino/nav-ngene-evo/wiki/Getting-Started) for replay-only
-setup and the first operating session. Additional platform build details are in the
-[Windows engineering guide](docs/service/WINDOWS.md).
-
-### Linux and macOS
-
-With CMake 3.26 or later and a C11 toolchain, build a replay-capable receiver:
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-./build/ngene --web --port 8080
-```
-
-Enable the required native adapters with `-DNGENE_WITH_SIGE=ON`, `-DNGENE_WITH_HACKRF=ON`,
-`-DNGENE_WITH_RTLSDR=ON` and/or `-DNGENE_WITH_BLADERF=ON`; their platform dependencies
-must be available. Python, Node.js, FFTW and SoapySDR are not runtime requirements.
+The build report identifies the DSP kernels available for the detected target.
+On x86-64, supported CPUs can enable additional Q14 and INT32 AVX2 kernels
+alongside SSE2. ARM64 builds include the NEON INT32 kernel. Pass
+`-DAUTO_SIMD=OFF` before `-P` to build without the automatically selected
+optional kernels. The FFT arithmetic selected in the receiver profile is
+independent of this build option. Build and CTest results cover the selected
+host and toolchain. RF hardware validation is separate.
 
 ## Operate the receiver
 
 Open **http://127.0.0.1:8080** in a browser.
 
-1. Open **Receiver configuration → Front end** and select an SDR or **Recorded I/Q**.
-2. Set the sample rate, hardware tuning and signal frequency. For replay, select a closed
-   recording; a valid sidecar imports its format and stream parameters.
-3. Review **Receiver & signals**, **Acquisition**, **Recording** and **RF diagnostics**, then select
-   **Apply & save full profile** while the receiver is stopped.
-4. Return to **RF observation** and select **Start receiver**. Use **Start recording** when
-   samples should also be written to disk.
-5. Use the three independent spectrum, 2D waterfall and 3D waterfall **Enable** switches to select diagnostic work.
-   **Stop receiver** ends reception; **Exit service** closes the application.
+1. Select **Source settings** in the shared input bar and choose an SDR or
+   **Recorded I/Q**. Set the sample rate, hardware tuning and signal frequency.
+   A valid replay sidecar imports the stored stream parameters.
+2. Review **GNSS Receiver** and the **Recording** settings as needed, then select
+   **Apply & save full profile** while the shared input is idle.
+3. On **Home**, open or activate **Signal Monitoring** or **GNSS Receiver**.
+   In **Signal Monitoring**, choose the calculations under **Analyses to run**.
+   Use the plot switches to control display. **Signal Generator** is unavailable
+   in this build.
+4. Use **Start recording** in the shared input bar to save samples, including
+   when both processing modules are inactive. Turn off the modules and stop
+   recording before changing the source. **Exit service** closes the application.
 
 Recording and replay paths refer to the computer running NGene. **Transfer** downloads a
 closed file to the browser's computer; retain its metadata and index for later analysis.
