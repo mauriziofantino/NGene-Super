@@ -606,7 +606,9 @@ static cJSON *AnalysisJson(const TNgAnalysisSnapshot *s, unsigned mask)
     Number(o, "clipped_i", s->clippedI);
     Number(o, "clipped_q", s->clippedQ);
     String(o, "point", (s->config.spectrumPre) != 0 ? "pre_conditioning" : "post_conditioning");
-    String(o, "backend", NgFftBackend());
+    String(o, "backend", s->config.fftMode == NG_SEARCH_FFT_INTEGER_SCALED
+                             ? "Q14 nearest-even"
+                             : NgFftBackend());
     for (k = 0; k < spectrumBins; ++k) {
         cJSON_AddItemToArray(power, cJSON_CreateNumber(s->spectrumDbfs[k]));
     }
@@ -2272,6 +2274,8 @@ static int Handle(struct mg_connection *connection, void *context)
 
 /** @brief Per-connection rate state; no PSD or IQ buffers are retained. */
 struct TNgWebSession {
+    /** Established socket; protected by the server JSON mutex until the close callback. */
+    struct mg_connection *connection;
     /** Monotonic time of the most recent response on this connection. */
     double lastReply;
     /** Independent PSD, histogram and wavelet request bits for this client. */
@@ -2342,6 +2346,25 @@ static int WsConnect(const struct mg_connection *connection, void *context)
     return 0;
 }
 
+static void NotifyTerminalStop(struct mg_connection *connection)
+{
+    static const char message[] = "{\"event\":\"service_stopping\",\"source\":\"terminal\"}";
+    (void)mg_websocket_write(connection, MG_WEBSOCKET_OPCODE_TEXT, message, sizeof(message) - 1);
+}
+
+/** @brief Make the established socket available for terminal shutdown notification. */
+static void WsReady(struct mg_connection *connection, void *context)
+{
+    TNgWebServer *server = context;
+    TNgWebSession *session = mg_get_user_connection_data(connection);
+    NgMutexLock(&server->jsonMutex);
+    session->connection = connection;
+    if (NgAtomicGet(&server->terminalStopping) != 0) {
+        NotifyTerminalStop(connection);
+    }
+    NgMutexUnlock(&server->jsonMutex);
+}
+
 /**
  * @brief Release WebSocket session state and client count.
  *
@@ -2402,12 +2425,7 @@ static int WsData(struct mg_connection *connection, int bits, char *data, size_t
         return 1;
     }
     if (NgAtomicGet(&server->terminalStopping) != 0) {
-        static const char message[] = "{\"event\":\"service_stopping\",\"source\":\"terminal\"}";
-        if (mg_websocket_write(connection, MG_WEBSOCKET_OPCODE_TEXT, message,
-                               sizeof(message) - 1) <= 0) {
-            fprintf(stderr, "NGene: failed to notify the browser before terminal shutdown\n");
-        }
-        return 0;
+        return 1;
     }
     if (((bits) & (128)) == 0 || (length != 6 && length != 8) || memcmp(data, "status", 6) != 0 ||
         (length == 8 && (data[6] != ':' || data[7] < '0' || data[7] > '7'))) {
@@ -2444,7 +2462,14 @@ static int WsData(struct mg_connection *connection, int bits, char *data, size_t
 static void WaitForTerminalWebClients(TNgWebServer *server)
 {
     double deadline = NgMonotonicSeconds() + 3000.0 * 0.001;
+    NgMutexLock(&server->jsonMutex);
     NgAtomicSet(&server->terminalStopping, 1);
+    for (TNgWebSession *session = server->sessions; session != NULL; session = session->next) {
+        if (session->connection != NULL) {
+            NotifyTerminalStop(session->connection);
+        }
+    }
+    NgMutexUnlock(&server->jsonMutex);
     for (;;) {
         unsigned clients;
         NgMutexLock(&server->jsonMutex);
@@ -2588,7 +2613,7 @@ int NgWebRun(const TNgConfig *config, unsigned port, const char *outputDirectory
         mg_exit_library();
         return NgFail(error, "Cannot start local HTTP listener; port may be in use");
     }
-    mg_set_websocket_handler(server.http, "/api/v1/events", WsConnect, NULL, WsData, WsClose,
+    mg_set_websocket_handler(server.http, "/api/v1/events", WsConnect, WsReady, WsData, WsClose,
                              &server);
     mg_set_request_handler(server.http, "/", Handle, &server);
     printf("NGene %s web console: http://%s\nLocal access only. Start/Stop receiver from the "

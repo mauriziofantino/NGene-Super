@@ -8,7 +8,7 @@ const ROUTES = {
   setup: {label: 'GNSS Receiver', id: 'configurationView'},
   rf: {label: 'Signal Monitoring', id: 'observationView'},
   generator: {label: 'Signal Generator', id: 'generatorView'},
-  tracking: {label: 'Channels', id: 'trackingView'},
+  tracking: {label: 'Channel', id: 'trackingView'},
   navigation: {label: 'Navigation data', id: 'navigationView'},
   osnma: {label: 'Galileo OSNMA', id: 'osnmaView'},
   pvt: {label: 'PVT solution', id: 'pvtView'},
@@ -63,9 +63,9 @@ function journeyMarkup() {
 }
 
 function trackingMarkup() {
-  return heading('GNSS / RECEIVER', 'Channels', 'One receiver pool: reserved slots and first-confirmed assignments share the same channel state machine.', settingsButton('receiver', 'Channel allocation')) + beidouAvailability +
+  return heading('GNSS / RECEIVER', 'Channel', 'One receiver pool: reserved slots and first-confirmed assignments share the same channel state machine.', settingsButton('receiver', 'Channel allocation')) + beidouAvailability +
     '<section class="card tracking-panel" data-channel-overview><div data-tracking-table></div><p>Select a channel to open its satellite page.</p></section>' +
-    '<section data-satellite-view hidden><div class="card tracking-panel"><button type="button" data-channel-back>Back to channels</button><h2 data-satellite-title>Satellite</h2><p data-satellite-stages></p><div class="caf-controls"><label>Channel <select data-tracking-channel aria-label="Tracking channel"></select></label><label>Vertical range (ADC units) <input data-tracking-range type="number" min="0.000001" step="any" aria-label="Correlator vertical range"></label><button type="button" data-tracking-autoscale>Automatic range</button></div><p data-tracking-detail></p><p data-satellite-acquisition></p></div>' +
+    '<section data-satellite-view hidden><div class="card tracking-panel"><button type="button" data-channel-back>Back to Channel</button><h2 data-satellite-title>Satellite</h2><p data-satellite-stages></p><div class="caf-controls"><label>Channel <select data-tracking-channel aria-label="Tracking channel"></select></label><label>Vertical range (ADC units) <input data-tracking-range type="number" min="0.000001" step="any" aria-label="Correlator vertical range"></label><button type="button" data-tracking-autoscale>Automatic range</button></div><p data-tracking-detail></p><p data-satellite-acquisition></p></div>' +
     '<section class="card tracking-panel"><h2>Acquisition of this satellite</h2><div data-channel-search-space></div></section>' +
     '<div class="workspace-grid"><section class="card tracking-panel"><h2>Measured correlators</h2><p>Magnitude in ADC units per sample, with a range fitted to the channel.</p><svg data-tracking-shape viewBox="0 0 640 260" role="img" aria-label="Measured correlation points"></svg></section><section class="card tracking-panel"><h2>Correlators versus signal time</h2><p>Magnitude over a rolling 20 s window.</p><svg data-tracking-history viewBox="0 0 640 260" role="img" aria-label="Correlation history in signal seconds"></svg></section></div>' +
     '<div class="workspace-grid"><section class="card tracking-panel"><h2>Prompt I/Q scatter</h2><p>In-phase and quadrature prompt over the displayed window.</p><svg data-tracking-scatter viewBox="0 0 640 260" role="img" aria-label="Prompt I versus Q"></svg></section><section class="card tracking-panel"><h2>Signed prompt correlator versus time</h2><p>Dominant I/Q component over the displayed window.</p><svg data-tracking-prompt viewBox="0 0 640 260" role="img" aria-label="Signed prompt correlator in signal seconds"></svg></section></div></section>';
@@ -306,7 +306,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     const monitoring = view === 'rf';
     document.getElementById('gnssNavigation').hidden = !gnss;
     document.getElementById('monitorNavigation').hidden = !monitoring;
-    satelliteSearchSpace?.setVisible(view === 'tracking' && /^#tracking[/][0-9]+$/.test(location.hash));
+    satelliteSearchSpace?.setVisible(acquisitionSnapshot.connected && view === 'tracking' && /^#tracking[/][0-9]+$/.test(location.hash));
     onViewChange(view);
     pvtMap.setVisible(view === 'pvt');
     if(view!=='tracking')onChannelInterest(0);
@@ -503,7 +503,7 @@ function channelStages(channel, status) {
       sat.prn === channel.prn &&
       (sat.constellation !== 1 || (sat.gps_signal ?? 0) === (channel.gps_signal ?? 0)));
   return {
-    acquisition: acquired ? 'Confirmed' : channel.state === 1 ? 'Searching' : '—',
+    acquisition: channel.state === 1 ? 'Acquisition' : acquired ? 'Confirmed' : '—',
     tracking: integrated ? 'Tracking' : channel.active ? 'Starting' : '—',
     decoding: channel.active && (channel.tow_valid || Number(channel.valid_subframes) > 0) ? 'Decoded' :
       signalPresentation(channel) === gpsL1cPresentation && Number(channel.navigation_symbols) > 0 ? 'Waiting for valid CNAV-2' :
@@ -570,7 +570,7 @@ function updateTracking(channels, run, status) {
       t.tow_valid?String(t.tow_seconds):'—',stages.pvt])row.insertCell().textContent=value;
     row.cells[1].style.color=signal?.colour || '';
     row.cells[8].style.color=CONSTELLATIONS[t.reservation]?.colour || '';
-    row.cells[3].classList.toggle('acquisition-active', running && stages.acquisition === 'Searching');
+    row.cells[3].classList.toggle('acquisition-active', running && stages.acquisition === 'Acquisition');
     row.cells[4].classList.toggle('tracking-active', running && stages.tracking === 'Tracking');
     row.onclick=event=>{if(!event.target.closest('a'))open(t.channel_id);};
     const cell=row.cells[6],value=cell.textContent;
@@ -639,7 +639,7 @@ function renderTracking(t,history,status) {
     const acquisition=document.createElement('span'), tracking=document.createElement('span');
     acquisition.textContent=`Acquisition: ${stages.acquisition}`;
     tracking.textContent=`Tracking: ${stages.tracking}`;
-    acquisition.classList.toggle('acquisition-active', status?.state === 'running' && stages.acquisition === 'Searching');
+    acquisition.classList.toggle('acquisition-active', status?.state === 'running' && stages.acquisition === 'Acquisition');
     tracking.classList.toggle('tracking-active', status?.state === 'running' && stages.tracking === 'Tracking');
     stageLine.append(acquisition,' | ',tracking,` | Decoding: ${stages.decoding} | PVT: ${stages.pvt}`);
   }

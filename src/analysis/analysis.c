@@ -14,6 +14,7 @@
  */
 #include "ngene/analysis.h"
 #include "analysis/zoom_fft.h"
+#include "dsp/fft/round.h"
 #include "ngene/dsp/fft.h"
 #include "ngene/dsp/sample_ops.h"
 #include "platform/platform.h"
@@ -367,22 +368,6 @@ void NgPsdCheck(const double *bins, size_t n, TNgPsdIntegrity *out)
     if (finite != 0) {
         out->mean /= (double)finite;
     }
-}
-
-/**
- * @brief Compute the arithmetic-floor Q15 window scaling.
- *
- * @details
- * Provides defined negative rounding without relying on signed right shifts. Product range
- * fits int32.
- *
- * @param x Signed sample/window product.
- *
- * @return floor(x / 32768).
- */
-static int32_t Shift15(int32_t x)
-{
-    return x >= 0 ? x / 32768 : -1 - ((-1 - x) / 32768);
 }
 
 /** @brief Return whether a leased observation still has an interested consumer. */
@@ -746,37 +731,21 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
                 NgZoomWindowQ14(a->input, a->zoomOutput + offset, a->window, n,
                                 zoomQ14Gain / 32768.0f);
             } else if (scaled) {
+                const unsigned shift = 15u + (unsigned)(b->format == NG_FORMAT_CI16) +
+                                       (unsigned)fftAttenuated;
                 for (k = 0; k < n; ++k) {
-                    int iValue, qValue;
-                    iValue = a->centered[2 * (offset + k)];
-                    qValue = a->centered[2 * (offset + k) + 1];
-                    {
-                        int32_t product = (int32_t)iValue * fftScale * a->window[k];
-                        if (b->format == NG_FORMAT_CI16) {
-                            product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
-                        }
-                        if (fftAttenuated) {
-                            product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
-                        }
-                        a->input[2 * k] = (int16_t)Shift15(product);
-                    }
-                    {
-                        int32_t product = (int32_t)qValue * fftScale * a->window[k];
-                        if (b->format == NG_FORMAT_CI16) {
-                            product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
-                        }
-                        if (fftAttenuated) {
-                            product = product >= 0 ? product / 2 : -1 - ((-1 - product) / 2);
-                        }
-                        a->input[2 * k + 1] = (int16_t)Shift15(product);
-                    }
+                    const int32_t weight = fftScale * a->window[k];
+                    a->input[2 * k] = (int16_t)NgRoundPowerOfTwo(
+                        a->centered[2 * (offset + k)] * weight, shift);
+                    a->input[2 * k + 1] = (int16_t)NgRoundPowerOfTwo(
+                        a->centered[2 * (offset + k) + 1] * weight, shift);
                 }
             }
             if (BurstCurrent(a, b) == 0) {
                 return 0;
             }
             if (scaled) {
-                if (NgFftExecute(a->plan, n, a->input, a->output, &error) != NG_OK) {
+                if (NgFftExecuteRounded(a->plan, n, a->input, a->output, &error) != NG_OK) {
                     return 0;
                 }
                 NgPowerAccumulate(a->output, a->power, n);

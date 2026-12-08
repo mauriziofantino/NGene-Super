@@ -49,6 +49,13 @@ void NgFftDestroy(TNgFftPlan *plan);
  */
 int NgFftExecute(const TNgFftPlan *plan, size_t size, const int16_t *input, int16_t *output,
                  TNgError *error);
+/** @brief Diagnostic Q14 FFT with /2 per stage and nearest-even rounding.
+ * Uses the same size, input headroom, disjoint workspace and 1/N output contract
+ * as NgFftExecute. Keeps the legacy FFT arithmetic independent of the PSD mode.
+ */
+int NgFftExecuteRounded(const TNgFftPlan *plan, size_t size, const int16_t *input,
+                        int16_t *output, TNgError *error);
+
 /**
  * @brief Execute the bit-exact scalar reference FFT.
  *

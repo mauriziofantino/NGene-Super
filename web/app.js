@@ -53,6 +53,7 @@ const fields = [
 let values = {}, savedValues = {}, revision = '1', token = '', status = null, capabilities = null;
 let dirty = false, httpBusy = false, pendingCommand = null, socket = null;
 let terminalShutdown = false;
+const serviceRequests = new AbortController();
 let calibrationBusy = false, calibrationJobId = null, calibrationRequest = null;
 let calibrationStopRequested = false;
 let calibrationPolling = false, calibrationTerminal = '';
@@ -194,12 +195,14 @@ function installParameterHelp() {
 
 
 function log(message, error = false) {
+  if (serviceRequests.signal.aborted && error) return;
   const item = document.createElement('li'), time = document.createElement('time'), text = document.createElement('span');
   time.textContent = new Date().toLocaleTimeString('en-GB'); text.textContent = message;
   if (error) item.classList.add('error'); item.append(time, text); $('events').prepend(item);
   while ($('events').children.length > 50) $('events').lastChild.remove();
 }
 function notice(message, error = false, owner = 'action') {
+  if (serviceRequests.signal.aborted && owner !== 'connection') return;
   if (owner === 'receiver' && !error && lastNotice.error && lastNotice.owner !== 'receiver') return;
   lastNotice = {error, owner};
   if ($('notice').textContent !== message) $('notice').textContent = message;
@@ -278,7 +281,7 @@ function refreshProfileErrors(force = false) {
 function clearProfileErrors() {
   profileErrors.clear(); profileTouched.clear(); profileValidationRequested = false; profileRequestNotice = null;
 }
-function connected() { return socket?.readyState === WebSocket.OPEN; }
+function connected() { return !quitting && socket?.readyState === WebSocket.OPEN; }
 function receiverDraftDirty() {
   return [...(moduleForm?.definitions.keys() || [])].some(key => values[key] !== savedValues[key]);
 }
@@ -377,6 +380,37 @@ function openProfileSettings(topic) {
 }
 
 /** Use one configuration form and one draft across the shared RX and GNSS routes. */
+const constellationLabels = {gps:'GPS', galileo:'Galileo', beidou:'BeiDou B1C', egnos:'EGNOS'};
+const settingsConstellations = {tracking:null, acquisition:null};
+
+function settingsConstellation(topic, key) {
+  if (topic === 'tracking') {
+    if (key === 'tracking.spacing_chips') return 'gps';
+    return /^tracking\.(gps|galileo|beidou|egnos)_/.exec(key)?.[1];
+  }
+  if (topic === 'acquisition' && key !== 'acquisition.cpu_budget') {
+    if (key.startsWith('acquisition.')) return 'gps';
+    return /^(?:dsp\.)?(gps|galileo|beidou)_/.exec(key)?.[1];
+  }
+}
+
+function renderSettingsSections(topic, sharedGroups = []) {
+  const selected = settingsConstellations[topic];
+  for (const section of document.querySelectorAll('#fields [data-group]')) {
+    const sameTopic = sharedGroups.includes(section.dataset.group) || moduleForm?.groups.get(section.dataset.group)?.topic === topic;
+    section.classList.toggle('topic-hidden', !sameTopic ||
+      (section.dataset.constellation !== undefined && section.dataset.constellation !== selected));
+  }
+  const navigation = $('settingsConstellations');
+  if (!navigation) return;
+  navigation.hidden = !Object.hasOwn(settingsConstellations, topic);
+  for (const button of navigation.querySelectorAll('button')) {
+    const constellation = button.dataset.settingsConstellation;
+    button.hidden = topic === 'acquisition' && constellation === 'egnos';
+    button.setAttribute('aria-pressed', String(constellation === selected));
+  }
+}
+
 function selectSettings(topic) {
   if (!Object.hasOwn(settingsTopics, topic)) return;
   selectedSettings = topic;
@@ -398,7 +432,7 @@ function selectSettings(topic) {
   const [title, hint, mode] = settingsTopics[topic]; $('settingsTitle').textContent = title; $('settingsHint').textContent = hint; $('settingsMode').textContent = mode;
   $('configForm').classList.toggle('hidden', !['source', 'rxAdvanced', 'recording'].includes(topic) && ![...(moduleForm?.groups.values() || [])].some(g => g.topic === topic));
   const groups = {source: ['Frontend', 'HackRF', 'RTL-SDR', 'bladeRF', 'File replay'], rxAdvanced: ['RX session', 'Buffers'], receiver: [], acquisition: [], recording: ['Recording']};
-  document.querySelectorAll('#fields [data-group]').forEach(group => group.classList.toggle('topic-hidden', !(groups[topic] || []).includes(group.dataset.group) && moduleForm?.groups.get(group.dataset.group)?.topic !== topic));
+  renderSettingsSections(topic, groups[topic] || []);
   $('sourcePresets').classList.toggle('hidden', topic !== 'source');
   $('calibrationStatus').classList.toggle('hidden', topic !== 'source');
   receiverConfiguration?.select(topic);
@@ -412,21 +446,36 @@ function validateProfileFields() {
   const invalid = [...$('configForm').elements].find(input => profileErrors.has(input.name));
   if (!invalid) return true;
   const group = invalid.closest('[data-group]')?.dataset.group;
-  openProfileSettings(moduleForm?.groups.get(group)?.topic || (group === 'Recording' ? 'recording' : ['Buffers', 'RX session'].includes(group) ? 'rxAdvanced' : ['GPS acquisition','Acquisition refinement'].includes(group) ? 'acquisition' : group === 'GPS receiver' ? 'receiver' : 'source'));
+  const topic = moduleForm?.groups.get(group)?.topic;
+  const constellation = settingsConstellation(topic, invalid.name);
+  if (constellation) settingsConstellations[topic] = constellation;
+  openProfileSettings(topic || (group === 'Recording' ? 'recording' : ['Buffers', 'RX session'].includes(group) ? 'rxAdvanced' : ['GPS acquisition','Acquisition refinement'].includes(group) ? 'acquisition' : group === 'GPS receiver' ? 'receiver' : 'source'));
   invalid.focus(); return false;
 }
 function buildForm() {
   moduleForm?.defaults(values);
   $('configForm').noValidate = true;
-  const holder = $('fields'); holder.replaceChildren(); let group = '', grid;
+  const holder = $('fields'); holder.replaceChildren();
+  const grids = new Map(), constellationSections = [];
   for (const [section, key, label, type, options, unit, hint] of fields) {
-    if (section !== group) {
+    const descriptorGroup = moduleForm?.groups.get(section);
+    const constellation = settingsConstellation(descriptorGroup?.topic, key);
+    const groupKey = section + ':' + (constellation || '');
+    let grid = grids.get(groupKey);
+    if (!grid) {
       const fieldset = document.createElement('fieldset'), legend = document.createElement('legend');
-      fieldset.className = 'config-group'; fieldset.dataset.group = section; legend.textContent = section;
+      fieldset.className = 'config-group'; fieldset.dataset.group = section;
+      if (constellation) fieldset.dataset.constellation = constellation;
+      legend.textContent = section === 'Tracking correlators' && constellation ? constellationLabels[constellation] + ' correlators' :
+        section === 'GPS acquisition' && !constellation ? 'Shared acquisition scheduling' : section;
       grid = document.createElement('div'); grid.className = 'field-grid'; fieldset.append(legend);
-      const description = moduleForm?.groups.get(section)?.note;
+      const description = section === 'Tracking correlators' && constellation ||
+        section === 'GPS acquisition' && !constellation ? '' : descriptorGroup?.note;
       if (description) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = description; fieldset.append(p); }
-      fieldset.append(grid); holder.append(fieldset); group = section;
+      fieldset.append(grid);
+      grids.set(groupKey, grid);
+      if (constellation) constellationSections.push(fieldset);
+      else holder.append(fieldset);
     }
     const wrapper = document.createElement('label'), title = document.createElement('span'), units = document.createElement('span');
     wrapper.className = `field${['frontend.serial', 'frontend.center_frequency_hz', 'recording.prefix', 'recording.directory', 'recording.point', 'recording.enabled', 'buffer.overflow_policy', 'replay.path'].includes(key) ? ' full' : ''}`;
@@ -480,6 +529,25 @@ function buildForm() {
     wrapper.append(input); if (hint) { const small = document.createElement('small'); small.textContent = hint; wrapper.append(small); } grid.append(wrapper);
     attachFieldFeedback(input, wrapper);
     parameterHelp(input, key, profileParameterHelp[key] || hint, wrapper);
+  }
+  if (constellationSections.length) {
+    const navigation = document.createElement('nav');
+    navigation.id = 'settingsConstellations';
+    navigation.className = 'settings-constellations';
+    navigation.setAttribute('aria-label', 'Constellation parameters');
+    for (const [constellation, label] of Object.entries(constellationLabels)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.settingsConstellation = constellation;
+      button.textContent = label;
+      button.addEventListener('click', () => {
+        const previous = settingsConstellations[selectedSettings];
+        settingsConstellations[selectedSettings] = previous === constellation ? null : constellation;
+        renderSettingsSections(selectedSettings);
+      });
+      navigation.append(button);
+    }
+    holder.append(navigation, ...constellationSections);
   }
   selectSettings(selectedSettings); controls(); refreshProfileErrors();
 }
@@ -650,8 +718,9 @@ function updateModuleControls(ready, running, pending) {
   $('sharedRecording').textContent = online ? `Recording ${status.recording_state}` : 'Recording status unavailable';
 }
 async function api(path, body) {
+  serviceRequests.signal.throwIfAborted();
   const options = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-NGene-Token': token}, body: JSON.stringify(body)};
-  const response = await fetch(`/api/v1/${path==='bootstrap'||path==='shutdown'?'':sessionPrefix()}${path}`, options);
+  const response = await fetch(`/api/v1/${path==='bootstrap'||path==='shutdown'?'':sessionPrefix()}${path}`, {...options, signal:serviceRequests.signal});
   const data = await response.json(); if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`); return data;
 }
 async function loadConfig(force = false) {
@@ -746,7 +815,7 @@ function renderStatus(next) {
   controls();
 }
 async function refreshFiles() {
-  if (fileBusy || !token) return; const fileSession = selectedSession; fileBusy = true; lastFileRefresh = performance.now();
+  if (fileBusy || !connected()) return; const fileSession = selectedSession; fileBusy = true; lastFileRefresh = performance.now();
   try {
     const result = await api('files'); if (fileSession !== selectedSession) return; $('files').replaceChildren();
     result.files.sort((a, b) => b.name.localeCompare(a.name));
@@ -803,17 +872,26 @@ async function deleteFile(name, directory, fileRevision) {
   catch (error) { notice(error.message, true); log(`Delete: ${error.message}`, true); }
   finally { deletingFile = false; await refreshFiles(); }
 }
-function suspendForTerminalShutdown() {
-  terminalShutdown = true;
-  quitting = true;
+function quiesceConsole() {
+  serviceRequests.abort();
+  clearInterval(statusTimer);
+  clearInterval(calibrationTimer);
+  pendingTelemetry = null;
+  $('files').inert = true;
   waiting = false;
   statusRequestPending = false;
   pendingCommand = null;
+  $('connection').classList.remove('online');
+  controls();
+}
+function suspendForTerminalShutdown() {
+  terminalShutdown = true;
+  quitting = true;
+  quiesceConsole();
   $('connection').textContent = 'Suspended';
   $('connection').classList.remove('online');
-  notice('Receiver closed from the terminal. This console is suspended; restart ngene --web and reload this page to reconnect.');
+  notice('Receiver closed from the terminal. This console is suspended. Reload after restarting NGene.', false, 'connection');
   log('Receiver announced terminal shutdown.');
-  controls();
   socket?.close(1000, 'service stopping');
 }
 async function connect() {
@@ -830,7 +908,7 @@ async function connect() {
     socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/v1/events?token=${encodeURIComponent(token)}`);
     socket.onopen = () => { lastResponse=-Infinity; $('connection').textContent = 'Connected'; $('connection').classList.add('online'); waiting = false; log('Connected to NGene.'); requestStatus(); refreshFiles(); };
     socket.onmessage = event => { waiting=false; lastResponse=performance.now(); try { const message=JSON.parse(event.data); if(message?.event==='service_stopping'&&message.source==='terminal'){suspendForTerminalShutdown();return;} pendingTelemetry=message; if(!renderPending){renderPending=true;requestAnimationFrame(()=>{renderPending=false;const latest=pendingTelemetry;pendingTelemetry=null;if(latest && connected() && !quitting)renderStatus(latest);});} } catch(error){log(`Invalid telemetry: ${error.message}`,true);} };
-    socket.onclose = () => { waiting = false; pendingCommand = null; $('connection').textContent = terminalShutdown ? 'Suspended' : quitting ? 'Service closed' : 'Disconnected'; $('connection').classList.remove('online'); controls();};
+    socket.onclose = () => { waiting = false; quiesceConsole(); $('connection').textContent = terminalShutdown ? 'Suspended' : quitting ? 'Service closed' : 'Disconnected'; if (!quitting) notice('Receiver disconnected. Reload the page after the service is available.', false, 'connection');};
     socket.onerror = () => socket.close();
   } catch (error) { $('connection').textContent = 'Disconnected'; notice(error.message, true); controls(); }
 }
@@ -1764,7 +1842,7 @@ $('cancelCalibration').addEventListener('click', async () => {
   try { renderCalibration(await api('frontend/calibrate/cancel', {job_id:$('cancelCalibration').dataset.jobId})); }
   catch (error) { calibrationStopRequested = false; controls(); notice(error.message, true); }
 });
-setInterval(pollCalibration, 750);
+const calibrationTimer = setInterval(pollCalibration, 750);
 $('calibrateGains').addEventListener('click', async () => {
   if (!editable() || ['file','sige'].includes(values['frontend.type']) || !validateProfileFields()) return;
   const requested = {revision, ini:toIni(values), source:values['frontend.type']};
@@ -1824,18 +1902,19 @@ for(const id of waveletIds){
 document.addEventListener('visibilitychange',requestStatus);
 $('hackrfPreset').addEventListener('click', () => { Object.assign(values, {'frontend.type':'hackrf','frontend.stream_format':'auto','frontend.sample_rate_hz':'16000000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'16000','hackrf.bandwidth_hz':'0','hackrf.lna_gain_db':'16','hackrf.vga_gain_db':'20','hackrf.rf_amp':'false','hackrf.antenna_power':'false','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'}); buildForm(); dirtyState(true); });
 $('exit').addEventListener('click', async () => { if (!confirm('Stop the receiver, finish recording and close the local NGene service?')) return; try { await api('shutdown', {}); quitting = true; notice('NGene is closing. Restart ngene --web to reconnect.'); } catch (error) { notice(error.message, true); } });
-setInterval(() => { if (waiting && performance.now() - lastRequest > 4000) socket?.close(); else if (statusRequestPending||performance.now() - lastRequest >= Number($('refresh').value)) requestStatus(); }, 10);
+const statusTimer = setInterval(() => { if (waiting && performance.now() - lastRequest > 4000) socket?.close(); else if (statusRequestPending||performance.now() - lastRequest >= Number($('refresh').value)) requestStatus(); }, 10);
 
 const plotResizeObserver=new ResizeObserver(schedulePlotDraw);
 for(const id of ['spectrum','waterfall','waterfall3D','histogramI','histogramQ',...waveletIds])plotResizeObserver.observe($(id));
 let observedChannelId=0,observedSent=0,observedPending=false;
 receiverWorkspace = createReceiverWorkspace({
   async onOsnmaAccess(action, credentials) {
+    serviceRequests.signal.throwIfAborted();
     const response = await fetch('/api/v1/osnma/' + action, {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'X-NGene-Token': token},
       cache: 'no-store',
-      body: JSON.stringify(credentials)
+      body: JSON.stringify(credentials), signal:serviceRequests.signal
     });
     if (!response.ok) {
       const detail = await response.json().catch(() => null);

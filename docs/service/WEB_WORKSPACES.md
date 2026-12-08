@@ -195,3 +195,16 @@ WebGL. Only one snapshot computation can run at a time for the service.
   still apply. The branch retains the hot Receiver lifecycle fix and
   the reset controls. Native Linux/macOS and connected-SiGe RF validation
   remain pending.
+
+### Settings and terminal shutdown
+
+Tracking and Acquisition show shared settings first. The constellation buttons
+open one group of signal-specific settings at a time in the same profile draft.
+Validation opens the relevant constellation when a hidden field needs attention.
+Channel shows Acquisition while a slot is searching for a satellite. Snapshot
+look-back presets cover 1 to 200 ms, with 10 ms increments from 100 to 200 ms.
+
+Ctrl+C sends a shutdown notice to established browser sockets, including tabs
+that have stopped polling. The console suspends telemetry, file and calibration
+polling, cancels requests in flight, and keeps one status notice. Reloading after
+the service is restarted starts a new session.

@@ -431,9 +431,11 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
         }
         throw new Error(`Timed out waiting for GUI condition: ${predicate}`);
       };
-      let terminalBootstrapAttempts = 0;
+      let terminalBootstrapAttempts = 0, terminalRequests = 0;
       terminalPage.on('request', request => {
-        if (new URL(request.url()).pathname === '/api/v1/bootstrap') terminalBootstrapAttempts++;
+        const pathname = new URL(request.url()).pathname;
+        if (pathname.startsWith('/api/')) terminalRequests++;
+        if (pathname === '/api/v1/bootstrap') terminalBootstrapAttempts++;
       });
       await terminalPage.goto(terminalBase);
       await terminalPage.waitForFunction(() => document.getElementById('connection').textContent === 'Connected');
@@ -441,6 +443,10 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
       await terminalPage.waitForFunction(() => document.getElementById('connection').textContent === 'Suspended');
       assert.match(await terminalPage.locator('#notice').textContent(), /console is suspended/);
       assert.equal((await terminalExit).code, 0, 'Terminal shutdown should exit cleanly');
+      const stoppedRequests = terminalRequests;
+      await terminalPage.locator('[data-view="record"]').click();
+      await terminalPage.locator('#reloadFiles').click();
+      assert.equal(terminalRequests, stoppedRequests, 'Suspended controls do not contact the stopped service');
       await delay(4000);
       assert.equal(terminalBootstrapAttempts, 1, 'Terminal shutdown must suspend the UI without reconnect attempts');
     }

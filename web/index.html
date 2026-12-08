@@ -70,7 +70,7 @@
 
 <nav id="gnssNavigation" class="workspace-nav workspace-section-nav gnss-navigation" hidden aria-label="GNSS receiver views">
       <button type="button" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false">Configuration</button>
-      <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-name">Channels &amp; tracking</span></button>
+      <button type="button" class="workspace-nav-item" data-view="tracking" aria-controls="trackingView" aria-pressed="false"><span class="workspace-nav-name">Channel</span></button>
       <button type="button" class="workspace-nav-item" data-view="navigation" aria-controls="navigationView" aria-pressed="false"><span class="workspace-nav-name">Navigation data</span></button>
       <button type="button" class="workspace-nav-item" data-view="pvt" aria-controls="pvtView" aria-pressed="false"><span class="workspace-nav-name">PVT &amp; skyplot</span></button>
       <button type="button" class="workspace-nav-item" data-view="osnma" aria-controls="osnmaView" aria-pressed="false">Galileo OSNMA</button>
@@ -95,7 +95,7 @@
     <p>Synthetic generation and TX output are unavailable in this build.</p>
   </section>
 </div>
-<div id="trackingView" class="hidden" data-workspace-view="tracking" role="region" aria-label="Tracking"></div>
+<div id="trackingView" class="hidden" data-workspace-view="tracking" role="region" aria-label="Channel"></div>
 <div id="navigationView" class="hidden" data-workspace-view="navigation" role="region" aria-label="Navigation data"></div>
 <div id="osnmaView" class="hidden" data-workspace-view="osnma" role="region" aria-label="Galileo OSNMA"></div>
 <div id="pvtView" class="hidden" data-workspace-view="pvt" role="region" aria-label="PVT solution"></div>
@@ -171,7 +171,7 @@
   <div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfallSnapshotTitle">Waterfall snapshot</h2><label class="plot-toggle"><input type="checkbox" id="showWaterfallSnapshot" aria-controls="waterfallSnapshotBody" aria-label="Enable waterfall snapshot"><span>Show</span></label></div>
   <div id="waterfallSnapshotBody" hidden>
     <form id="waterfallSnapshotForm" class="zoom-fft-tools">
-      <label class="field"><span>Capture window</span><select id="snapshotDuration"><option value="1">1 ms</option><option value="2">2 ms</option><option value="5">5 ms</option><option value="10">10 ms</option><option value="20" selected>20 ms</option><option value="50">50 ms</option><option value="100">100 ms</option><option value="200">200 ms</option></select></label>
+      <label class="field"><span>Capture window</span><select id="snapshotDuration"><option value="1">1 ms</option><option value="2">2 ms</option><option value="5">5 ms</option><option value="10">10 ms</option><option value="20" selected>20 ms</option><option value="30">30 ms</option><option value="40">40 ms</option><option value="50">50 ms</option><option value="60">60 ms</option><option value="75">75 ms</option><option value="90">90 ms</option><option value="100">100 ms</option><option value="110">110 ms</option><option value="120">120 ms</option><option value="130">130 ms</option><option value="140">140 ms</option><option value="150">150 ms</option><option value="160">160 ms</option><option value="170">170 ms</option><option value="180">180 ms</option><option value="190">190 ms</option><option value="200">200 ms</option></select></label>
       <label class="field"><span>FFT points</span><select id="snapshotFft"><option>256</option><option>512</option><option selected>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option></select></label>
       <label class="field"><span>Overlap</span><select id="snapshotOverlap"><option value="0">0%</option><option value="25">25%</option><option value="50" selected>50%</option><option value="75">75%</option><option value="90">90%</option></select></label>
       <button id="captureWaterfallSnapshot" class="primary" type="submit" disabled><span aria-hidden="true">&#128247;</span> Capture snapshot</button>

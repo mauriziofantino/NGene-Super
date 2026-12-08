@@ -565,3 +565,7 @@ td a{color:#80dce4}
 .plot-actions .plot-fullscreen-toggle { position:static; }
 :is(.plot-wrap,.caf-plot-wrap):has(> .plot-actions) { display:flex; flex-direction:column; }
 :is(.plot-wrap,.caf-plot-wrap):has(> .plot-actions) > canvas { flex:1; min-height:0; }
+
+.settings-constellations { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:.4rem; border-top:1px solid var(--line); padding-top:.9rem; margin-bottom:.8rem; }
+.settings-constellations[hidden] { display:none; }
+.settings-constellations button[aria-pressed="true"] { background:#173b4b; border-color:#4c9cb2; color:#99edf4; }

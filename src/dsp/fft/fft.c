@@ -1,5 +1,7 @@
 /** @file fft.c @brief Plan/permutation/stage scheduling for the NGene Q14 FFT. */
 #include "ngene/dsp/fft.h"
+#include "dsp/fft/round.h"
+#include "dsp/sample_backend.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,6 +112,65 @@ static void ReferenceButterflies(int16_t *u, int16_t *v, const int16_t *tw, size
     }
 }
 
+#if NG_SSE2
+/** @brief Round four signed Q15 values to nearest with even ties. */
+static __m128i RoundQ15Sse2(__m128i products)
+{
+    const __m128i one = _mm_set1_epi32(1);
+    const __m128i half = _mm_set1_epi32(16384);
+    const __m128i quotient = _mm_srai_epi32(products, 15);
+    const __m128i remainder = _mm_and_si128(products, _mm_set1_epi32(32767));
+    const __m128i above = _mm_cmpgt_epi32(remainder, half);
+    const __m128i ties = _mm_and_si128(_mm_cmpeq_epi32(remainder, half), quotient);
+    return _mm_add_epi32(quotient, _mm_and_si128(_mm_or_si128(above, ties), one));
+}
+#endif
+
+/** @brief Combine the Q14 product and the stage /2 before one convergent rounding. */
+static void RoundedButterflies(int16_t *upper, int16_t *lower, const int16_t *twiddles,
+                               size_t count)
+{
+    size_t pair = 0;
+#if NG_SSE2
+    for (; pair + 4 <= count; pair += 4) {
+        const __m128i first = _mm_loadu_si128((const __m128i *)(const void *)upper);
+        const __m128i second = _mm_loadu_si128((const __m128i *)(const void *)lower);
+        const __m128i sign = _mm_srai_epi16(first, 15);
+        const __m128i upperLo = _mm_slli_epi32(_mm_unpacklo_epi16(first, sign), 14);
+        const __m128i upperHi = _mm_slli_epi32(_mm_unpackhi_epi16(first, sign), 14);
+        const __m128i productLo = _mm_madd_epi16(_mm_unpacklo_epi32(second, second),
+                                              _mm_loadu_si128((const __m128i *)(const void *)twiddles));
+        const __m128i productHi = _mm_madd_epi16(
+            _mm_unpackhi_epi32(second, second),
+            _mm_loadu_si128((const __m128i *)(const void *)(twiddles + 8)));
+        _mm_storeu_si128((__m128i *)(void *)upper,
+                         _mm_packs_epi32(RoundQ15Sse2(_mm_add_epi32(upperLo, productLo)),
+                                         RoundQ15Sse2(_mm_add_epi32(upperHi, productHi))));
+        _mm_storeu_si128((__m128i *)(void *)lower,
+                         _mm_packs_epi32(RoundQ15Sse2(_mm_sub_epi32(upperLo, productLo)),
+                                         RoundQ15Sse2(_mm_sub_epi32(upperHi, productHi))));
+        upper += 8;
+        lower += 8;
+        twiddles += 16;
+    }
+#endif
+    for (; pair < count; ++pair) {
+        const int32_t real = (int32_t)lower[0] * twiddles[0] + (int32_t)lower[1] * twiddles[1];
+        const int32_t imag = (int32_t)lower[0] * twiddles[2] + (int32_t)lower[1] * twiddles[3];
+        const int32_t scaledI = (int32_t)upper[0] * 16384;
+        const int32_t scaledQ = (int32_t)upper[1] * 16384;
+        upper[0] = Narrow(NgRoundPowerOfTwo(scaledI + real, 15));
+        upper[1] = Narrow(NgRoundPowerOfTwo(scaledQ + imag, 15));
+        lower[0] = Narrow(NgRoundPowerOfTwo(scaledI - real, 15));
+        lower[1] = Narrow(NgRoundPowerOfTwo(scaledQ - imag, 15));
+        upper += 2;
+        lower += 2;
+        twiddles += 4;
+    }
+}
+
+typedef enum { NG_FFT_NATIVE, NG_FFT_REFERENCE, NG_FFT_ROUNDED } TNgFftExecution;
+
 /**
  * @brief Create immutable bit-reversal and Q14 twiddle tables.
  *
@@ -211,12 +272,12 @@ void NgFftDestroy(TNgFftPlan *plan)
  * @param n Complex transform size.
  * @param a Read-only interleaved int16 input.
  * @param b Disjoint read/write interleaved output workspace.
- * @param reference Nonzero forces scalar butterfly oracle.
+ * @param mode Native backend, bit-exact reference or convergent diagnostic scaling.
  * @param error Optional error destination.
  *
  * @return NG_OK on success; NG_ERROR for plan/dimension/overlap/range errors.
  */
-static int Execute(const TNgFftPlan *p, size_t n, const int16_t *a, int16_t *b, int reference,
+static int Execute(const TNgFftPlan *p, size_t n, const int16_t *a, int16_t *b, TNgFftExecution mode,
                    TNgError *error)
 {
     size_t i;
@@ -227,8 +288,8 @@ static int Execute(const TNgFftPlan *p, size_t n, const int16_t *a, int16_t *b, 
         return NgFail(error, "Invalid FFT plan, size or disjoint arrays");
     }
 #ifdef NGENE_FFT_RUNTIME_SSE2
-    if (p->simd == 0) {
-        reference = 1;
+    if (p->simd == 0 && mode == NG_FFT_NATIVE) {
+        mode = NG_FFT_REFERENCE;
     }
 #endif
     {
@@ -240,7 +301,7 @@ static int Execute(const TNgFftPlan *p, size_t n, const int16_t *a, int16_t *b, 
         }
     }
 #ifdef NG_FFT_HAVE_KERNEL
-    if (reference == 0) {
+    if (mode == NG_FFT_NATIVE) {
         if (NgFftInputInRange(a, n) == 0) {
             return NgFail(error, "FFT input exceeds signed Q14 headroom");
         }
@@ -254,7 +315,7 @@ static int Execute(const TNgFftPlan *p, size_t n, const int16_t *a, int16_t *b, 
         }
     }
 #ifdef NG_FFT_HAVE_KERNEL
-    if (reference == 0) {
+    if (mode == NG_FFT_NATIVE) {
         const size_t quarter = n / 4;
         const size_t stride = p->maximum / n;
         const size_t block = n < 512 ? n : 512;
@@ -301,19 +362,20 @@ static int Execute(const TNgFftPlan *p, size_t n, const int16_t *a, int16_t *b, 
     }
     for (; m <= n; m *= 2) {
 #ifdef NGENE_EXPERIMENTAL_Q14_AVX2
-        if (reference == 0 && m >= 16 && p->avx2) {
+        if (mode == NG_FFT_NATIVE && m >= 16 && p->avx2) {
             NgFftQ14StageAvx2(b, p->twiddles + offset, n, m);
             offset += 2 * m;
             continue;
         }
 #endif
         for (base = 0; base < n; base += m) {
+            if (mode == NG_FFT_ROUNDED) {
+                RoundedButterflies(b + 2 * base, b + 2 * base + m, p->twiddles + offset, m / 2);
+            } else
 #ifdef NG_FFT_HAVE_KERNEL
-            if (reference == 0) {
+            if (mode == NG_FFT_NATIVE) {
                 NgFftButterflies(b + 2 * base, b + 2 * base + m, p->twiddles + offset, m / 2);
             } else
-#else
-            (void)reference;
 #endif
                 ReferenceButterflies(b + 2 * base, b + 2 * base + m, p->twiddles + offset, m / 2);
         }
@@ -342,7 +404,13 @@ static int Execute(const TNgFftPlan *p, size_t n, const int16_t *a, int16_t *b, 
 int NgFftExecute(const TNgFftPlan *plan, size_t size, const int16_t *input, int16_t *output,
                  TNgError *error)
 {
-    return Execute(plan, size, input, output, 0, error);
+    return Execute(plan, size, input, output, NG_FFT_NATIVE, error);
+}
+
+int NgFftExecuteRounded(const TNgFftPlan *plan, size_t size, const int16_t *input,
+                        int16_t *output, TNgError *error)
+{
+    return Execute(plan, size, input, output, NG_FFT_ROUNDED, error);
 }
 
 /**
@@ -365,7 +433,7 @@ int NgFftExecute(const TNgFftPlan *plan, size_t size, const int16_t *input, int1
 int NgFftReference(const TNgFftPlan *plan, size_t size, const int16_t *input, int16_t *output,
                    TNgError *error)
 {
-    return Execute(plan, size, input, output, 1, error);
+    return Execute(plan, size, input, output, NG_FFT_REFERENCE, error);
 }
 
 /**

@@ -287,10 +287,18 @@ histogram_update_hz=20
     await page.locator('[data-settings="receiver"]').click();
     assert.equal(await page.locator('[name="beidou_acquisition.enabled"], [data-settings="dsp"]').count(), 0);
     await page.locator('[data-settings="acquisition"]').click();
+    const constellation = name => page.locator('#settingsConstellations button[data-settings-constellation="' + name + '"]');
+    assert(await page.locator('[name="acquisition.cpu_budget"]').isVisible());
     const pfa = page.locator('[name="acquisition.pfa"]');
+    assert(!await pfa.isVisible());
+    await constellation('gps').click();
     await pfa.fill('1.0e-09');
-    assert(await page.locator('[name="beidou_acquisition.first_prn"]').isVisible());
+    assert(!await page.locator('[name="beidou_acquisition.first_prn"]').isVisible());
     assert(await page.locator('[name="dsp.gps_fft"]').isVisible());
+    await constellation('beidou').click();
+    assert(await page.locator('[name="beidou_acquisition.first_prn"]').isVisible());
+    assert(!await pfa.isVisible());
+    await screenshot('receiver-acquisition-beidou.png');
     await select('source');
     await page.locator('[data-settings="rxAdvanced"]').click();
     const ring = page.locator('[name="buffer.ring_blocks"]');
@@ -299,9 +307,18 @@ histogram_update_hz=20
     await select('setup');
     await page.locator('[data-settings="tracking"]').click();
     assert(await page.locator('[name="dsp.tracking_mixer_bits"]').isVisible());
+    for (const ms of [100,110,120,130,140,150,160,170,180,190,200]) {
+      assert.equal(await page.locator('#snapshotDuration option[value="' + ms + '"]').count(), 1);
+    }
+    assert(!await page.locator('[name="tracking.gps_pll_bandwidth_hz"]').isVisible());
+    await constellation('beidou').click();
     await page.locator('[name="tracking.beidou_spacing_chips"]').fill('0.21');
+    await constellation('gps').click();
     await page.locator('[name="tracking.gps_pll_bandwidth_hz"]').fill("14");
+    await constellation('galileo').click();
     await page.locator('[name="tracking.galileo_fll_gain"]').fill("1.25");
+    assert(!await page.locator('[name="tracking.gps_pll_bandwidth_hz"]').isVisible());
+    await screenshot('receiver-tracking-galileo.png');
     assert(!(await page.locator('[name="navigation.broadcast_ionosphere"]').isVisible()));
     await page.locator('[data-settings="navigation"]').click();
     const gpsPvtSignal = page.locator('[name="navigation.gps_pvt_signal"]');
@@ -346,6 +363,7 @@ histogram_update_hz=20
     assert.doesNotMatch(applied.ini, /^\[beidou_acquisition\]\r?\nenabled=/m);
     await select('setup');
     await page.locator('[data-settings="acquisition"]').click();
+    await constellation('gps').click();
     assert.equal(await pfa.inputValue(), '1e-9');
     await select('rf');
     await page.locator('#monitorSettings summary').click();
