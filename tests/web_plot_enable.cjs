@@ -210,13 +210,11 @@ histogram_update_hz=30
     assert(brand.width > 0, 'NGene logo must decode under production CSP');
     assert.equal(await page.locator('link[rel="icon"]').evaluate(link => link.href), brand.src, 'Favicon must use the brand SVG');
 
-    // Start from the user's actual failure case: computation disabled in the
-    // saved profile. Header Enable must turn it on, without a Diagnostics visit.
-    await visibility(false, false);
-    assert.equal(await page.locator('#showSpectrum').isChecked(), false, 'Initially disabled computation must show an off spectrum switch');
-    assert.equal(await page.locator('#showWaterfall').isChecked(), false, 'Initially disabled computation must show an off waterfall switch');
+    // The idle console presents plot preferences. Legacy receiver startup still honours its profile.
+    await visibility(true, true);
     await post('receiver/start', {revision:config.revision});
     await nextFrame(2, 0, status => status.state === 'running' && histogramSequence(status) > 0n);
+    await visibility(false, false);
     await dormantPsd('Initially disabled runtime spectrum');
     const originalAnalysis = await get('analysis/config');
     const spectrumStart = await toggle('showSpectrum', true);
@@ -396,6 +394,7 @@ histogram_update_hz=30
     // unrelated unsaved receiver fields or unsubmitted Diagnostics edits.
     await post('receiver/stop', {revision:(await get('analysis/config')).revision});
     await until(() => page.locator('#runState').textContent().then(text => text === 'Idle'), 'receiver stopped for unsaved profile edits');
+    await page.locator('#quickRxSettings').click();
     await page.locator('#showRxSettings').click();
     await page.locator('[data-settings="recording"]').click();
     await page.locator('[name="recording.prefix"]').fill('unsaved_plot_draft');
@@ -416,6 +415,7 @@ histogram_update_hz=30
     assert.equal(await page.locator('#analysis_fft_size').inputValue(), '1024', 'Header updates must preserve the dirty FFT-size input');
     assert.equal(await page.locator('#analysis_window').inputValue(), 'blackman', 'Header updates must preserve the dirty window input');
     assert.equal(await page.locator('#analysis_spectrum_enabled').inputValue(), 'true', 'Diagnostics master input must reflect the header update');
+    await page.locator('#quickRxSettings').click();
     await page.locator('#showRxSettings').click();
     await page.locator('[data-settings="recording"]').click();
     assert.equal(await page.locator('[name="recording.prefix"]').inputValue(), 'unsaved_plot_draft', 'Header updates must preserve the unsaved receiver profile');

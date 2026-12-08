@@ -42,7 +42,7 @@ directory. The [operator manual](https://github.com/mauriziofantino/nav-ngene-ev
 | HackRF | CI8: signed 8-bit I and Q | Native libhackrf and a working USB driver |
 | RTL-SDR | CU8: unsigned 8-bit I and Q | Native librtlsdr and a compatible tuner/USB driver |
 | bladeRF RX0 | SC16 Q11, or CI8 when supported | Native libbladeRF and compatible device/FPGA configuration |
-| SiGe native I/Q | Marker-tagged one-bit I/Q, decoded to signed CI8 | Embedded FX2 firmware loads from 1781:0b39 to 16c0:072f over libusb; fixed Fs 8.1838 Msps and IF +38.4 kHz |
+| SiGe native I/Q | Marker-tagged one-bit I/Q, decoded to signed CI8 | Embedded FX2 firmware loads from 1781:0b39 to 16c0:072f over libusb; fixed Fs 8.1838 Msps and IF +38.5 kHz |
 | Recorded I/Q | CI8, CU8, SC16 Q11 or CI16 Q15 | Closed raw file and its stream parameters, preferably a metadata sidecar |
 
 ## Build and launch
@@ -82,7 +82,10 @@ The SiGe FX2 firmware is embedded and uploaded when EVO opens the device.
 
 Outputs are written to `build/native-<os>-<arch>/` or
 `build/native-<os>-<arch>-multisdr/`. The final `Launch:` line prints the
-executable path and `--web` argument. The same executable path is also stored
+executable path and `--web` argument. If the startup report shows
+all four native adapters as `no`, check the build mode and use the executable
+from the `-multisdr` directory. MultiSDR checks for all four adapters and
+fails if a requested adapter cannot be built. The same executable path is also stored
 in `ngene-Release.path` inside the build directory.
 
 The build report identifies the DSP kernels available for the detected target.
@@ -97,7 +100,7 @@ host and toolchain. RF hardware validation is separate.
 
 Open **http://127.0.0.1:8080** in a browser.
 
-1. Select **Source settings** in the shared input bar and choose an SDR or
+1. Select **RX settings** in the shared RX bar and choose an SDR or
    **Recorded I/Q**. Set the sample rate, hardware tuning and signal frequency.
    A valid replay sidecar imports the stored stream parameters.
 2. Review **GNSS Receiver** and the **Recording** settings as needed, then select

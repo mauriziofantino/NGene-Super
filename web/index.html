@@ -37,7 +37,9 @@
         <div class="source-bar">
           <div><h2 id="receiverSessionTitle">Shared RX</h2><p id="streamDescription" class="muted">Connecting…</p></div>
           <div class="controls"><span id="runState" class="state">Stopped</span><span id="revision" class="muted"></span>
-            <button type="button" id="showRxSettings" data-open-settings="source" data-view="source" aria-controls="sourceView">RX settings</button>
+            <button type="button" id="rxStart" class="primary" disabled>Start monitoring</button>
+            <button type="button" id="rxStop" disabled title="Stop shared RX, monitoring, GNSS and recording">Stop RX</button>
+            <button type="button" id="quickRxSettings" aria-controls="quickRxPanel" aria-expanded="false">RX settings</button>
             <button id="recordStart" class="record-button" type="button"><span class="rec-dot" aria-hidden="true"></span> Start recording</button>
             <button id="recordStop" class="secondary" type="button">Stop recording</button>
             <span id="sharedRecording" class="badge">Recording off</span>
@@ -52,6 +54,13 @@
         <p id="sourceUnavailable" class="source-unavailable hidden" role="status"></p>
         <div id="notice" role="status" aria-live="polite" class="notice">The console is connecting to the local receiver.</div>
       </section>
+<section id="quickRxPanel" class="quick-rx-panel" aria-label="RX settings" hidden>
+  <div class="quick-rx-toolbar">
+    <button type="button" id="closeQuickRx">Close settings</button>
+    <button type="button" id="showRxSettings" data-view="source" aria-controls="sourceView">Open full RX settings</button>
+  </div>
+  <div id="quickRxForm"></div>
+</section>
 <div id="journeyView" class="hidden" data-workspace-view="journey" role="region" aria-label="Home"><div id="homeModules"></div><section class="metrics" aria-label="Live counters"><article class="metric card"><span>PROCESSED I/Q PAIRS</span><strong id="processed">0</strong><small id="windows">0 common windows</small></article><article class="metric card"><span>INPUT DELIVERY RATE</span><strong id="rate">—</strong><small id="elapsed">Elapsed 00:00</small></article><article class="metric card"><span>I/Q WRITTEN</span><strong id="written">0 B</strong><small id="recordState">Recording off</small></article><article class="metric card"><span>KNOWN INPUT LOSSES</span><strong id="dropped">0</strong><small id="gaps">0 gap events</small></article></section></div>
 <nav id="gnssNavigation" class="workspace-nav gnss-navigation" hidden aria-label="GNSS receiver views">
       <button type="button" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false">Configuration</button>
@@ -75,8 +84,8 @@
 <section id="configurationShell" class="card configuration-shell">
 <div class="configuration-heading"><div><h2 id="configurationTitle">Receiver configuration</h2><p id="configurationDescription" class="muted">Profile changes apply while shared RX is stopped.</p></div><span id="configBadge" class="badge">Loading</span></div>
 <div id="receiverModuleControls" class="module-controls"><span class="badge" data-module-state="receiver">Inactive</span>
-  <button id="start" type="button" class="primary">Activate receiver</button>
-  <button id="stop" type="button">Deactivate receiver</button>
+  <button id="start" type="button" class="primary">Start receiver</button>
+  <button id="stop" type="button">Stop receiver</button>
 </div>
 <nav class="settings-tabs" aria-label="Configuration sections">
 <button type="button" data-settings="source" aria-pressed="false">RX front end</button>
@@ -101,7 +110,7 @@
 <details class="advanced"><summary>Advanced INI editor</summary><textarea id="iniEditor" spellcheck="false" aria-label="Configuration INI"></textarea><button id="useIni">Use edited INI</button><p class="muted">All changes still require validation and Apply &amp; save.</p></details>
 </section>
 </div>
-<div class="configuration-footer"><p id="configMessage" class="muted">Waiting for configuration…</p><button id="apply" class="primary">Apply &amp; save full profile</button></div>
+<div class="configuration-footer"><p id="configMessage" class="muted">Waiting for configuration…</p><div class="workspace-actions"><button id="apply" class="primary">Apply &amp; save full profile</button><button id="applyAndStart" type="button" hidden>Apply &amp; start</button></div></div>
 </section></div>
 <div id="sourceView" class="hidden" data-workspace-view="source" role="region" aria-label="Shared RX settings"></div>
 <div id="observationView" class="hidden" data-workspace-view="rf" role="region" aria-labelledby="rfWorkspaceTitle">

@@ -117,7 +117,7 @@ last_prn=7
 first_prn=63
 last_prn=63
 [analysis]
-spectrum_enabled=true
+spectrum_enabled=false
 histogram_enabled=true
 fft_size=512
 averages=1
@@ -178,7 +178,7 @@ histogram_update_hz=12
     await navigate('generator');
     assert.equal(await page.locator('#generatorView [data-module-action]').getAttribute('aria-disabled'), 'true');
     assert(await page.getByRole('heading', {name:'TX configuration'}).isVisible());
-    assert(!await page.locator('#rxSession').isVisible());
+    assert(await page.locator('#rxStop').isVisible(), 'Shared RX controls stay accessible from TX');
     await navigate('rf');
     await page.locator('#computeHistogram').uncheck();
     await page.locator('[data-open-settings="analysis"]').first().click();
@@ -191,8 +191,9 @@ histogram_update_hz=12
     await page.getByRole('heading', {name:'Signal Monitoring', exact:true}).hover();
     assert.equal(await page.getByRole('tooltip').count(), 0, 'Tooltip hides after pointer leaves');
     assert(!await page.locator('#processed').isVisible());
-    await page.locator('#showRxSettings').click();
-    assert(await page.locator('#sourceView').isVisible());
+    await page.locator('#quickRxSettings').click();
+    assert(await page.locator('#quickRxPanel').isVisible());
+    assert(await page.locator('#observationView').isVisible());
     assert(!await page.locator('#configurationView').isVisible());
     assert(!await page.locator('[data-settings="receiver"]').isVisible());
     const editableField = page.locator('[name="frontend.sample_rate_hz"]');
@@ -204,15 +205,20 @@ histogram_update_hz=12
         .map(field => field.name || field.id)));
     assert.deepEqual(missingHelp, []);
 
-    assert.deepEqual(writes, [], 'Navigation and an inactive analysis selection issue no commands');
+    await page.locator('[data-settings="rxAdvanced"]').click();
+    await page.locator('[name="receiver.idle_timeout_ms"]').fill('4500');
+    assert.deepEqual(writes, [], 'Navigation and an inactive configuration draft issue no commands');
     assert.equal((await status()).processed_samples, '0');
-    await navigate('journey');
-    await monitorSwitch.click();
+    assert.equal(await page.locator('#rxStart').textContent(), 'Apply & start monitoring');
+    await page.locator('#rxStart').click();
+    await until(async () => /idle_timeout_ms=4500/.test((await get('config')).ini), 'apply settings before start');
     const monitoring = await wait(s => s.monitor_active_mask === 1 && count(s,'sequence_id') > 0n, 'PSD only');
     noGnss(monitoring);
-    await until(async () => await monitorSwitch.getAttribute('aria-checked') === 'true', 'Home switch armed');
+    assert(await page.locator('#spectrumBody').isVisible(), 'Stored legacy PSD flag does not hide monitoring plots');
+    assert(!await page.locator('#quickRxPanel').isVisible());
     assert.equal(count(monitoring,'histogram_sequence'), 0n);
     await navigate('journey');
+    await until(async () => await monitorSwitch.getAttribute('aria-checked') === 'true', 'Home switch armed');
     const hiddenMonitoring = await wait(s => count(s,'sequence_id') > count(monitoring,'sequence_id'), 'PSD while Home is open');
     assert.equal(hiddenMonitoring.run_id, monitoring.run_id);
     await measure('PSD only');
@@ -269,7 +275,9 @@ histogram_update_hz=12
       assert.equal(count(stillReceiving,sequence), count(receiverOnly,sequence));
     }
     await measure('GNSS only');
-    assert.equal((await lifecycle('modules/receiver/off')).state, 'stopped');
+    await page.locator('#rxStop').click();
+    const stopped = await wait(s => s.state === 'stopped' && !s.receiver_requested && !s.monitor_requested, 'shared RX stop');
+    assert(!stopped.receiver_active);
 
     const recording = await lifecycle('recording/start');
     noGnss(recording);
@@ -312,7 +320,7 @@ histogram_update_hz=12
       assert(await page.locator('#recordStart').isDisabled());
       await navigate('setup');
       assert(await page.locator('#start').isDisabled());
-      await page.locator('#showRxSettings').click();
+      await page.locator('#quickRxSettings').click();
       assert(await page.locator('[name="frontend.type"]').isEnabled(), 'Unsupported saved source can be changed');
     }
     assert.deepEqual(errors, []);

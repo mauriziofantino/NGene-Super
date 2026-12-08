@@ -156,13 +156,16 @@ histogram_update_hz=20
         assert.equal(await page.locator(`#${id}`).getAttribute('data-workspace-view'), other, `${other} workspace identity`);
       }
       const nav = page.locator(`[data-view="${key}"]`).first();
-      assert(await nav.isVisible(), `${key} navigation remains available`);
+      assert(key === 'source' || await nav.isVisible(), `${key} navigation remains available`);
       assert.equal(await nav.getAttribute('aria-current'), 'page', `${key} navigation has accessible current state`);
     };
     const select = async key => {
       const button = page.locator(`[data-view="${key}"]`).first();
       if (!await button.isVisible()) {
-        await page.locator(['tracking','navigation','pvt'].includes(key) ? '#showConfiguration' : '[data-view="journey"]').first().click();
+        if (key === 'source') {
+          if (!await page.locator('#quickRxSettings').isVisible()) await page.locator('[data-view="journey"]').click();
+          await page.locator('#quickRxSettings').click();
+        } else await page.locator('#showConfiguration').click();
       }
       await button.click();
       await shown(key);

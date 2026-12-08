@@ -349,8 +349,22 @@ const settingsTopics = {
   recording: ['Capture to disk', 'Choose a name, receiver-side folder and pre/post capture point.', 'Before start'],
   profile: ['Profile tools', 'Import, export, validate or inspect the complete receiver profile.', 'INI profile']
 };
+let rxStartModule = 'monitoring';
 const sharedTopics = new Set(['source', 'rxAdvanced', 'recording', 'profile']);
+function openQuickRx(open) {
+  const panel = $('quickRxPanel');
+  if (panel.hidden === !open) return;
+  panel.hidden = !open;
+  $('quickRxSettings').setAttribute('aria-expanded', String(open));
+  selectSettings(open || activeWorkspaceView === 'source' ? 'source' : 'receiver');
+  if (open) $('closeQuickRx').focus();
+}
 function openProfileSettings(topic) {
+  if (!$('quickRxPanel').hidden && sharedTopics.has(topic)) {
+    selectSettings(topic);
+    return;
+  }
+  openQuickRx(false);
   selectSettings(topic);
   showView(sharedTopics.has(topic) ? 'source' : 'setup');
 }
@@ -360,7 +374,7 @@ function selectSettings(topic) {
   if (!Object.hasOwn(settingsTopics, topic)) return;
   selectedSettings = topic;
   const shared = sharedTopics.has(topic);
-  const host = $(shared ? 'sourceView' : 'configurationView');
+  const host = $(shared ? ($('quickRxPanel').hidden ? 'sourceView' : 'quickRxForm') : 'configurationView');
   const shell = $('configurationShell');
   if (shell.parentNode !== host) host.append(shell);
   $('configurationTitle').textContent = shared ? 'Shared RX settings' : 'Receiver configuration';
@@ -368,6 +382,7 @@ function selectSettings(topic) {
     ? 'One input for Signal Monitoring, GNSS Receiver and recording. Apply changes while shared RX is idle.'
     : 'Configure GNSS signals and processing while shared RX is idle.';
   $('receiverModuleControls').hidden = shared;
+  $('applyAndStart').hidden = !shared;
   for (const button of document.querySelectorAll('[data-settings]')) {
     const active = button.dataset.settings === topic;
     button.hidden = sharedTopics.has(button.dataset.settings) !== shared;
@@ -507,6 +522,7 @@ function controls() {
   $('cancelCalibration').disabled = !connected() || !calibrationBusy || calibrationStopRequested;
   $('cancelCalibration').textContent = calibrationStopRequested ? 'Stopping…' : 'Stop calibration';
   $('apply').disabled = !ready || referenceSettingsOnly();
+  $('applyAndStart').disabled = !ready;
   if (capabilities && !capabilities.hackrf) $('hackrfPreset').disabled = true;
   $('rtlPreset').disabled = !ready || !capabilities?.rtlsdr;
   $('bladePreset').disabled = !ready || !capabilities?.bladerf;
@@ -539,11 +555,7 @@ let lastAppliedMonitorMask;
 function selectedAnalyses() {
   return analysisChoices.reduce((mask, id, index) => mask | ($(id).checked ? 1 << index : 0), 0);
 }
-function monitorCanStart() {
-  const mask = selectedAnalyses();
-  return Boolean(mask & 1 && diagnosticEnabled('spectrum_enabled') ||
-                 mask & 2 && diagnosticEnabled('histogram_enabled') || mask & 4);
-}
+const monitorCanStart = () => selectedAnalyses() !== 0;
 function updateModuleControls(ready, running, pending) {
   const online = connected() && status;
   const startable = online && !pending && !calibrationBusy &&
@@ -551,6 +563,14 @@ function updateModuleControls(ready, running, pending) {
   const state = status?.state;
   const receiverLive = running && status?.receiver_active;
   const monitorLive = running && status?.monitor_requested && Boolean(status.monitor_active_mask);
+  const targetLabel = rxStartModule === 'receiver' ? 'receiver' : 'monitoring';
+  const startLabel = (dirty && !running ? 'Apply & start ' : 'Start ') + targetLabel;
+  if ($('rxStart').textContent !== startLabel) $('rxStart').textContent = startLabel;
+  $('applyAndStart').textContent = 'Apply & start ' + targetLabel;
+  $('rxStart').disabled = !online || pending || calibrationBusy || (!running && !ready) ||
+    (rxStartModule === 'receiver' ? receiverLive : monitorLive || !monitorCanStart());
+  $('rxStop').disabled = !online || httpBusy ||
+    !(state === 'starting' || running && !pending && status.recording_state !== 'stopping');
   const operationalLabel = (requested, active) => {
     if (!online) return 'Disconnected';
     if (state === 'stopping' && (pending || active)) return 'Stopping';
@@ -578,7 +598,9 @@ function updateModuleControls(ready, running, pending) {
       if (button.getAttribute('role') === 'switch') {
         button.setAttribute('aria-checked', String(Boolean(requested)));
       }
-      const label = turnOff ? 'Deactivate' : 'Activate';
+      const label = button.getAttribute('role') === 'switch'
+        ? (turnOff ? 'Deactivate' : 'Activate')
+        : (turnOff ? 'Stop monitoring' : 'Start monitoring');
       if (button.textContent !== label) button.textContent = label;
     }
     for (const button of document.querySelectorAll('[data-module-resume="' + module + '"]')) {
@@ -590,7 +612,7 @@ function updateModuleControls(ready, running, pending) {
       $('stop').disabled = !canDeactivate;
     } else {
       $('monitorSelectionState').textContent = monitorLive
-        ? 'Selection applied to the live input.' : 'Selection takes effect when monitoring is active.';
+        ? 'Selection applied to the live input.' : monitorCanStart() ? 'Selection takes effect when monitoring is active.' : 'Select at least one analysis to start.';
       $('monitorDataState').textContent = monitorLive && !paused ? 'Live signal analysis'
         : monitorLive || analysisSnapshot ? 'Plots frozen · last observation' : label;
       for (const id of analysisChoices) $(id).disabled = pending || ['starting', 'stopping'].includes(state);
@@ -622,6 +644,7 @@ async function applyConfig(validateOnly = false) {
     if (!validateOnly) { revision = result.revision; analysisConfigRevision=revision; analysisConfig=null; savedValues = parseIni(result.ini); values = {...savedValues}; clearProfileErrors(); buildForm(); if (!analysisDirty) buildAnalysisForm(); dirtyState(false); selectSettings(selectedSettings); syncPlotVisibility(); }
     const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `Profile r${revision} saved on the receiver. Recording folder applied.`;
     profileRequestNotice = {message,error:false}; profileSummary(); notice(message); log(validateOnly ? 'Configuration validated.' : `Configuration r${revision} saved.`);
+    return true;
   } catch (error) { profileRequestNotice = {message:error.message,error:true}; profileSummary(); notice(error.message, true); log(error.message, true); }
   finally { httpBusy = false; controls(); }
 }
@@ -892,7 +915,8 @@ let previousPlotSelection=plotSelection();
 const plotWork={spectrum:0,waterfall:0,waterfall3D:0};
 let waterfall3DRender={mode:'3d',style:'mesh',rows:0,columns:0};
 function diagnosticVisibility(){return document.hidden||activeWorkspaceView!=='rf'?0:(anyPlotEnabled()?1:0)|($('showHistogram').checked?2:0)|(hasWavelet()?4:0);}
-function diagnosticEnabled(name){const value=analysisConfig?.[name]??savedValues[analysisProfileKey(name)];return value!==false&&value!=='false';}
+const usesWorkspaceLanes = () => !status || status.modular || status.run_id === '0';
+function diagnosticEnabled(name){if(usesWorkspaceLanes())return true;const value=analysisConfig?.[name]??savedValues[analysisProfileKey(name)];return value!==false&&value!=='false';}
 function plotEnabled(id){return diagnosticEnabled('spectrum_enabled')&&plotToggle(id).checked;}
 function syncPlotVisibility(){
   const computation=diagnosticEnabled('spectrum_enabled');
@@ -1031,6 +1055,9 @@ function renderAnalysis(a,configRevision=null){
   if(configRevision!==null)analysisConfigRevision=configRevision;
   analysisConfig=a.config;
   syncPlotVisibility();
+  for (const id of ['analysis_spectrum_enabled', 'analysis_histogram_enabled']) {
+    $(id)?.closest('.field')?.classList.toggle('hidden', usesWorkspaceLanes());
+  }
   if(paused || status?.modular && (!status.monitor_requested || status.state !== 'running'))return;
   acceptWavelet(a.wavelet,a.revision);
   const mask=diagnosticMask();
@@ -1267,20 +1294,55 @@ $('waterfallRows').addEventListener('change',()=>{waterfallHistory.length=Math.m
 for(const id of ['dbMin','dbMax','colourMin','colourMax','waterfallRate','histScale','histMax'])$(id).addEventListener('change',()=>{if(['dbMin','dbMax','colourMin','colourMax'].includes(id))displayRangeTouched=true;drawAnalysis();});
 $('configForm').addEventListener('submit', event => event.preventDefault());
 $('apply').addEventListener('click', () => applyConfig()); $('validate').addEventListener('click', () => applyConfig(true));
-$('start').addEventListener('click', () => command('modules/receiver/on'));
+async function startRx(module) {
+  if (httpBusy || pendingCommand || !status) return;
+  if (module === 'monitoring' && !monitorCanStart()) {
+    notice('Select an analysis under Analyses to run.', true);
+    return;
+  }
+  if (status.state !== 'running') {
+    if (dirty && !await applyConfig()) return;
+    if (!sourceConfigured()) {
+      openQuickRx(true);
+      notice(sourceUnavailable() || 'Choose a recorded I/Q file or SDR in RX settings, then apply and start.', true);
+      return;
+    }
+  }
+  if (module === 'monitoring') showSelectedAnalyses(selectedAnalyses());
+  const route = module === 'receiver' ? 'modules/receiver/on' : 'modules/monitoring/' + selectedAnalyses();
+  if (await command(route)) {
+    openQuickRx(false);
+    if (module === 'monitoring' && activeWorkspaceView !== 'rf') showView('rf');
+  }
+}
+$('quickRxSettings').addEventListener('click', () => openQuickRx($('quickRxPanel').hidden));
+$('closeQuickRx').addEventListener('click', () => { openQuickRx(false); $('quickRxSettings').focus(); });
+$('rxStart').addEventListener('click', () => startRx(rxStartModule));
+$('applyAndStart').addEventListener('click', () => startRx(rxStartModule));
+$('rxStop').addEventListener('click', () => command('receiver/stop'));
+$('start').addEventListener('click', () => startRx('receiver'));
 $('stop').addEventListener('click', () => command('modules/receiver/off'));
 document.addEventListener('click', event => {
   const resume = event.target.closest('[data-module-resume]')?.dataset.moduleResume;
   const module = resume || event.target.closest('[data-module-action]')?.dataset.moduleAction;
   if (module === 'receiver') {
-    command(!resume && status.receiver_requested ? 'modules/receiver/off' : 'modules/receiver/on');
+    if (!resume && status.receiver_requested) command('modules/receiver/off');
+    else startRx('receiver');
   }
   if (module === 'monitoring') {
-    command(!resume && status.monitor_requested ? 'modules/monitoring/off' :
-      'modules/monitoring/' + selectedAnalyses());
+    if (!resume && status.monitor_requested) command('modules/monitoring/off');
+    else startRx('monitoring');
   }
 });
-for (const id of analysisChoices) $(id).addEventListener('change', () => {
+function showSelectedAnalyses(mask) {
+  if ((mask & 1) && !anyPlotEnabled()) $('showSpectrum').checked = true;
+  if (mask & 2) $('showHistogram').checked = true;
+  if ((mask & 4) && !hasWavelet()) $('showScalogram').click();
+  syncHistogramVisibility();
+  syncPlotVisibility();
+}
+for (const [index, id] of analysisChoices.entries()) $(id).addEventListener('change', () => {
+  if ($(id).checked) showSelectedAnalyses(1 << index);
   if (status?.monitor_requested && status.state === 'running') {
     command(`modules/monitoring/${selectedAnalyses()}`).then(applied => {
       if (!applied) analysisChoices.forEach((choice, index) => {
@@ -1461,11 +1523,14 @@ receiverWorkspace = createReceiverWorkspace({
   },
   onViewChange(view) {
     activeWorkspaceView = view;
-    $('rxSession').hidden = view === 'generator';
+    openQuickRx(false);
+    if (['setup', 'tracking', 'navigation', 'osnma', 'pvt'].includes(view)) rxStartModule = 'receiver';
+    else if (['rf', 'journey'].includes(view)) rxStartModule = 'monitoring';
     if (view === 'source' && !sharedTopics.has(selectedSettings)) selectSettings('source');
     if (view === 'setup' && sharedTopics.has(selectedSettings)) selectSettings('receiver');
     requestStatus();
     if (view === 'rf') requestAnimationFrame(drawAnalysis);
+    if (receiverWorkspace) controls();
   },
   onOpenSettings(topic) {
     if (topic === 'analysis' || topic === 'display') {

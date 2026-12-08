@@ -93,6 +93,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert(await page.locator('#analysisForm').evaluate(form => form.noValidate), 'Analysis validation must not use transient native popups');
     await page.locator('#showObservation').click();
     await page.locator('#refresh').selectOption('33');
+    await page.locator('#quickRxSettings').click();
     await page.locator('#showRxSettings').click();
     await page.locator('#rtlPreset').click();
     const rate = field('frontend.sample_rate_hz');

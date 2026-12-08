@@ -530,3 +530,6 @@ td a{color:#80dce4}
 .source-unavailable { color: #ffb1b1; margin: 0 0 .65rem; }
 #journeyView .metrics { margin-top: 1rem; }
 [hidden] { display: none !important; }
+
+.quick-rx-panel { margin: 0 0 1.25rem; }
+.quick-rx-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin-bottom: .5rem; }

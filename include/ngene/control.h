@@ -40,7 +40,7 @@ typedef struct {
     /** Requested monitoring state and selected analysis lanes. */
     int monitorRequested;
     unsigned monitorMask;
-    /** Acknowledged lanes with an enabled analysis configuration. */
+    /** Acknowledged workspace analysis lanes. */
     unsigned monitorActiveMask;
     /** Receiver activation failed while the source remained usable. */
     int receiverError;

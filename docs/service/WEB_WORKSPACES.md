@@ -4,7 +4,7 @@
 
 The top bar links to Home and the three workspaces. GNSS detail navigation appears within the Receiver workspace. Home shows the module cards and four common stream counters. A compact set of RX counters remains visible in the shared RX bar.
 
-RX settings open a dedicated workspace directly from that bar. The single INI form and draft are shared with GNSS configuration. Source, replay, session limits, buffers, recording and profile tools are available from the shared RX workspace. GNSS tabs cover signals, acquisition, tracking and navigation. The TX configuration area is reserved for Signal Generator and displays its availability.
+RX settings expand in the current workspace, with a full-page option for longer edits. The shared bar starts the current processing workspace, can apply an edited profile and start in one action, and stops RX and its consumers with Stop RX. The single INI form and draft are shared with GNSS configuration. Source, replay, session limits, buffers, recording and profile tools are available from the shared RX workspace. GNSS tabs cover signals, acquisition, tracking and navigation. The TX configuration area is reserved for Signal Generator and displays its availability.
 
 Signal Monitoring reuses the spectrum/PSD, two waterfalls, two Morlet scalograms, I/Q histograms and amplitude statistics. Choose producers with **Analyses to run**. **Analysis settings** changes the numerical settings. **Display settings**, the plot switches and **Pause plots** control browser presentation. The spectrum and two waterfalls share one PSD calculation. The two scalograms share one wavelet result. Waterfall history and rendering are browser-side and advance while the RF views request snapshots. Histogram statistics and Morlet transforms are independent of PSD.
 
@@ -44,7 +44,7 @@ The manager and receiver owner acknowledge operations separately from UI navigat
 | --- | --- |
 | Activate GNSS | Start or join the shared stream. Create the existing acquisition instances, tracking banks and two-wave channel scheduler. |
 | Deactivate GNSS | Retire the channel dispatcher between input reads, join its dependent work and clear live GNSS snapshots. Preserve input and sample time for other consumers. A new activation creates fresh channels for acquisition and tracking. |
-| Activate Monitoring | Apply the selected PSD, histogram and wavelet lanes independently of status/plot subscriptions. Start the source if needed. |
+| Activate Monitoring | Apply the selected PSD, histogram and wavelet lanes independently of status/plot subscriptions. The legacy INI enable flags apply to legacy session startup. Start the source if needed. |
 | Remove a Monitoring lane | Stop submitting bursts, invalidate partial and pending work, cancel and retire in-flight work before acknowledging. Plot/network subscriptions control presentation and array delivery. |
 | Start or stop recording | Open the source on demand, attach/detach the existing recorder, and drain its queue on stop. GNSS and Monitoring are optional. |
 | Release the last consumer | Stop the source and join the workers. The idle controller sleeps on a condition variable. |

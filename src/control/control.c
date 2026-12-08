@@ -752,25 +752,21 @@ static TNgAnalysisConfig MonitoringConfig(const TNgConfig *config, int modular)
 {
     TNgAnalysisConfig analysisConfig = config->analysis;
     if (modular) {
+        /* Explicit workspace lane selection owns enablement. The INI flags still
+         * control the legacy session and its per-client interest.
+         */
+        analysisConfig.spectrumEnabled = 1;
+        analysisConfig.histogramEnabled = 1;
         analysisConfig.spectrumPre = 0;
         analysisConfig.histogramPre = 0;
     }
     return analysisConfig;
 }
 
-/** Select the intersection of operational lanes and profile-enabled producers. */
-static unsigned MonitorLanes(const TNgControl *c)
-{
-    const TNgAnalysisConfig *config = &c->config.analysis;
-    const unsigned enabled =
-        (config->spectrumEnabled ? 1u : 0u) | (config->histogramEnabled ? 2u : 0u) | 4u;
-    return c->status.monitorMask & enabled;
-}
-
 /** Apply monitoring work and acknowledge only after removed work completes. */
 static void ApplyMonitorLanes(TNgControl *c)
 {
-    const unsigned lanes = MonitorLanes(c);
+    const unsigned lanes = c->status.monitorMask;
     NgAnalysisSetLanes(c->analysis, lanes);
     NgAtomicSet(&c->monitorTap, lanes != 0 ? NG_MONITOR_COMMON : NG_MONITOR_DORMANT);
     c->status.monitorActiveMask = lanes;
@@ -1046,6 +1042,17 @@ void NgControlDestroy(TNgControl *control)
     free(control);
 }
 
+/** Clear workspace requests on an explicit whole-session stop. */
+static void ClearModuleRequests(TNgControl *control)
+{
+    if (control->status.modular) {
+        control->status.receiverRequested = 0;
+        control->status.monitorRequested = 0;
+        control->status.monitorMask = 0;
+        control->status.receiverError = 0;
+    }
+}
+
 /**
  * @brief Queue one asynchronous lifecycle command.
  *
@@ -1070,6 +1077,7 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
     NgMutexLock(&control->mutex);
     if (command == NG_CMD_STOP && control->status.state == NG_STARTING &&
         revision == control->status.revision) {
+        ClearModuleRequests(control);
         NgAtomicSet(&control->stop, 1);
         *commandId = ++control->status.commandId;
         if (control->pending == NG_CMD_START) {
@@ -1091,13 +1099,6 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
         int running = control->status.state == NG_RUNNING;
         int monitor = command >= NG_CMD_MONITOR_MASK_0 && command <= NG_CMD_MONITOR_MASK_7;
         unsigned mask = monitor ? (unsigned)(command - NG_CMD_MONITOR_MASK_0) : 0;
-        const TNgAnalysisConfig *analysisConfig = &control->config.analysis;
-        if (monitor && mask != 0 && (mask & 4u) == 0 &&
-            ((mask & 1u) == 0 || !analysisConfig->spectrumEnabled) &&
-            ((mask & 2u) == 0 || !analysisConfig->histogramEnabled)) {
-            NgMutexUnlock(&control->mutex);
-            return NgFail(error, "Enable a selected analysis in Analysis settings first");
-        }
         int start = stopped && (command == NG_CMD_START || command == NG_CMD_RECEIVER_ON ||
                                 command == NG_CMD_RECORD_START || (monitor && mask != 0));
         if (start && control->config.frontend == NG_FRONTEND_FILE &&
@@ -1145,6 +1146,7 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
             valid = 1;
         } else if (command == NG_CMD_STOP && control->status.state == NG_RUNNING &&
                    control->status.recordingState != NG_REC_STOPPING) {
+            ClearModuleRequests(control);
             control->status.state = NG_STOPPING;
             valid = 1;
         } else if (command == NG_CMD_RECORD_START && control->status.state == NG_RUNNING &&

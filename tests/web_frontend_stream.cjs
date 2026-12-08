@@ -18,7 +18,8 @@ async function until(fn,label){for(let n=0;n<200;n++){const v=await fn();if(v)re
   browser=await chromium.launch({headless:true,...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{}),args:['--no-sandbox']});
   const page=await browser.newPage({viewport:{width:1440,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base);await until(async()=>await page.locator('#connection').textContent()==='Connected','connected');
-  await page.locator('#showRxSettings').click();
+  await page.locator('#quickRxSettings').click();
+    await page.locator('#showRxSettings').click();
   await page.locator('#sigePreset').click();
   assert.equal(await page.locator('[name^="conditioning."]').count(),0,'Retired DC controls');
   assert.equal(await page.locator('[name="frontend.stream_format"]').count(),0,'Native precision is automatic');
