@@ -29,6 +29,7 @@
  */
 #include "tracking/egnos.h"
 #include "dsp/egnos_code.h"
+#include "dsp/sample_backend.h"
 #include "ngene/beidou_observation.h"
 #include "ngene/dsp/gps_ca.h"
 #include "ngene/dsp/gps_l1c.h"
@@ -565,7 +566,19 @@ static void L1cTaps(TNgTracking *tracking, size_t count)
     const unsigned prompt = tracking->config.tapCount / 2;
     const unsigned first = tracking->observeIntegration ? 0 : prompt - 1;
     const unsigned last = tracking->observeIntegration ? tracking->config.tapCount : prompt + 2;
+#if NG_SSE2
+    __m128d pilot[NG_TRACKING_MAX_TAPS];
+    for (unsigned tap = first; tap < last; ++tap) {
+        pilot[tap] = _mm_setzero_pd();
+    }
+#elif NG_NEON
+    float64x2_t pilot[NG_TRACKING_MAX_TAPS];
+    for (unsigned tap = first; tap < last; ++tap) {
+        pilot[tap] = vdupq_n_f64(0);
+    }
+#else
     double pilotI[NG_TRACKING_MAX_TAPS] = {0}, pilotQ[NG_TRACKING_MAX_TAPS] = {0};
+#endif
     double dataI = 0, dataQ = 0;
     for (size_t sample = 0; sample < count; ++sample) {
         int index = (int)(base + (double)sample * step);
@@ -577,6 +590,12 @@ static void L1cTaps(TNgTracking *tracking, size_t count)
             tracking->prefix[2 * sample + 3] - tracking->prefix[2 * sample + 1];
         dataI += inPhase * tracking->l1cData[index];
         dataQ += quadrature * tracking->l1cData[index];
+#if NG_SSE2
+        const __m128d mixed = _mm_set_pd(quadrature, inPhase);
+#elif NG_NEON
+        const float64x2_t mixed = vsubq_f64(vld1q_f64(tracking->prefix + 2 * sample + 2),
+                                            vld1q_f64(tracking->prefix + 2 * sample));
+#endif
         for (unsigned tap = first; tap < last; ++tap) {
             int shifted = index + 2 * ((int)tap - (int)prompt);
             if (shifted < 0) {
@@ -585,15 +604,29 @@ static void L1cTaps(TNgTracking *tracking, size_t count)
                 shifted -= period;
             }
             const double sign = tracking->l1cPilot[shifted];
+#if NG_SSE2
+            pilot[tap] = _mm_add_pd(pilot[tap], _mm_mul_pd(mixed, _mm_set1_pd(sign)));
+#elif NG_NEON
+            pilot[tap] = vaddq_f64(pilot[tap], vmulq_n_f64(mixed, sign));
+#else
             pilotI[tap] += inPhase * sign;
             pilotQ[tap] += quadrature * sign;
+#endif
         }
     }
     tracking->l1cDataI += dataI;
     tracking->l1cDataQ += dataQ;
     for (unsigned tap = first; tap < last; ++tap) {
+#if NG_SSE2
+        tracking->sumI[tap] += _mm_cvtsd_f64(pilot[tap]);
+        tracking->sumQ[tap] += _mm_cvtsd_f64(_mm_unpackhi_pd(pilot[tap], pilot[tap]));
+#elif NG_NEON
+        tracking->sumI[tap] += vgetq_lane_f64(pilot[tap], 0);
+        tracking->sumQ[tap] += vgetq_lane_f64(pilot[tap], 1);
+#else
         tracking->sumI[tap] += pilotI[tap];
         tracking->sumQ[tap] += pilotQ[tap];
+#endif
     }
 }
 
@@ -878,13 +911,8 @@ static void MixTrackingChunk(TNgTracking *tracking, const TNgIqView *window, siz
     } else {
         NgSearchCarrier(tracking->carrier, count, tracking->stream.sampleRateHz,
                         tracking->carrierHz, tracking->carrierPhase, squareCarrier);
-        for (size_t sampleIndex = 0; sampleIndex < count; ++sampleIndex) {
-            tracking->values[sampleIndex].i =
-                (float)NgIqComponent(window, position + sampleIndex, 0);
-            tracking->values[sampleIndex].q =
-                (float)(NgIqComponent(window, position + sampleIndex, 1) *
-                        (tracking->stream.spectrumInverted ? -1 : 1));
-        }
+        NgSearchLoadNative(tracking->values, window, position, count,
+                           tracking->stream.spectrumInverted);
         NgSearchMix(tracking->values, tracking->carrier, count);
         NgSearchPrefix(tracking->prefix, tracking->values, count);
     }

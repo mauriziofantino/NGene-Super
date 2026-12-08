@@ -28,7 +28,7 @@ int main(int argc, char **argv)
     TNgChannel jobs[32] = {0};
     TNgChannelDispatch *dispatch = NULL;
     unsigned workers = argc > 5 ? (unsigned)strtoul(argv[5], NULL, 10) : 1;
-    TNgIq8 *samples;
+    unsigned char *samples;
     TNgIqView view = {0};
     unsigned channel, window;
     unsigned count = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 10) : 8;
@@ -40,28 +40,35 @@ int main(int argc, char **argv)
     config.tapCount = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 9;
     config.squareCarrier = argc > 6 ? atoi(argv[6]) : 0;
     config.xorCorrelation = argc > 7 ? atoi(argv[7]) : 0;
+    config.mixerBits = argc > 11 ? (unsigned)strtoul(argv[11], NULL, 10) : 0;
     if (!count || count > 32 || !windows || stream.sampleRateHz < 2048000 ||
         NgTrackingValidate(&config, &error) != NG_OK) {
         return 1;
     }
+    view.format = argc > 10 && atoi(argv[10]) != 0 ? NG_FORMAT_CI16 : NG_FORMAT_CI8;
     view.meta.count = stream.sampleRateHz / 1000;
-    samples = calloc(view.meta.count, sizeof(*samples));
+    samples = calloc(view.meta.count, NgSampleBytes(view.format));
     if (!samples) {
         return 1;
     }
     for (n = 0; n < view.meta.count; ++n) {
-        samples[n].i = (int8_t)((n * 31u) % 127u);
-        samples[n].q = (int8_t)(-((int)(n * 17u % 127u)));
+        const int scale = view.format == NG_FORMAT_CI16 ? 128 : 1;
+        NgIqStore(samples, view.format, n, 0, (int)((n * 31u) % 127u) * scale);
+        NgIqStore(samples, view.format, n, 1, -(int)((n * 17u) % 127u) * scale);
     }
-    view.samples = samples;
+    view.samples = (const TNgIq8 *)samples;
     for (channel = 0; channel < count; ++channel) {
         TNgAcquisitionResult seed = {0};
         seed.confirmed = 1;
         seed.prn = channel + 1;
         seed.dopplerHz = 350;
+        if (argc > 9 && atoi(argv[9]) != 0) {
+            seed.gpsSignal = NG_GPS_L1C_PILOT;
+        }
         seed.codePhaseChips = 173.25;
-        if (NgTrackingCreate(&config, &stream, channel % 2 + 1, &channels[channel], &error) !=
-                NG_OK ||
+        if (NgTrackingCreate(&config, &stream,
+                             seed.gpsSignal == NG_GPS_L1C_PILOT ? 1 : channel % 2 + 1,
+                             &channels[channel], &error) != NG_OK ||
             NgTrackingSeed(channels[channel], &seed, &error) != NG_OK) {
             return 1;
         }
@@ -91,8 +98,16 @@ int main(int argc, char **argv)
         TNgTrackingSnapshot snapshot;
         unsigned tap;
         NgTrackingRead(channels[channel], &snapshot);
+        if (argc > 12 && atoi(argv[12]) != 0) {
+            printf("channel=%u active=%d end=%llu doppler=%.17g code_rate=%.17g cn0=%.17g\n",
+                   channel, snapshot.active, (unsigned long long)snapshot.endSample,
+                   snapshot.dopplerHz, snapshot.codeRateHz, snapshot.cn0DbHz);
+        }
         for (tap = 0; tap < config.tapCount; ++tap) {
             checksum += snapshot.i[tap] + snapshot.q[tap];
+            if (argc > 12 && atoi(argv[12]) != 0) {
+                printf("tap=%u i=%.17g q=%.17g\n", tap, snapshot.i[tap], snapshot.q[tap]);
+            }
         }
         NgTrackingDestroy(channels[channel]);
     }

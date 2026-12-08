@@ -59,6 +59,27 @@ void NgSearchCode(float *output, size_t count, const int8_t *chips, double rateH
                   double codeRateHz, double phaseChips);
 /** In-place complex product with carrier; uses architecture SIMD when available. */
 void NgSearchMix(TNgComplex *values, const TNgComplex *carrier, size_t count);
+/** Multiply each bin by the conjugate of the corresponding spectrum bin.
+ * @param values Caller-owned writable array of count complex bins.
+ * @param spectrum Read-only disjoint array of count complex bins.
+ * @param count Number of bins.
+ */
+void NgSearchMultiplyConjugate(TNgComplex *values, const TNgComplex *spectrum, size_t count);
+/** Add the squared magnitude of each complex bin in double precision.
+ * @param power Caller-owned initialized power array of count bins.
+ * @param values Disjoint read-only complex array of count bins.
+ * @param count Number of bins.
+ */
+void NgSearchAccumulatePower(double *power, const TNgComplex *values, size_t count);
+/** Read a validated native IQ slice in ADC units.
+ * @param output Disjoint caller-owned storage for count complex pairs.
+ * @param input Borrowed native view valid throughout the call.
+ * @param first First pair index in the view.
+ * @param count Number of pairs in the validated slice.
+ * @param inverted Negate Q before the exact conversion to float.
+ */
+void NgSearchLoadNative(TNgComplex *output, const TNgIqView *input, size_t first, size_t count,
+                        int inverted);
 /** Complex prompt correlation. xorSigns selects exact IEEE sign-bit XOR with +/-1 code;
  * zero selects SIMD multiplication. Both preserve input amplitude. No sign quantization.
  * Returns double accumulators to preserve coherent-sum precision. */

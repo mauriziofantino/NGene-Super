@@ -506,7 +506,6 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
                    const TNgIqView *window, TNgChannelState *next, TNgError *error)
 {
     TNgAcquisition *acquisition = context;
-    size_t sampleIndex;
     size_t take;
     (void)id;
     (void)error;
@@ -539,12 +538,7 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
         if (take > window->meta.count) {
             take = window->meta.count;
         }
-        for (sampleIndex = 0; sampleIndex < take; ++sampleIndex) {
-            acquisition->storage[acquisition->filled + sampleIndex].i =
-                (float)NgIqComponent(window, sampleIndex, 0);
-            acquisition->storage[acquisition->filled + sampleIndex].q =
-                (float)NgIqComponent(window, sampleIndex, 1);
-        }
+        NgSearchLoadNative(acquisition->storage + acquisition->filled, window, 0, take, 0);
         acquisition->filled += take;
         if (acquisition->filled == acquisition->capacity) {
             acquisition->capture.count = acquisition->capacity;

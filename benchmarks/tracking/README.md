@@ -18,3 +18,11 @@ infer acquisition sensitivity, USB performance or position accuracy from this pr
 Measurements and limits are recorded in `docs/service/TRACKING.md`. Restore
 `-DNGENE_TRACKING_BENCHMARK=OFF` for the normal build. The executable is never
 installed or added to the default production build without this explicit option.
+
+The optional ninth argument selects GPS L1C for all channels, the tenth selects
+CI16, and the eleventh sets the CI8 mixer width in bits. Use zero for the
+existing defaults. A nonzero twelfth argument emits the final tracking values
+at full decimal precision. The profiling script in
+`development/profiling/compare-simd-evo.ps1` accepts separate baseline and
+candidate builds. Use `-CorrectnessOnly` to compare outputs without recording
+performance measurements. Build the same benchmark harness on both revisions.

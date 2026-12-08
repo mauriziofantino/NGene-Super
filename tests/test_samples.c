@@ -1,5 +1,6 @@
 /** @file test_samples.c @brief Signed sample math, continuous DC and benchmark. */
 #include "ngene/dsp/sample_ops.h"
+#include "ngene/dsp/search.h"
 #include "fixtures.h"
 #include "ngene/conditioning.h"
 #include "ngene/frontend.h"
@@ -15,6 +16,55 @@
             exit(1);                                                                               \
         }                                                                                          \
     } while (0)
+
+/** Check rails, offset slices and SIMD tails against independent scalar expressions. */
+static void SearchSampleContract(void)
+{
+    const TNgSampleFormat formats[] = {0, NG_FORMAT_CI8, NG_FORMAT_CU8, NG_FORMAT_CI16,
+                                       NG_FORMAT_SC16_Q11};
+    const int rail[] = {128, 128, 128, 32768, 2048};
+    unsigned char native[64];
+    TNgComplex values[9], spectrum[9], expected[9];
+    double power[9], expectedPower[9], prefix[20], expectedPrefix[20];
+    for (size_t format = 0; format < sizeof(formats) / sizeof(formats[0]); ++format) {
+        TNgIqView view = {0};
+        view.samples = (const TNgIq8 *)(native + 1);
+        view.format = formats[format];
+        view.meta.count = 10;
+        for (size_t pair = 0; pair < view.meta.count; ++pair) {
+            NgIqStore(native + 1, view.format, pair, 0, pair % 2 ? rail[format] - 1 : 0);
+            NgIqStore(native + 1, view.format, pair, 1, pair % 2 ? -rail[format] : 0);
+        }
+        for (int inverted = 0; inverted <= 1; ++inverted) {
+            for (size_t count = 0; count <= 9; ++count) {
+                NgSearchLoadNative(values, &view, 1, count, inverted);
+                expectedPrefix[0] = expectedPrefix[1] = 0;
+                for (size_t pair = 0; pair < count; ++pair) {
+                    const float inPhase = (float)NgIqComponent(&view, pair + 1, 0);
+                    const float quadrature =
+                        (float)(NgIqComponent(&view, pair + 1, 1) * (inverted ? -1 : 1));
+                    CHECK(values[pair].i == inPhase && values[pair].q == quadrature);
+                    spectrum[pair].i = (float)pair * 0.125f - 0.25f;
+                    spectrum[pair].q = (float)pair * -0.5f + 0.25f;
+                    expected[pair].i = inPhase * spectrum[pair].i + quadrature * spectrum[pair].q;
+                    expected[pair].q = quadrature * spectrum[pair].i - inPhase * spectrum[pair].q;
+                    const double real = expected[pair].i, imag = expected[pair].q;
+                    power[pair] = 0.25;
+                    expectedPower[pair] = power[pair] + (real * real + imag * imag);
+                    expectedPrefix[2 * pair + 2] = expectedPrefix[2 * pair] + real;
+                    expectedPrefix[2 * pair + 3] = expectedPrefix[2 * pair + 1] + imag;
+                }
+                NgSearchMultiplyConjugate(values, spectrum, count);
+                CHECK(!memcmp(values, expected, count * sizeof(*values)));
+                NgSearchAccumulatePower(power, values, count);
+                CHECK(!memcmp(power, expectedPower, count * sizeof(*power)));
+                NgSearchPrefix(prefix, values, count);
+                CHECK(!memcmp(prefix, expectedPrefix, (2 * count + 2) * sizeof(*prefix)));
+            }
+        }
+    }
+}
+
 static TNgIq8 samples[262145];
 static volatile uint64_t benchmarkSink;
 static int16_t iq[32770];
@@ -193,6 +243,7 @@ int main(int argc, char **argv)
         NgFrontendDestroy(&f);
         CHECK(remove(c.replayPath) == 0);
     }
+    SearchSampleContract();
     if (argc > 1 && strcmp(argv[1], "--benchmark") == 0) {
         Benchmark();
     }

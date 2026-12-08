@@ -71,15 +71,18 @@ void NgSearchMixPrefixCi8Arithmetic(double *prefix, const TNgIq8 *input, size_t 
             __m128i rh = _mm_unpackhi_epi8(r, _mm_cmpgt_epi8(zero, r));
             __m128i il = _mm_unpacklo_epi8(im, _mm_cmpgt_epi8(zero, im));
             __m128i ih = _mm_unpackhi_epi8(im, _mm_cmpgt_epi8(zero, im));
-            int32_t sumR[8], sumQ8[8];
-            _mm_storeu_si128((__m128i *)(void *)sumR, _mm_madd_epi16(xl, rl));
-            _mm_storeu_si128((__m128i *)(void *)(sumR + 4), _mm_madd_epi16(xh, rh));
-            _mm_storeu_si128((__m128i *)(void *)sumQ8, _mm_madd_epi16(xl, il));
-            _mm_storeu_si128((__m128i *)(void *)(sumQ8 + 4), _mm_madd_epi16(xh, ih));
-            for (lane = 0; lane < 8; ++lane) {
-                real[lane] = (int16_t)sumR[lane];
-                imag[lane] = (int16_t)sumQ8[lane];
+            /* The largest product sum is 2 * 128 * 7, so packing is exact. */
+            __m128i mixedI = _mm_packs_epi32(_mm_madd_epi16(xl, rl), _mm_madd_epi16(xh, rh));
+            __m128i mixedQ = _mm_packs_epi32(_mm_madd_epi16(xl, il), _mm_madd_epi16(xh, ih));
+            if (mixerBits == 8) {
+                const __m128i half = _mm_set1_epi16(8);
+                mixedI = _mm_srai_epi16(
+                    _mm_add_epi16(mixedI, _mm_add_epi16(half, _mm_srai_epi16(mixedI, 15))), 4);
+                mixedQ = _mm_srai_epi16(
+                    _mm_add_epi16(mixedQ, _mm_add_epi16(half, _mm_srai_epi16(mixedQ, 15))), 4);
             }
+            _mm_storeu_si128((__m128i *)(void *)real, mixedI);
+            _mm_storeu_si128((__m128i *)(void *)imag, mixedQ);
         }
 #else
         {
@@ -89,18 +92,23 @@ void NgSearchMixPrefixCi8Arithmetic(double *prefix, const TNgIq8 *input, size_t 
                 x.val[0] = vshr_n_s8(x.val[0], 4);
                 x.val[1] = vshr_n_s8(x.val[1], 4);
             }
-            vst1q_s16(real, vmlal_s8(vmull_s8(x.val[0], coefficients.val[0]), x.val[1],
-                                     coefficients.val[1]));
-            vst1q_s16(imag,
-                      vmlal_s8(vmull_s8(x.val[0], imaginary.val[0]), x.val[1], imaginary.val[1]));
+            int16x8_t mixedI =
+                vmlal_s8(vmull_s8(x.val[0], coefficients.val[0]), x.val[1], coefficients.val[1]);
+            int16x8_t mixedQ =
+                vmlal_s8(vmull_s8(x.val[0], imaginary.val[0]), x.val[1], imaginary.val[1]);
+            if (mixerBits == 8) {
+                const int16x8_t half = vdupq_n_s16(8);
+                mixedI =
+                    vshrq_n_s16(vaddq_s16(mixedI, vaddq_s16(half, vshrq_n_s16(mixedI, 15))), 4);
+                mixedQ =
+                    vshrq_n_s16(vaddq_s16(mixedQ, vaddq_s16(half, vshrq_n_s16(mixedQ, 15))), 4);
+            }
+            vst1q_s16(real, mixedI);
+            vst1q_s16(imag, mixedQ);
         }
 #endif
         for (lane = 0; lane < 8; ++lane) {
             int r = real[lane], q = imag[lane];
-            if (mixerBits == 8) {
-                r = r < 0 ? -((-r + 8) / 16) : (r + 8) / 16;
-                q = q < 0 ? -((-q + 8) / 16) : (q + 8) / 16;
-            }
             sumI += (double)r * (mixerBits == 16 ? 1.0 / 7.0 : 16.0 / 7.0);
             sumQ += (double)q * (mixerBits == 16 ? 1.0 / 7.0 : 16.0 / 7.0);
             prefix[2 * (k + lane) + 2] = sumI;
@@ -1045,7 +1053,135 @@ void NgSearchMix(TNgComplex *values, const TNgComplex *carrier, size_t count)
     }
 }
 
-/** Widen products before reduction; XOR changes only the exact sign bit. */
+/** Load four native pairs at a time and negate Q after widening past the ADC rail. */
+void NgSearchLoadNative(TNgComplex *output, const TNgIqView *input, size_t first, size_t count,
+                        int inverted)
+{
+    size_t pair = 0;
+#if defined(NG_SEARCH_SSE) ||                                                                      \
+    (defined(NG_SEARCH_NEON) &&                                                                    \
+     (!defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
+    const size_t stride = NgSampleBytes(input->format);
+    const unsigned char *source = (const unsigned char *)input->samples + first * stride;
+    const int recenter = input->format == NG_FORMAT_CU8;
+#ifdef NG_SEARCH_SSE
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i sign = _mm_set_epi32(-!!inverted, 0, -!!inverted, 0);
+    for (; stride != 0 && count - pair >= 4; pair += 4) {
+        const unsigned char *bytes = source + pair * stride;
+        __m128i levels;
+        if (stride == 2) {
+            __m128i packed = _mm_loadl_epi64((const __m128i *)(const void *)bytes);
+            if (recenter) {
+                packed = _mm_xor_si128(packed, _mm_set1_epi8(-128));
+            }
+            levels = _mm_unpacklo_epi8(packed, _mm_cmpgt_epi8(zero, packed));
+        } else {
+            levels = _mm_loadu_si128((const __m128i *)(const void *)bytes);
+        }
+        const __m128i signs = _mm_cmpgt_epi16(zero, levels);
+        const __m128i low = _mm_unpacklo_epi16(levels, signs);
+        const __m128i high = _mm_unpackhi_epi16(levels, signs);
+        _mm_storeu_ps((float *)(output + pair),
+                      _mm_cvtepi32_ps(_mm_sub_epi32(_mm_xor_si128(low, sign), sign)));
+        _mm_storeu_ps((float *)(output + pair + 2),
+                      _mm_cvtepi32_ps(_mm_sub_epi32(_mm_xor_si128(high, sign), sign)));
+    }
+#else
+    const int32_t direction[4] = {1, inverted ? -1 : 1, 1, inverted ? -1 : 1};
+    const int32x4_t sign = vld1q_s32(direction);
+    for (; stride != 0 && count - pair >= 4; pair += 4) {
+        const unsigned char *bytes = source + pair * stride;
+        int16x8_t levels;
+        if (stride == 2) {
+            uint8x8_t packed = vld1_u8(bytes);
+            if (recenter) {
+                packed = veor_u8(packed, vdup_n_u8(128));
+            }
+            levels = vmovl_s8(vreinterpret_s8_u8(packed));
+        } else {
+            levels = vreinterpretq_s16_u8(vld1q_u8(bytes));
+        }
+        vst1q_f32((float *)(output + pair),
+                  vcvtq_f32_s32(vmulq_s32(vmovl_s16(vget_low_s16(levels)), sign)));
+        vst1q_f32((float *)(output + pair + 2),
+                  vcvtq_f32_s32(vmulq_s32(vmovl_s16(vget_high_s16(levels)), sign)));
+    }
+#endif
+#endif
+    for (; pair < count; ++pair) {
+        output[pair].i = (float)NgIqComponent(input, first + pair, 0);
+        output[pair].q = (float)(NgIqComponent(input, first + pair, 1) * (inverted ? -1 : 1));
+    }
+}
+
+/** Use independent bin lanes with the same component products as scalar PCPS. */
+void NgSearchMultiplyConjugate(TNgComplex *values, const TNgComplex *spectrum, size_t count)
+{
+    size_t bin = 0;
+#ifdef NG_SEARCH_SSE
+    const __m128 inPhase = _mm_castsi128_ps(_mm_set_epi32(0, -1, 0, -1));
+    for (; count - bin >= 2; bin += 2) {
+        const __m128 input = _mm_loadu_ps((const float *)(values + bin));
+        const __m128 code = _mm_loadu_ps((const float *)(spectrum + bin));
+        const __m128 direct =
+            _mm_mul_ps(input, _mm_shuffle_ps(code, code, _MM_SHUFFLE(2, 2, 0, 0)));
+        const __m128 cross = _mm_mul_ps(_mm_shuffle_ps(input, input, _MM_SHUFFLE(2, 3, 0, 1)),
+                                        _mm_shuffle_ps(code, code, _MM_SHUFFLE(3, 3, 1, 1)));
+        _mm_storeu_ps((float *)(values + bin),
+                      _mm_or_ps(_mm_and_ps(inPhase, _mm_add_ps(direct, cross)),
+                                _mm_andnot_ps(inPhase, _mm_sub_ps(direct, cross))));
+    }
+#elif defined(NG_SEARCH_NEON)
+    for (; count - bin >= 4; bin += 4) {
+        const float32x4x2_t input = vld2q_f32((const float *)(values + bin));
+        const float32x4x2_t code = vld2q_f32((const float *)(spectrum + bin));
+        float32x4x2_t result;
+        result.val[0] =
+            vaddq_f32(vmulq_f32(input.val[0], code.val[0]), vmulq_f32(input.val[1], code.val[1]));
+        result.val[1] =
+            vsubq_f32(vmulq_f32(input.val[1], code.val[0]), vmulq_f32(input.val[0], code.val[1]));
+        vst2q_f32((float *)(values + bin), result);
+    }
+#endif
+    for (; bin < count; ++bin) {
+        const TNgComplex input = values[bin], code = spectrum[bin];
+        values[bin].i = input.i * code.i + input.q * code.q;
+        values[bin].q = input.q * code.i - input.i * code.q;
+    }
+}
+
+/** Use a double lane per bin, retaining the per-bin noncoherent accumulation order. */
+void NgSearchAccumulatePower(double *power, const TNgComplex *values, size_t count)
+{
+    size_t bin = 0;
+#ifdef NG_SEARCH_SSE
+    for (; count - bin >= 2; bin += 2) {
+        const __m128 input = _mm_loadu_ps((const float *)(values + bin));
+        const __m128d inPhase = _mm_cvtps_pd(_mm_shuffle_ps(input, input, _MM_SHUFFLE(2, 0, 2, 0)));
+        const __m128d quadrature =
+            _mm_cvtps_pd(_mm_shuffle_ps(input, input, _MM_SHUFFLE(3, 1, 3, 1)));
+        const __m128d magnitude =
+            _mm_add_pd(_mm_mul_pd(inPhase, inPhase), _mm_mul_pd(quadrature, quadrature));
+        _mm_storeu_pd(power + bin, _mm_add_pd(_mm_loadu_pd(power + bin), magnitude));
+    }
+#elif defined(NG_SEARCH_NEON)
+    for (; count - bin >= 2; bin += 2) {
+        const float32x2x2_t input = vld2_f32((const float *)(values + bin));
+        const float64x2_t inPhase = vcvt_f64_f32(input.val[0]);
+        const float64x2_t quadrature = vcvt_f64_f32(input.val[1]);
+        const float64x2_t magnitude =
+            vaddq_f64(vmulq_f64(inPhase, inPhase), vmulq_f64(quadrature, quadrature));
+        vst1q_f64(power + bin, vaddq_f64(vld1q_f64(power + bin), magnitude));
+    }
+#endif
+    for (; bin < count; ++bin) {
+        const double inPhase = values[bin].i, quadrature = values[bin].q;
+        power[bin] += inPhase * inPhase + quadrature * quadrature;
+    }
+}
+
+/** Correlate with the sampled replica, widening products before accumulation. */
 void NgSearchCorrelate(const TNgComplex *values, const float *code, size_t count, int xorSigns,
                        double *i, double *q)
 {
@@ -1098,14 +1234,29 @@ void NgSearchCorrelate(const TNgComplex *values, const float *code, size_t count
 void NgSearchPrefix(double *prefix, const TNgComplex *values, size_t count)
 {
     size_t k;
-    double i = 0, q = 0;
     prefix[0] = prefix[1] = 0;
+#ifdef NG_SEARCH_SSE
+    __m128d sum = _mm_setzero_pd();
+    for (k = 0; k < count; ++k) {
+        sum = _mm_add_pd(sum,
+                         _mm_cvtps_pd(_mm_loadl_pi(_mm_setzero_ps(), (const __m64 *)(values + k))));
+        _mm_storeu_pd(prefix + 2 * k + 2, sum);
+    }
+#elif defined(NG_SEARCH_NEON)
+    float64x2_t sum = vdupq_n_f64(0);
+    for (k = 0; k < count; ++k) {
+        sum = vaddq_f64(sum, vcvt_f64_f32(vld1_f32((const float *)(values + k))));
+        vst1q_f64(prefix + 2 * k + 2, sum);
+    }
+#else
+    double i = 0, q = 0;
     for (k = 0; k < count; ++k) {
         i += (double)values[k].i;
         q += (double)values[k].q;
         prefix[2 * k + 2] = i;
         prefix[2 * k + 3] = q;
     }
+#endif
 }
 
 /** One pass of NgSearchCarrier, CI8 widening, NgSearchMix and NgSearchPrefix. The carrier

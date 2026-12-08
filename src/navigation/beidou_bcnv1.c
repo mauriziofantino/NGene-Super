@@ -13,6 +13,7 @@
  * each tracking channel.
  */
 #include "ngene/beidou_bcnv1.h"
+#include "dsp/sample_backend.h"
 #include "ngene/channel.h"
 #include <limits.h>
 #include <stdlib.h>
@@ -136,6 +137,47 @@ static int Syndrome(const TNgBcnv1Code *code, const uint8_t *word)
 /** Compute the min-plus XOR convolution of two full symbol-metric vectors. */
 static void Convolve(int *outputMetrics, const int *leftMetrics, const int *rightMetrics)
 {
+#if NG_SSE2 || NG_NEON
+    /* For each low two bits of the output, arrange the right-hand lanes in XOR order.
+     * The high bits then select a four-metric block without any scalar gathering. */
+    int permuted[4][NG_BCNV1_GF];
+    for (unsigned permutation = 0; permutation < 4; ++permutation) {
+        for (unsigned symbol = 0; symbol < NG_BCNV1_GF; ++symbol) {
+            permuted[permutation][symbol] = rightMetrics[permutation ^ symbol];
+        }
+    }
+    for (unsigned outputSymbol = 0; outputSymbol < NG_BCNV1_GF; ++outputSymbol) {
+        const int *right = permuted[outputSymbol & 3u];
+        const unsigned block = outputSymbol & ~3u;
+        int lanes[4];
+#if NG_SSE2
+        __m128i minimum = _mm_set1_epi32(INT_MAX);
+        for (unsigned symbol = 0; symbol < NG_BCNV1_GF; symbol += 4) {
+            const __m128i left = _mm_loadu_si128((const __m128i *)(leftMetrics + symbol));
+            const __m128i other = _mm_loadu_si128((const __m128i *)(right + (block ^ symbol)));
+            const __m128i cost = _mm_add_epi32(left, other);
+            const __m128i select = _mm_cmpgt_epi32(minimum, cost);
+            minimum = _mm_or_si128(_mm_and_si128(select, cost), _mm_andnot_si128(select, minimum));
+        }
+        _mm_storeu_si128((__m128i *)lanes, minimum);
+#else
+        int32x4_t minimum = vdupq_n_s32(INT_MAX);
+        for (unsigned symbol = 0; symbol < NG_BCNV1_GF; symbol += 4) {
+            const int32x4_t cost =
+                vaddq_s32(vld1q_s32(leftMetrics + symbol), vld1q_s32(right + (block ^ symbol)));
+            minimum = vminq_s32(minimum, cost);
+        }
+        vst1q_s32(lanes, minimum);
+#endif
+        int minimumCost = lanes[0];
+        for (unsigned lane = 1; lane < 4; ++lane) {
+            if (lanes[lane] < minimumCost) {
+                minimumCost = lanes[lane];
+            }
+        }
+        outputMetrics[outputSymbol] = minimumCost;
+    }
+#else
     for (unsigned outputSymbol = 0; outputSymbol < NG_BCNV1_GF; ++outputSymbol) {
         int minimumCost = INT_MAX;
         for (unsigned leftSymbol = 0; leftSymbol < NG_BCNV1_GF; ++leftSymbol) {
@@ -146,6 +188,7 @@ static void Convolve(int *outputMetrics, const int *leftMetrics, const int *righ
         }
         outputMetrics[outputSymbol] = minimumCost;
     }
+#endif
 }
 
 /** Layered normalized min-sum using the four nonzero entries of a parity row. */

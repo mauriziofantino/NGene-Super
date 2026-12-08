@@ -317,7 +317,6 @@ static int Coarse(TNgGalileoSearch *search, unsigned prn, double doppler, int sq
                   TNgSearchFftMode fftMode)
 {
     unsigned ms;
-    size_t k;
     if (fftMode != search->fftMode) {
         return NG_ERROR;
     }
@@ -350,17 +349,9 @@ static int Coarse(TNgGalileoSearch *search, unsigned prn, double doppler, int sq
                search->size * sizeof(TNgComplex));
         NgSearchMix(search->work, search->carrier, search->size);
         NgSearchFftExecute(search->fft, search->work, 0);
-        for (k = 0; k < search->size; ++k) {
-            TNgComplex a = search->work[k];
-            search->work[k].i = a.i * code[k].i + a.q * code[k].q;
-            search->work[k].q = a.q * code[k].i - a.i * code[k].q;
-        }
+        NgSearchMultiplyConjugate(search->work, code, search->size);
         NgSearchFftExecute(search->fft, search->work, 1);
-        for (k = 0; k < search->size; ++k) {
-            double i = search->work[k].i;
-            double q = search->work[k].q;
-            search->power[k] += i * i + q * q;
-        }
+        NgSearchAccumulatePower(search->power, search->work, search->size);
     }
     return NG_OK;
 }

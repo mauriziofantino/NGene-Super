@@ -147,16 +147,9 @@ static int Pcps(TPcpsFixture *b, TNgSearchFftMode mode)
         memcpy(b->work, b->baseband + n * period, n * sizeof(*b->work));
         NgSearchMix(b->work, b->carrier, n);
         NgSearchFftExecute(b->plan, b->work, 0);
-        for (size_t k = 0; k < n; ++k) {
-            TNgComplex a = b->work[k], c = b->spectrum[k];
-            b->work[k].i = a.i * c.i + a.q * c.q;
-            b->work[k].q = a.q * c.i - a.i * c.q;
-        }
+        NgSearchMultiplyConjugate(b->work, b->spectrum, n);
         NgSearchFftExecute(b->plan, b->work, 1);
-        for (size_t k = 0; k < n; ++k) {
-            double i = b->work[k].i, q = b->work[k].q;
-            b->power[k] += i * i + q * q;
-        }
+        NgSearchAccumulatePower(b->power, b->work, n);
     }
     return NG_OK;
 }
