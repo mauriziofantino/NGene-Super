@@ -253,8 +253,13 @@ histogram_update_hz=12
     await page.locator('#zoomCenter').fill('50');
     await page.locator('#zoomFactor').selectOption('4');
     await page.locator('#zoomFftForm button[type=submit]').click();
-    await until(async () => /Passband/.test(await page.locator('#zoomFftStatus').textContent()), 'numeric zoom FFT');
+    await until(async () => /Usable span/.test(await page.locator('#zoomFftStatus').textContent()), 'numeric zoom FFT');
     assert.equal((await get('analysis/config')).analysis.zoom_offset_hz, 50000);
+    await page.locator('#zoomPowerUnits').selectOption('dbfs_hz');
+    await until(async () => {
+      const config = (await get('analysis/config')).analysis;
+      return config.units === 'dbfs_hz' && config.zoom_factor === 4 && config.zoom_offset_hz === 50000;
+    }, 'comparable PSD scale keeps the selected band');
     await page.locator('#zoomFftArithmetic').click();
     for (const mode of ['integer_precise', 'float', 'integer_scaled']) {
       await page.locator('#analysis_fft_mode').selectOption(mode);
@@ -280,9 +285,12 @@ histogram_update_hz=12
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#spectrumWrap .plot-snapshot').click()]);
     assert.match(download.suggestedFilename(), /^spectrum-.*\.png$/);
     assert.equal(await download.failure(), null);
+    await page.locator('#resetPlotZoom').click();
+    await until(async () => (await get('analysis/config')).analysis.zoom_factor === 1, 'full-band reset in fullscreen');
     await page.locator('#spectrumWrap .plot-fullscreen-toggle').click();
-    await page.locator('#resetZoom').click();
-    await until(async () => (await get('analysis/config')).analysis.zoom_factor === 1, 'full-band reset');
+    const canvasBox = await page.locator('#spectrum').boundingBox();
+    const controlsBox = await page.locator('#spectrumWrap .plot-actions').boundingBox();
+    assert(controlsBox.y + controlsBox.height <= canvasBox.y, 'plot actions stay outside the graph');
     assert(!await page.locator('#quickRxPanel').isVisible());
     assert.equal(count(monitoring,'histogram_sequence'), 0n);
     await navigate('journey');

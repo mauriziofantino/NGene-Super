@@ -349,6 +349,85 @@ static void ZoomCapture(void)
     }
 }
 
+/** @brief Average linear power across a fixed interval on the input frequency axis. */
+static double BandPower(const TNgAnalysisSnapshot *frame, double lowHz, double highHz)
+{
+    double power = 0;
+    size_t bins = 0;
+    for (size_t binIndex = 0; binIndex < frame->spectrumBins; ++binIndex) {
+        const double frequency =
+            frame->config.zoomOffsetHz +
+            ((double)binIndex - (double)frame->spectrumBins / 2.0) * frame->binHz;
+        if (frequency >= lowHz && frequency < highHz) {
+            power += pow(10, frame->spectrumDbfs[binIndex] / 10);
+            ++bins;
+        }
+    }
+    CHECK(bins > 0);
+    return 10 * log10(power / (double)bins);
+}
+
+/** @brief Compare both sides of a broadband spectral edge at equal frequency resolution. */
+static void ZoomBroadbandCapture(void)
+{
+    enum { PAIRS = 16384, MARGIN = 127 };
+
+    static TNgIq8 samples[PAIRS];
+    static double noise[PAIRS + 2 * MARGIN];
+    double hilbert[2 * MARGIN + 1] = {0};
+    const double pi = 3.14159265358979323846;
+    uint32_t randomState = 78521;
+    for (size_t sampleIndex = 0; sampleIndex < PAIRS + 2 * MARGIN; ++sampleIndex) {
+        randomState = randomState * UINT32_C(1664525) + UINT32_C(1013904223);
+        noise[sampleIndex] = (double)(randomState >> 24) / 128.0 - 1.0;
+    }
+    for (int tap = -MARGIN; tap <= MARGIN; tap += 2) {
+        hilbert[tap + MARGIN] = (2 / (pi * tap)) * (0.5 + 0.5 * cos(pi * tap / (double)MARGIN));
+    }
+    for (size_t sampleIndex = 0; sampleIndex < PAIRS; ++sampleIndex) {
+        double quadrature = 0;
+        for (size_t tapIndex = 0; tapIndex <= 2 * MARGIN; ++tapIndex) {
+            quadrature += hilbert[tapIndex] * noise[sampleIndex + 2 * MARGIN - tapIndex];
+        }
+        samples[sampleIndex].i = (int8_t)lround(36 * noise[sampleIndex + MARGIN]);
+        samples[sampleIndex].q = (int8_t)lround(24 * quadrature);
+    }
+
+    TNgAnalysisConfig config;
+    TNgError error = {{0}};
+    TNgAnalysis *analysis;
+    TNgIqView input = {samples, {0}, NG_FORMAT_CI8};
+    input.meta.count = PAIRS;
+    NgAnalysisDefaults(&config);
+    config.averages = 24;
+    config.overlapPercent = 50;
+    config.histogramEnabled = 0;
+    config.density = 1;
+    const TNgSearchFftMode modes[] = {NG_SEARCH_FFT_FLOAT, NG_SEARCH_FFT_INTEGER_PRECISE,
+                                      NG_SEARCH_FFT_INTEGER_SCALED};
+    for (size_t modeIndex = 0; modeIndex < sizeof(modes) / sizeof(modes[0]); ++modeIndex) {
+        double leftPower[2], rightPower[2];
+        config.fftMode = modes[modeIndex];
+        for (size_t observation = 0; observation < 2; ++observation) {
+            config.zoomFactor = observation == 0 ? 1 : 4;
+            config.zoomOffsetHz = observation == 0 ? 0 : 256;
+            config.fftSize = 1024 / config.zoomFactor;
+            CHECK(NgAnalysisCreate(65536, &config, &analysis, &error) == NG_OK);
+            NgAnalysisInterest(analysis, 1, NgMonotonicSeconds() + 2);
+            Submit(analysis, &input, 0);
+            WaitResult(analysis, 1);
+            CHECK(fabs(snapshot.binHz - 64) < 0.001);
+            CHECK(fabs(snapshot.enbwHz - 96) < 0.01);
+            leftPower[observation] = BandPower(&snapshot, -5000, -1800);
+            rightPower[observation] = BandPower(&snapshot, 1800, 5000);
+            CHECK(rightPower[observation] - leftPower[observation] > 12);
+            NgAnalysisDestroy(analysis);
+        }
+        CHECK(fabs(leftPower[0] - leftPower[1]) < 0.75);
+        CHECK(fabs(rightPower[0] - rightPower[1]) < 0.75);
+    }
+}
+
 /**
  * @brief Run the C contract test executable.
  *
@@ -361,6 +440,7 @@ static void ZoomCapture(void)
 int main(void)
 {
     ZoomCapture();
+    ZoomBroadbandCapture();
     TNgAnalysisConfig c;
     TNgAnalysis *a;
     TNgError e = {{0}};

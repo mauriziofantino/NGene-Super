@@ -542,9 +542,17 @@ td a{color:#80dce4}
 .workspace main { max-width: none; }
 .workspace-section-nav { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem; padding:0; margin:.8rem 0; }
 #monitorNavigation button { font-size:.8rem; }
-.zoom-fft-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .85rem; padding:.7rem 1rem; border-bottom:1px solid var(--line); }
+.zoom-fft-tools { display:flex; flex-wrap:wrap; align-items:flex-end; gap:.5rem .85rem; padding:.75rem 1rem; border-bottom:1px solid var(--line); }
+.zoom-fft-tools > strong { align-self:center; }
+.zoom-fft-tools .field { margin:0; }
 .zoom-fft-tools input { width:8rem; }
+.zoom-fft-tools > small { flex:1 0 100%; color:var(--muted); }
+#spectrumBody .plot-footer { font-size:.75rem; align-items:baseline; gap:.3rem 1rem; }
 #spectrum { cursor:crosshair; touch-action:pan-y; }
 .zoom-selection { position:absolute; pointer-events:none; background:#47cde34a; border-inline:1px solid #53cde5; z-index:2; }
 
-.plot-snapshot { position:absolute; top:8px; right:52px; z-index:4; }
+.plot-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; flex:none; gap:.35rem; padding:.2rem .25rem .4rem; }
+.plot-actions button { min-height:32px; padding:4px 9px; font-size:.75rem; line-height:1.2; }
+.plot-actions .plot-fullscreen-toggle { position:static; }
+:is(.plot-wrap,.caf-plot-wrap):has(> .plot-actions) { display:flex; flex-direction:column; }
+:is(.plot-wrap,.caf-plot-wrap):has(> .plot-actions) > canvas { flex:1; min-height:0; }

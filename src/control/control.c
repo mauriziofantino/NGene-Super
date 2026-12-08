@@ -63,6 +63,10 @@ struct TNgControl {
     TNgChannelDispatch *dispatch;
     /** Requested GNSS activation, read by the source owner between frontend reads. */
     TNgAtomicInt receiverRequested;
+    /** Input-thread ownership of the published channel set. */
+    int channelsAttached;
+    /** Input has detached the channel set. Protected by the controller mutex. */
+    int channelsRetired;
     /** Monitoring sample tap enable flag. */
     TNgAtomicInt monitorTap;
     TNgTrackingBank
@@ -348,8 +352,10 @@ static void Started(void *context, const TNgStreamInfo *info)
 static void Backpressure(void *context, const TNgFrontendStats *stats)
 {
     TNgControl *c = context;
-    NgTrackingBankBackpressure(c->trackingBanks[0] ? c->trackingBanks[0] : c->trackingBanks[1],
-                               stats->ingressAvailable, stats->ingress.occupancyPercent);
+    if (c->channelsAttached) {
+        NgTrackingBankBackpressure(c->trackingBanks[0] ? c->trackingBanks[0] : c->trackingBanks[1],
+                                   stats->ingressAvailable, stats->ingress.occupancyPercent);
+    }
 }
 
 /**
@@ -371,9 +377,10 @@ static int Block(void *context, const TNgIqView *view, TNgError *error)
     int result = NG_OK;
     /* Lifetime: analysis is published before thread start, destroyed only after join. */
     if (NgAtomicGet(&c->monitorTap) != 0) {
-        NgAnalysisPause(c->analysis, !NgTrackingBankBackgroundAllowed(c->trackingBanks[0]
-                                                                          ? c->trackingBanks[0]
-                                                                          : c->trackingBanks[1]));
+        NgAnalysisPause(c->analysis,
+                        c->channelsAttached &&
+                            !NgTrackingBankBackgroundAllowed(
+                                c->trackingBanks[0] ? c->trackingBanks[0] : c->trackingBanks[1]));
         NgAnalysisSubmitAt(c->analysis, view, 0);
     }
     NgMutexLock(&c->recorderMutex);
@@ -459,7 +466,7 @@ static void Progress(void *context, const TNgReceiverStats *stats)
     TNgControl *c = context;
     if (NgMutexTryLock(&c->mutex) != 0) {
         c->status.receiver = *stats;
-        if (c->dispatch == NULL) {
+        if (!c->channelsAttached) {
             NgMutexUnlock(&c->mutex);
             return;
         }
@@ -574,54 +581,50 @@ static int CreateChannels(TNgControl *c, TNgError *error)
 
 static int StopIdleInput(TNgControl *c);
 
-/** Reconcile lifecycle on the source owner and dispatch through the existing two-wave scheduler. */
+/** @brief Attach or detach an already prepared channel set at the window boundary. */
 static int ChannelWork(void *context, const TNgIqView *view, TNgError *error)
 {
     TNgControl *c = context;
     if (view != NULL) {
-        return c->dispatch != NULL ? NgChannelDispatchProcess(c->dispatch, view, error) : NG_OK;
+        return c->channelsAttached ? NgChannelDispatchProcess(c->dispatch, view, error) : NG_OK;
     }
-    int requested = NgAtomicGet(&c->receiverRequested);
-    if (requested == (c->dispatch != NULL)) {
+    const int requested = NgAtomicGet(&c->receiverRequested);
+    if (requested == c->channelsAttached) {
         return NG_OK;
     }
-    if (requested != 0 && CreateChannels(c, error) != NG_OK) {
-        DestroyChannels(c);
-        NgMutexLock(&c->mutex);
-        c->status.receiverError = 1;
-        if (c->status.state == NG_STARTING && c->status.monitorActiveMask != 0) {
-            /* The applied source may support monitoring at rates unsuitable for GNSS. */
-            NgAtomicSet(&c->receiverRequested, 0);
-            NgMutexUnlock(&c->mutex);
-            return NG_OK;
-        }
-        if (c->status.state == NG_RUNNING) {
-            NgAtomicSet(&c->receiverRequested, 0);
-            CommandResult(c, 0, error->message);
-            if (!c->holdInput && !c->status.monitorActiveMask &&
-                c->status.recordingState == NG_REC_OFF) {
-                c->status.state = NG_STOPPING;
-                c->busy = 1;
-                NgMutexUnlock(&c->mutex);
-                return NG_ERROR;
-            }
-            NgMutexUnlock(&c->mutex);
-            return NG_OK;
-        }
-        NgMutexUnlock(&c->mutex);
-        return NG_ERROR;
-    }
-    if (requested == 0) {
-        DestroyChannels(c);
-    }
+    c->channelsAttached = requested;
     NgMutexLock(&c->mutex);
-    ClearChannels(c);
     c->status.receiverActive = requested;
-    if (c->status.state == NG_RUNNING && c->busy != 0 && c->pending == 0 && !StopIdleInput(c)) {
-        CommandResult(c, 1, requested != 0 ? "GNSS receiver active" : "GNSS receiver inactive");
+    if (!requested) {
+        c->channelsRetired = 1;
+        NgConditionSignal(&c->managerWake);
+    } else if (c->status.state == NG_RUNNING && c->busy && !c->pending) {
+        CommandResult(c, 1, "GNSS receiver active");
     }
     NgMutexUnlock(&c->mutex);
     return NG_OK;
+}
+
+/** @brief Prepare a hot activation on the manager before publishing to the input thread. */
+static void PrepareLiveChannels(TNgControl *control)
+{
+    TNgError error = {{0}};
+    const int result = CreateChannels(control, &error);
+    if (result != NG_OK) {
+        DestroyChannels(control);
+    }
+    NgMutexLock(&control->mutex);
+    if (control->status.state == NG_RUNNING && !NgAtomicGet(&control->done)) {
+        if (result == NG_OK) {
+            ClearChannels(control);
+            NgAtomicSet(&control->receiverRequested, 1);
+        } else {
+            control->status.receiverError = 1;
+            CommandResult(control, 0, error.message);
+            (void)StopIdleInput(control);
+        }
+    }
+    NgMutexUnlock(&control->mutex);
 }
 
 /**
@@ -637,6 +640,7 @@ static void ReceiverWorker(void *context)
 {
     NgThreadSchedulingPriority(1);
     TNgControl *c = context;
+    c->channelsAttached = 0;
     c->runConfig.acquisition.enabled = 1;
     c->runConfig.galileoAcquisition.enabled = 1;
     c->runConfig.beidouAcquisition.enabled = 1;
@@ -667,7 +671,21 @@ static void ReceiverWorker(void *context)
             c->workerResult = OpenRecording(c, &c->workerError);
         }
         if (c->workerResult == NG_OK && NgAtomicGet(&c->stop) == 0) {
-            c->workerResult = ChannelWork(c, NULL, &c->workerError);
+            if (NgAtomicGet(&c->receiverRequested)) {
+                c->workerResult = CreateChannels(c, &c->workerError);
+                if (c->workerResult == NG_OK) {
+                    (void)ChannelWork(c, NULL, &c->workerError);
+                } else {
+                    DestroyChannels(c);
+                    NgMutexLock(&c->mutex);
+                    c->status.receiverError = 1;
+                    if (c->status.monitorActiveMask) {
+                        NgAtomicSet(&c->receiverRequested, 0);
+                        c->workerResult = NG_OK;
+                    }
+                    NgMutexUnlock(&c->mutex);
+                }
+            }
         }
         if (c->workerResult == NG_OK && NgAtomicGet(&c->stop) == 0) {
             c->workerResult =
@@ -675,25 +693,26 @@ static void ReceiverWorker(void *context)
                                 &c->finalStats, &hooks, &c->workerError);
         }
         NgMutexLock(&c->mutex);
-        NgAcquisitionRead(c->acquisition, &c->status.acquisition);
-        NgAcquisitionRead(c->galileoAcquisition, &c->status.galileoAcquisition);
-        NgAcquisitionRead(c->beidouAcquisition, &c->status.beidouAcquisition);
-        NgAcquisitionReadResults(c->beidouAcquisition, c->status.beidouResults);
-        NgTrackingBankReadAll(c->trackingBanks[0] ? c->trackingBanks[0] : c->trackingBanks[1],
-                              c->status.tracking);
-        NgTrackingBankReadEgnos(c->trackingBanks[0],
-                                &c->status.tracking[NG_TRACKING_EGNOS_CHANNEL - 1]);
-        NgTrackingBankReadPvt(c->trackingBanks[0] ? c->trackingBanks[0] : c->trackingBanks[1],
-                              &c->status.pvt);
-        ArchiveSearchSpaces(c);
-        c->status.acquisition.searching = 0;
-        c->status.acquisition.currentPrn = 0;
-        c->status.galileoAcquisition.searching = 0;
-        c->status.galileoAcquisition.currentPrn = 0;
-        c->status.beidouAcquisition.searching = 0;
-        c->status.beidouAcquisition.currentPrn = 0;
+        if (c->channelsAttached) {
+            NgAcquisitionRead(c->acquisition, &c->status.acquisition);
+            NgAcquisitionRead(c->galileoAcquisition, &c->status.galileoAcquisition);
+            NgAcquisitionRead(c->beidouAcquisition, &c->status.beidouAcquisition);
+            NgAcquisitionReadResults(c->beidouAcquisition, c->status.beidouResults);
+            NgTrackingBankReadAll(c->trackingBanks[0] ? c->trackingBanks[0] : c->trackingBanks[1],
+                                  c->status.tracking);
+            NgTrackingBankReadEgnos(c->trackingBanks[0],
+                                    &c->status.tracking[NG_TRACKING_EGNOS_CHANNEL - 1]);
+            NgTrackingBankReadPvt(c->trackingBanks[0] ? c->trackingBanks[0] : c->trackingBanks[1],
+                                  &c->status.pvt);
+            ArchiveSearchSpaces(c);
+            c->status.acquisition.searching = 0;
+            c->status.acquisition.currentPrn = 0;
+            c->status.galileoAcquisition.searching = 0;
+            c->status.galileoAcquisition.currentPrn = 0;
+            c->status.beidouAcquisition.searching = 0;
+            c->status.beidouAcquisition.currentPrn = 0;
+        }
         NgMutexUnlock(&c->mutex);
-        DestroyChannels(c);
         NgFrontendDestroy(&source);
     }
     NgMutexLock(&c->mutex);
@@ -717,7 +736,12 @@ static void FinishRun(TNgControl *c)
     int ok;
     TNgAnalysis *analysis;
     NgThreadJoin(c->worker);
+    DestroyChannels(c);
     NgMutexLock(&c->mutex);
+    if (c->channelsRetired) {
+        ClearChannels(c);
+        c->channelsRetired = 0;
+    }
     analysis = c->analysis;
     if (analysis != NULL) {
         NgAnalysisRead(analysis, &c->status.analysis);
@@ -833,7 +857,18 @@ static void Manager(void *context)
         NgMutexLock(&c->mutex);
         command = c->pending;
         c->pending = 0;
+        const int retired = c->channelsRetired;
+        c->channelsRetired = 0;
         NgMutexUnlock(&c->mutex);
+        if (retired) {
+            DestroyChannels(c);
+            NgMutexLock(&c->mutex);
+            ClearChannels(c);
+            if (c->status.state == NG_RUNNING && c->busy && !StopIdleInput(c)) {
+                CommandResult(c, 1, "GNSS receiver inactive");
+            }
+            NgMutexUnlock(&c->mutex);
+        }
         if (command == NG_CMD_START) {
             NgAtomicSet(&c->done, 0);
             c->fatalRecordError = 0;
@@ -867,8 +902,10 @@ static void Manager(void *context)
             } else {
                 c->workerLive = 1;
             }
-        } else if (command == NG_CMD_RECEIVER_ON || command == NG_CMD_RECEIVER_OFF) {
-            NgAtomicSet(&c->receiverRequested, command == NG_CMD_RECEIVER_ON);
+        } else if (command == NG_CMD_RECEIVER_ON) {
+            PrepareLiveChannels(c);
+        } else if (command == NG_CMD_RECEIVER_OFF) {
+            NgAtomicSet(&c->receiverRequested, 0);
         } else if (command >= NG_CMD_MONITOR_MASK_0 || command == NG_CMD_MONITOR_OFF) {
             NgMutexLock(&c->mutex);
             ApplyMonitorLanes(c);
@@ -920,7 +957,7 @@ static void Manager(void *context)
             }
         }
         NgMutexLock(&c->mutex);
-        if (!c->pending && !NgAtomicGet(&c->terminate) &&
+        if (!c->pending && !c->channelsRetired && !NgAtomicGet(&c->terminate) &&
             (!c->workerLive || !NgAtomicGet(&c->done))) {
             const unsigned waitMs = c->status.recordingState == NG_REC_ACTIVE ? 10u : UINT_MAX;
             NgConditionWait(&c->managerWake, &c->mutex, waitMs);
