@@ -78,6 +78,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.equal(await page.locator('[name="replay.path"]').inputValue(),input);
     await page.locator('[name="frontend.sample_rate_hz"]').fill('0.1');
     await page.locator('[name="replay.loop"]').selectOption('true');
+    await page.locator('[data-settings="rxAdvanced"]').click();
     await page.locator('[name="buffer.window_samples"]').fill('1000');
     await page.locator('[name="receiver.run_seconds"]').fill('0');
     await page.locator('[data-settings="recording"]').click();

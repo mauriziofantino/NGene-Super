@@ -147,7 +147,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert(await ppm.evaluate(input => input.checkValidity()), 'Negative frequency correction is valid');
     await correctedField(ppm);
 
-    await page.locator('[data-settings="source"]').click();
+    await page.locator('[data-settings="rxAdvanced"]').click();
     const ring = field('buffer.ring_blocks');
     for (const value of ['1.5', '0', '']) {
       await ring.fill(value);
@@ -162,7 +162,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.locator('[data-settings="profile"]').click();
     await page.locator('#apply').click();
     await invalidField(windowSamples);
-    assert.equal(await page.locator('[data-settings="source"]').getAttribute('aria-pressed'), 'true', 'Validation must reveal the topic containing the invalid field');
+    assert.equal(await page.locator('[data-settings="rxAdvanced"]').getAttribute('aria-pressed'), 'true', 'Validation must reveal the topic containing the invalid field');
     await windowSamples.fill('2400');
     await correctedField(windowSamples);
     const timeout = field('receiver.idle_timeout_ms');

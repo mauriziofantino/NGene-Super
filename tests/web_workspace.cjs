@@ -172,7 +172,7 @@ histogram_update_hz=20
       fs.mkdirSync(process.env.NGENE_WORKSPACE_SCREENSHOTS, {recursive:true});
       await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, name), fullPage:true});
     };
-    const configurationTopics = ['source', 'receiver', 'acquisition', 'tracking', 'navigation', 'recording', 'profile'];
+    const configurationTopics = ['source', 'rxAdvanced', 'receiver', 'acquisition', 'tracking', 'navigation', 'recording', 'profile'];
     const referenceTopics = ['receiver', 'acquisition', 'navigation'];
     const referenceOnlyTopics = [];
     const referencesDisabled = async () => {
@@ -182,7 +182,7 @@ histogram_update_hz=20
         .map(control => control.dataset.referenceParam)), [], 'Unintegrated GNSS parameters must remain disabled, unnamed and outside operational forms');
     };
     const configurationShown = async topic => {
-      const shared = ['source', 'recording', 'profile'].includes(topic);
+      const shared = ['source', 'rxAdvanced', 'recording', 'profile'].includes(topic);
       await shown(shared ? 'source' : 'setup');
       assert.equal(await page.locator('#workspaceCrumb').textContent(), shared ? 'Shared RX settings' : 'GNSS Receiver');
       assert.equal(await page.locator(`[data-settings="${topic}"]`).getAttribute('aria-pressed'), 'true');
@@ -190,7 +190,7 @@ histogram_update_hz=20
         assert.equal(await page.locator(`[data-receiver-settings="${reference}"]`).isVisible(), reference === topic,
           `Only the selected GNSS configuration section is displayed (${topic}/${reference})`);
       }
-      assert.equal(await page.locator('#configForm').isVisible(), ['source', 'receiver', 'acquisition', 'tracking', 'navigation', 'recording'].includes(topic),
+      assert.equal(await page.locator('#configForm').isVisible(), ['source', 'rxAdvanced', 'receiver', 'acquisition', 'tracking', 'navigation', 'recording'].includes(topic),
         'Only topics with real receiver parameters expose the operational form');
       await referencesDisabled();
     };
@@ -220,7 +220,7 @@ histogram_update_hz=20
     assert.deepEqual(await page.locator('[data-settings]').evaluateAll(buttons => buttons.map(button => button.dataset.settings)), configurationTopics);
     const beforeConfiguration = writes.length;
     for (const topic of configurationTopics) {
-      await select(['source','recording','profile'].includes(topic) ? 'source' : 'setup');
+      await select(['source','rxAdvanced','recording','profile'].includes(topic) ? 'source' : 'setup');
       await page.locator(`[data-settings="${topic}"]`).click();
       await configurationShown(topic);
       assert.equal(await page.locator('#apply').isDisabled(), referenceOnlyTopics.includes(topic),
@@ -287,6 +287,7 @@ histogram_update_hz=20
     assert(await page.locator('[name="beidou_acquisition.first_prn"]').isVisible());
     assert(await page.locator('[name="dsp.gps_fft"]').isVisible());
     await select('source');
+    await page.locator('[data-settings="rxAdvanced"]').click();
     const ring = page.locator('[name="buffer.ring_blocks"]');
     assert(await ring.isEnabled(), 'Implemented receiver buffers remain editable alongside unavailable GNSS controls');
     await ring.fill('32'); await ring.blur();
@@ -470,7 +471,7 @@ histogram_update_hz=20
     await until(async () => (await get('status')).state === 'stopped', 'receiver stopped');
     await post('shutdown', {});
     assert.equal(await exit, 0);
-    console.log('PASS: Home, module workspaces and shared services; seven receiver configuration topics and module shortcuts; original NGene reference values isolated from operational profiles and locked across telemetry; preserved front-end validation and receiver buffer save; hash/history/keyboard navigation; honest unavailable GNSS modules; loop replay PSD and 2D/3D waterfall; hidden-view diagnostic worker withdrawal and fresh resumption without stopping reception; real capture/transfer access; mobile layout; production CSP and embedded asset integrity.');
+    console.log('PASS: Home, module workspaces and shared services; eight configuration topics and module shortcuts; original NGene reference values isolated from operational profiles and locked across telemetry; preserved front-end validation and receiver buffer save; hash/history/keyboard navigation; honest unavailable GNSS modules; loop replay PSD and 2D/3D waterfall; hidden-view diagnostic worker withdrawal and fresh resumption without stopping reception; real capture/transfer access; mobile layout; production CSP and embedded asset integrity.');
   } finally {
     if (browser) await browser.close();
     if (child.exitCode === null) { child.kill('SIGTERM'); await exit; }

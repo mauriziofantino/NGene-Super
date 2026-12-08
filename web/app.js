@@ -341,6 +341,7 @@ function dirtyState(changed) {
 }
 const settingsTopics = {
   source: ['Front end', 'Choose the live SDR or recorded input, sample format, tuning and gains.', 'Before start'],
+  rxAdvanced: ['RX session & buffers', 'Set the shared input duration, timeout and queue sizes.', 'Before start'],
   receiver: ['Receiver & signals', 'Configure shared channels and reservations for GPS, Galileo and BeiDou.', 'Before start'],
   acquisition: ['Acquisition', 'Configure the GPS, Galileo and BeiDou searches.', 'Before start'],
   tracking: ['Tracking', 'Configure worker allocation and multi-correlator geometry.', 'Before start'],
@@ -348,7 +349,7 @@ const settingsTopics = {
   recording: ['Capture to disk', 'Choose a name, receiver-side folder and pre/post capture point.', 'Before start'],
   profile: ['Profile tools', 'Import, export, validate or inspect the complete receiver profile.', 'INI profile']
 };
-const sharedTopics = new Set(['source', 'recording', 'profile']);
+const sharedTopics = new Set(['source', 'rxAdvanced', 'recording', 'profile']);
 function openProfileSettings(topic) {
   selectSettings(topic);
   showView(sharedTopics.has(topic) ? 'source' : 'setup');
@@ -374,8 +375,8 @@ function selectSettings(topic) {
     button.setAttribute('aria-pressed', String(active));
   }
   const [title, hint, mode] = settingsTopics[topic]; $('settingsTitle').textContent = title; $('settingsHint').textContent = hint; $('settingsMode').textContent = mode;
-  $('configForm').classList.toggle('hidden', !['source', 'recording'].includes(topic) && ![...(moduleForm?.groups.values() || [])].some(g => g.topic === topic));
-  const groups = {source: ['Frontend', 'HackRF', 'RTL-SDR', 'bladeRF', 'File replay', 'RX session', 'Buffers'], receiver: [], acquisition: [], recording: ['Recording']};
+  $('configForm').classList.toggle('hidden', !['source', 'rxAdvanced', 'recording'].includes(topic) && ![...(moduleForm?.groups.values() || [])].some(g => g.topic === topic));
+  const groups = {source: ['Frontend', 'HackRF', 'RTL-SDR', 'bladeRF', 'File replay'], rxAdvanced: ['RX session', 'Buffers'], receiver: [], acquisition: [], recording: ['Recording']};
   document.querySelectorAll('#fields [data-group]').forEach(group => group.classList.toggle('topic-hidden', !(groups[topic] || []).includes(group.dataset.group) && moduleForm?.groups.get(group.dataset.group)?.topic !== topic));
   $('sourcePresets').classList.toggle('hidden', topic !== 'source');
   $('calibrationStatus').classList.toggle('hidden', topic !== 'source');
@@ -390,7 +391,7 @@ function validateProfileFields() {
   const invalid = [...$('configForm').elements].find(input => profileErrors.has(input.name));
   if (!invalid) return true;
   const group = invalid.closest('[data-group]')?.dataset.group;
-  openProfileSettings(moduleForm?.groups.get(group)?.topic || (group === 'Recording' ? 'recording' : ['GPS acquisition','Acquisition refinement'].includes(group) ? 'acquisition' : group === 'GPS receiver' ? 'receiver' : 'source'));
+  openProfileSettings(moduleForm?.groups.get(group)?.topic || (group === 'Recording' ? 'recording' : ['Buffers', 'RX session'].includes(group) ? 'rxAdvanced' : ['GPS acquisition','Acquisition refinement'].includes(group) ? 'acquisition' : group === 'GPS receiver' ? 'receiver' : 'source'));
   invalid.focus(); return false;
 }
 function buildForm() {
