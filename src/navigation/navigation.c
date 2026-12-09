@@ -6,6 +6,9 @@
 #include <math.h>
 #include <string.h>
 
+/** Search for a fresh bit phase after two subframe durations without valid LNAV. */
+#define NG_GPS_LNAV_RESYNC_BITS 600u
+
 /** Clear all assignment-owned data before the next signal epoch. */
 void NgNavigationReset(TNgNavigation *navigation)
 {
@@ -50,7 +53,7 @@ int NgNavigationGpsParity(uint32_t *word)
 void NgNavigationGpsBit(TNgNavigation *navigation, unsigned bit, uint64_t endSample)
 {
     navigation->snapshot.symbols++;
-    if (navigation->sinceValidBits < 301) {
+    if (navigation->sinceValidBits < NG_GPS_LNAV_RESYNC_BITS) {
         navigation->sinceValidBits++;
     }
     if (navigation->sinceValidBits > 300) {
@@ -119,6 +122,8 @@ void NgNavigationGpsPromptWithChecks(TNgNavigation *navigation, double i, double
             navigation->collecting = 0;
             navigation->bitMs = 0;
             navigation->sum = 0;
+            navigation->previous = 0;
+            return;
         }
     }
     if (!navigation->snapshot.bitSynchronized && navigation->quality &&
@@ -143,6 +148,13 @@ void NgNavigationGpsPromptWithChecks(TNgNavigation *navigation, double i, double
             NgNavigationGpsBit(navigation, navigation->sum > 0 ? 0u : 1u, endSample);
             navigation->sum = 0;
             navigation->bitMs = 0;
+            if (navigation->sinceValidBits >= NG_GPS_LNAV_RESYNC_BITS) {
+                const TNgNavigationSnapshot previous = navigation->snapshot;
+                NgNavigationLoseTiming(navigation);
+                navigation->snapshot.symbols = previous.symbols;
+                navigation->snapshot.validSubframes = previous.validSubframes;
+                navigation->snapshot.parityErrors = previous.parityErrors;
+            }
         }
     }
 }

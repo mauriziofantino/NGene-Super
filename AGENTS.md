@@ -2,6 +2,11 @@
 
 ## Ambito permanente del lavoro
 
+**NON DEVO TOCCARE CLASSIC.** Per NGene, la directory di lavoro e sempre
+`nav-ngene-evo`, anche se la sessione si apre in `NGene Classic`.
+Prima del primo comando verificare la directory di lavoro e impostare
+esplicitamente EVO per letture, modifiche, build e test.
+
 Lavorare esclusivamente nel repository EVO. NGene Classic e fuori ambito anche
 in lettura: non aprirlo, ispezionarlo, usarlo come riferimento o modificarlo
 senza una richiesta esplicita dell'utente per l'operazione specifica.

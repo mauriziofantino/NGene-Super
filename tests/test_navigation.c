@@ -108,6 +108,20 @@ int main(void)
         NgNavigationGpsPrompt(&n, (k / 20) & 1u ? -1 : 1, 20, 1, k * 2400u);
     }
     CHECK(!n.snapshot.bitSynchronized && !n.snapshot.towValid);
+    /* A wrong phase can survive carrier lock. Recover without dropping the assignment. */
+    NgNavigationReset(&n);
+    n.snapshot.bitSynchronized = 1;
+    n.snapshot.broadcast.ephemeridesReceived = 1;
+    for (k = 0; k < 12000; ++k) {
+        NgNavigationGpsPrompt(&n, 20, 0, 1, k * 2400u);
+    }
+    CHECK(!n.snapshot.bitSynchronized && n.snapshot.symbols == 600);
+    CHECK(n.snapshot.broadcast.ephemeridesReceived && !n.snapshot.towValid);
+    for (k = 0; k < 129; ++k) {
+        const unsigned bitIndex = (k + 13) / 20;
+        NgNavigationGpsPrompt(&n, bitIndex & 1u ? -20 : 20, 0, 1, (12000u + k) * 2400u);
+    }
+    CHECK(n.snapshot.bitSynchronized && n.snapshot.symbols == 601 && n.bitMs == 2);
     puts("GPS prompt synchronization, polarity, full-word parity and reset passed");
     return 0;
 }

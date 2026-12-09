@@ -169,6 +169,17 @@ static void Fixture(unsigned mask, int rollover)
     CHECK(solution.dopAvailable && solution.skyCount == 10);
     CHECK(solution.residualRms < 0.02);
     CheckDop(&solution);
+    if (mask == 1 || mask == 3) {
+        TNgPvtSnapshot refit;
+        double transmitTime = channels[2].navigation.transmitTimeSeconds;
+        channels[2].navigation.transmitTimeSeconds -= 500.0 / C;
+        NgPvtCompute(channels, 7, 2400000, 2400000, &refit);
+        CHECK(refit.available && refit.satellites == 9 && refit.skyCount == 9);
+        CHECK(refit.residualRms < 0.02);
+        CHECK(hypot(hypot(refit.ecef[0] - solution.ecef[0], refit.ecef[1] - solution.ecef[1]),
+                    refit.ecef[2] - solution.ecef[2]) < 0.05);
+        channels[2].navigation.transmitTimeSeconds = transmitTime;
+    }
     CHECK(solution.hdop > 0 && solution.vdop > 0 && solution.gdop > 0);
     CHECK(solution.gdop * solution.gdop >=
           solution.hdop * solution.hdop + solution.vdop * solution.vdop);

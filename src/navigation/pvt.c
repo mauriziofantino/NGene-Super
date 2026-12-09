@@ -408,11 +408,59 @@ int NgPvtObserve(const TNgTrackingSnapshot *channel, uint64_t epoch, uint64_t sa
     return NG_OK;
 }
 
+/**
+ * Screen a converged, equally weighted fit in metres. Only a unique single-row
+ * exclusion is retried and the reduced fit still needs residual redundancy.
+ */
+static int CheckCodeResiduals(double design[64][NG_PVT_COLUMNS], double residuals[64],
+                              unsigned rows, unsigned columns, double sum, unsigned *outlier)
+{
+    const double limitSquared = 40.0 * 40.0;
+    const unsigned degreesOfFreedom = rows - columns;
+    double matrix[64][NG_PVT_COLUMNS];
+    double covariance[NG_PVT_COLUMNS][NG_PVT_COLUMNS];
+    double rhs[64], step[NG_PVT_COLUMNS];
+    *outlier = rows;
+    if (!isfinite(sum)) {
+        return 0;
+    }
+    if (!degreesOfFreedom || sum <= limitSquared * degreesOfFreedom) {
+        return 1;
+    }
+    if (degreesOfFreedom < 2) {
+        return 0;
+    }
+    memcpy(matrix, design, rows * sizeof(matrix[0]));
+    memcpy(rhs, residuals, rows * sizeof(rhs[0]));
+    if (!Solve(matrix, rhs, rows, columns, step, covariance)) {
+        return 0;
+    }
+    for (unsigned rowIndex = 0; rowIndex < rows; ++rowIndex) {
+        double residualVariance = 1.0;
+        for (unsigned columnIndex = 0; columnIndex < columns; ++columnIndex) {
+            for (unsigned covarianceIndex = 0; covarianceIndex < columns; ++covarianceIndex) {
+                residualVariance -= design[rowIndex][columnIndex] *
+                                    covariance[columnIndex][covarianceIndex] *
+                                    design[rowIndex][covarianceIndex];
+            }
+        }
+        if (residualVariance > 1e-8 &&
+            sum - residuals[rowIndex] * residuals[rowIndex] / residualVariance <=
+                limitSquared * (degreesOfFreedom - 1)) {
+            if (*outlier != rows) {
+                return 0;
+            }
+            *outlier = rowIndex;
+        }
+    }
+    return *outlier != rows;
+}
+
 /** Align observations to one sample, then solve one code-clock bias per active system. */
-void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t epoch,
-                              uint64_t sample, double sampleRate, int broadcastIonosphere,
-                              int preferGpsL1c, const TNgSbasCorrections *sbas,
-                              TNgPvtSnapshot *solution)
+static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t epoch,
+                                uint64_t sample, double sampleRate, int broadcastIonosphere,
+                                int preferGpsL1c, const TNgSbasCorrections *sbas,
+                                unsigned excludedChannel, TNgPvtSnapshot *solution)
 {
     double satellite[64][3], velocity[64][3], clocks[64], drifts[64], tx[64], rates[64], code[64];
     double nativeTx[64], rangeCorrection[64] = {0};
@@ -424,6 +472,8 @@ void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t e
     unsigned counts[NG_CONSTELLATION_COUNT] = {0}, clockColumn[NG_CONSTELLATION_COUNT] = {0};
     double nominal = 0, pos[NG_PVT_COLUMNS] = {0}, matrix[64][NG_PVT_COLUMNS], rhs[64];
     double correction[NG_PVT_COLUMNS];
+    double design[64][NG_PVT_COLUMNS], residuals[64];
+    unsigned channelIndices[64];
     double lat = 0, lon = 0, height = 0, residual = 0;
     memset(solution, 0, sizeof(*solution));
     solution->epoch = epoch;
@@ -439,7 +489,7 @@ void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t e
         const int gpsL1c = gps && t->gpsSignal != NG_GPS_L1_CA;
         const int fallback = gps && (gpsL1c != (preferGpsL1c != 0));
         double native, time;
-        if (fallback != (k >= 64)) {
+        if (k % 64 == excludedChannel || fallback != (k >= 64)) {
             continue;
         }
         if (!Align(t, epoch, sample, sampleRate, &native, &time, &rates[n])) {
@@ -476,6 +526,7 @@ void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t e
         selectedGpsPrns |= gpsPrnBit;
         broadcasts[n] = b;
         prns[n] = t->prn;
+        channelIndices[n] = k % 64;
         if (!n || time > nominal) {
             nominal = time;
         }
@@ -500,7 +551,6 @@ void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t e
         code[k] = NG_C * (nominal - tx[k]) + rangeCorrection[k];
     }
     for (iteration = 0; iteration < 20; ++iteration) {
-        residual = 0;
         egnosIonoCount = 0;
         memset(ionosphereCorrected, 0, sizeof(ionosphereCorrected));
         if (iteration) {
@@ -575,8 +625,9 @@ void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t e
                 ++ionosphereCorrected[systems[k] - 1];
             }
             rhs[k] = code[k] + NG_C * clocks[k] - range - pos[clockIndex] - tropo - iono;
-            residual += rhs[k] * rhs[k];
         }
+        memcpy(design, matrix, n * sizeof(design[0]));
+        memcpy(residuals, rhs, n * sizeof(residuals[0]));
         if (!Solve(matrix, rhs, n, cols, correction, NULL)) {
             return;
         }
@@ -593,6 +644,23 @@ void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t e
         }
     }
     if (iteration == 20) {
+        return;
+    }
+    for (unsigned rowIndex = 0; rowIndex < n; ++rowIndex) {
+        for (unsigned columnIndex = 0; columnIndex < cols; ++columnIndex) {
+            residuals[rowIndex] -= design[rowIndex][columnIndex] * correction[columnIndex];
+        }
+        residual += residuals[rowIndex] * residuals[rowIndex];
+    }
+    unsigned outlier;
+    if (!CheckCodeResiduals(design, residuals, n, cols, residual, &outlier)) {
+        return;
+    }
+    if (outlier != n) {
+        if (excludedChannel == 64) {
+            ComputePreferredGps(channels, epoch, sample, sampleRate, broadcastIonosphere,
+                                preferGpsL1c, sbas, channelIndices[outlier], solution);
+        }
         return;
     }
     Geodetic(pos, &solution->latitude, &solution->longitude, &solution->height);
@@ -695,6 +763,15 @@ void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t e
         solution->clockDrift = correction[3];
         solution->velocityAvailable = 1;
     }
+}
+
+void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t epoch,
+                              uint64_t sample, double sampleRate, int broadcastIonosphere,
+                              int preferGpsL1c, const TNgSbasCorrections *sbas,
+                              TNgPvtSnapshot *solution)
+{
+    ComputePreferredGps(channels, epoch, sample, sampleRate, broadcastIonosphere, preferGpsL1c,
+                        sbas, 64, solution);
 }
 
 void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
