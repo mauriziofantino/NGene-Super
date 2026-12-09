@@ -300,3 +300,140 @@ synchronized LNAV bit. Demodulation and observations retain their original
 1-ms cadence. The default remains 1 ms. The optional C/N0 cutoff uses valid
 estimates in the existing qualified-lock failure window and defaults to off.
 EGNOS has independent tap spacing and shares the configured tap count.
+
+
+## Holdover a NCO libero per GPS L1 C/A e Galileo E1-B
+
+Dopo la perdita della qualifica PLL su un flusso continuo, il canale
+mantiene slot, seed e fase degli NCO. Le frequenze di portante e codice
+sono quelle dell'ultimo controllo con rapporto PLL sopra 0,8. Il decoder
+perde la sincronizzazione e conserva il broadcast già decodificato
+mentre il canale è escluso dalle misure PVT. La UI espone lo stato
+Holdover e il funzionamento ad anello aperto.
+
+Ogni 100 ms il recupero usa il quadrato complesso del prompt per
+eliminare la polarità dati e valuta i residui Doppler entro ±40 Hz con
+passo 2,5 Hz attorno alla predizione. Per richiudere gli anelli servono
+concentrazione di fase sopra 0,8, prompt più forte di Early e Late e
+rispetto dell'eventuale soglia C/N₀. Il miglior residuo e la fase
+stimata vengono applicati alla portante. L'assegnazione e il riferimento
+temporale del codice vengono conservati. Il limite iniziale è 2 s
+di tempo segnale. Allo scadere, o alla prima discontinuità di campioni,
+lo slot torna al percorso di acquisizione esistente.
+
+Il test Windows copre un ritorno con 12,5 Hz di residuo Doppler,
+il timeout con disturbo persistente o solo rumore, e l'invalidazione
+immediata su GAP durante l'holdover. Nel replay HackRF a un worker,
+15 di 41 episodi osservati terminano in PLL sulla stessa assegnazione.
+Dieci riagganci GPS durante il gruppo attorno a 20,4 s si osservano entro
+circa 0,4 s dallo snapshot di ingresso in holdover. La telemetria è
+campionata ogni circa 200 ms. Il gruppo iniziale resta problematico:
+fra 7 e 12 s rimangono almeno tre PLL rispetto a zero nella prova di
+riferimento, ma alcuni slot richiedono ancora la ricerca completa.
+Questi conteggi riguardano il replay registrato, con scheduling
+dell'acquisizione variabile fra esecuzioni.
+
+Il controllo di rilascio per degrado graduale, la diagnosi della causa
+comune, le prove live della variante e le verifiche native Linux e
+macOS restano aperti. Il recupero qui descritto riguarda GPS L1 C/A e
+Galileo E1-B.
+
+
+### Salto di portante a C/N₀ alto e ritorno in FLL
+
+Il correlatore indipendente sul CI8 pre-condizionamento restituisce,
+prima e durante il gruppo a 19,25–20,35 s, una salita di portante di
+circa 116,5 Hz su GPS G15, G14 e G10. La misura deriva dal picco del
+prompt complesso elevato al quadrato, quindi lo scarto della frequenza
+misurata va diviso per due. I salti stimati sono +116,25, +116,75 e
++116,75 Hz. Dopo 20,45 s i residui tornano vicini ai valori precedenti.
+A L1 lo scarto è circa 0,074 ppm. In baseband equivale a circa
+42 gradi accumulati in 1 ms fra portante in ingresso e NCO. Il C/N₀,
+stimato dai momenti della potenza, può rimanere alto.
+
+Il salto è presente nei dati forniti al tracking. La misura riguarda
+l'I/Q dopo il front-end e non attribuisce il fenomeno a un componente
+specifico della catena RF, al riferimento di frequenza o al dispositivo.
+La vulnerabilità di EVO è la perdita della qualifica nel PLL durante
+il salto, con conseguente rilascio del canale nella versione iniziale.
+
+Per GPS L1 C/A, al primo degrado del rapporto PLL, EVO può riportare i
+prompt a un oscillatore di riferimento alla frequenza dell'ultimo
+aggancio valido. Una stima su 100 ms valuta residui fino a ±175 Hz. Per
+scarti oltre 40 Hz, richiede un picco centrato e concentrazione di fase
+sopra 0,8. La stima inizializza il FLL mantenendo slot, codice e seed.
+Il criterio di convergenza di frequenza già configurato riporta al
+PLL. Il TOW viene riqualificato prima di usare di nuovo il canale nel
+PVT. La soglia C/N₀ opzionale ha ora un contatore separato dal rapporto
+PLL. Un abbassamento persistente di C/N₀ esaurisce l'holdover anche se la
+fase rimane coerente.
+
+Nel replay HackRF di 35 s a un worker, gli abbandoni di assegnazione
+osservati scendono da 23 nel riferimento iniziale a 1 con ritorno in
+FLL. Tra 7 e 12 s il minimo dei PLL osservati passa da 0 a 11. La
+telemetria campionata rileva 54 transizioni PLL → FLL → PLL con
+identità di assegnazione invariata. Le esecuzioni possono differire
+nella tempistica di acquisizione. Il test sintetico impone un salto di
+117,5 Hz e il rientro, richiede entrambe le transizioni in FLL e
+verifica il recupero del Doppler. Un caso separato copre il rilascio
+con C/N₀ sotto soglia e fase coerente.
+
+I dettagli numerici sono nel run locale
+`build/hackrf-live-10m-20261209-100746/`, con confronto in
+`holdover-replay-comparison.json`. Il percorso di ritorno anticipato
+in FLL è verificato per GPS L1 C/A su Windows e con il replay acquisito.
+Rimangono la verifica live della variante, la misura della sorgente
+fisica del salto, l'estensione a Galileo e gli altri segnali e le
+verifiche native Linux e macOS.
+
+Il passaggio temporaneo PLL–FLL–PLL resta la strategia corrente.
+Il PLL assisted FLL è un intervento futuro.
+
+
+Prova live Windows con HackRF, 10:54–10:57 CET del 9 dicembre 2026,
+stessi parametri RF del replay d'origine. In 180,13 s sono state
+elaborate 1.473.984.000 coppie. Due assegnazioni di avvio sono state
+rilasciate prima del PLL. Nessuna assegnazione già in PLL è stata
+rilasciata. Da 60 s al termine tutti i 16 slot risultano in PLL.
+Zero gap, overflow o errori di trasporto contati, con picco ingress
+18/128. Non è stato osservato un episodio PLL–FLL–PLL nel live di
+questa durata. La verifica del recupero sul salto registrato rimane
+quella del replay sopra descritto. Telemetria e profilo effettivo in
+`build/hackrf-live-10m-20261209-100746/live-carrier-fll/`.
+
+
+### Verifica dell'allargamento temporaneo del PLL, 9 dicembre 2026
+
+Confronto Windows su 115 s della stessa cattura HackRF CI8 a
+16,3676 Msps. In tre intervalli da 1,2 s è stato aggiunto lo stesso
+salto di frequenza comune a tutti i campioni, con fase continua
+agli estremi. I salti erano +25, +60 e +117,5 Hz ai tempi di segnale
+55, 75 e 95 s. L'allargamento GPS L1 C/A iniziava alla perdita
+di qualifica PLL e durava al massimo 200 ms, con ritorno ai 15 Hz
+nominali prima del passaggio a FLL. Le varianti 18 e 30 Hz
+e la strumentazione sono rimaste in binari di laboratorio.
+
+Il replay a scheduling normale ha dato popolazioni di misure
+diverse prima del salto, per esempio 3 GPS usati nel riferimento e
+10 nel +20% prima del salto maggiore. Il confronto controllato ha
+quindi usato gli stessi 16 seed, assegnati agli stessi campioni,
+per tutte e tre le strategie. Il replay controllato non effettuava
+nuove acquisizioni. Tutti i run hanno elaborato 1.882.274.000
+coppie, zero gap e zero perdite contate.
+
+| Salto introdotto | 15 Hz, FLL al rilevamento | 18 Hz temporanei | 30 Hz temporanei |
+| --- | ---: | ---: | ---: |
+| +25 Hz | 3 | 3 | 3 |
+| +60 Hz | 11 | 11 | 11 |
+| +117,5 Hz | 8 | 8 | 8 |
+
+La tabella conta le epoche senza soluzione fra le 19 osservate a
+partire da ciascun salto. Su tutte le 115 epoche, i tre run hanno
+gli stessi istanti di misura e lo stesso esito di validità,
+66 fix ciascuno. Nei salti da 60 e 117,5 Hz, gli stessi dieci GPS
+passano a FLL sia all'inizio sia al rientro. Il tentativo con banda
+allargata aggiunge circa 200 ms al passaggio, senza recuperare
+epoche PVT. La modifica non è stata integrata.
+
+Risultati, codice del banco e seed riproducibili in
+`build/pll-bandwidth-ab/`, con riepilogo in `comparison.json`.

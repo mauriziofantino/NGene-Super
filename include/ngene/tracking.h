@@ -61,13 +61,14 @@ typedef struct {
     int mainPeakVerified;   /**< Galileo half-chip probes support the central BOC peak. */
     double codeDelayChips;  /**< Local code delay relative to acquisition prediction. */
     unsigned channelId;     /**< Stable slot identity, independent of assigned PRN. */
-    unsigned state;         /**< 0 waiting, 1 acquisition, 2 tracking. */
+    unsigned state;         /**< 0 waiting, 1 acquisition, 2 tracking, 3 holdover. */
     unsigned prn;           /**< Zero while unassigned. */
     unsigned constellation; /**< TNgConstellation for the assigned signal. */
 
     TNgGpsSignal gpsSignal; /**< GPS code used for the observation. Zero denotes L1 C/A. */
 
     int active;           /**< NCO and loop state valid in current epoch. */
+    int holdover;         /**< Open-loop recovery owns the slot and inhibits observations. */
     int pll;              /**< FLL convergence passed; does not establish navigation eligibility. */
     uint64_t epoch;       /**< Continuity generation. */
     uint64_t firstSample; /**< Integration start. */

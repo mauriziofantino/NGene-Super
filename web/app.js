@@ -786,10 +786,6 @@ function renderStatus(next) {
   $('written').textContent = bytes(BigInt(next.written_samples) * (['SC16_Q11','CI16'].includes(next.sample_format)?4n:2n));
   $('recordState').textContent = next.recording_state === 'recording' ? 'Recording active' : `Recording ${next.recording_state}`;
   $('dropped').textContent = pairs(next.known_dropped_samples); $('gaps').textContent = `${pairs(next.gap_events)} gap events`;
-  for (const counter of document.querySelectorAll('[data-counter]')) {
-    const value = $(counter.dataset.counter).textContent;
-    if (counter.textContent !== value) counter.textContent = value;
-  }
   $('inputQueue').textContent = `${pairs(next.input_queued_samples)} pairs`; $('recordQueue').textContent = `${pairs(next.recording_queued_samples)} pairs`;
   $('inputProgress').value = next.ingress_available ? Number(next.ingress_occupancy_percent) : 0;
   $('recordProgress').value = 100 * Number(next.recording_queued_samples) / (Number(savedValues['recording.queue_blocks']) * Number(savedValues['buffer.window_samples']) || 1);

@@ -2,7 +2,7 @@
 
 ## Operating model
 
-The top bar links to Home and the three workspaces. A horizontal row below the RX header provides the active workspace shortcuts and leaves the full width for data. GNSS Receiver provides direct links to configuration, channels and tracking, navigation data, Galileo OSNMA, and PVT with skyplot. Signal Monitoring provides shortcuts to the RF plots and settings. Home shows the module cards and four common stream counters. A compact set of RX counters remains visible in the shared RX bar.
+The three workspace cards and four live stream counters are shared across all views. Each card opens its workspace and shows the module state. The NGene brand returns to Home. The header links to Recording & replay and System health. GNSS Receiver provides direct links to configuration, channels and tracking, navigation data, Galileo OSNMA, and PVT with skyplot. Signal Monitoring provides shortcuts to the RF plots and settings.
 
 RX settings expand in the current workspace, with a full-page option for longer edits. Start streaming opens shared RX and holds it open until Stop streaming or end of input. The route and the state of the processing modules are independent. Spectrum, histogram and Morlet wavelets are selected by default. Apply & start streaming saves an edited profile in the same action. Stop streaming stops RX and its consumers. The workspaces also provide independent Start and Stop controls. The single INI form and draft are shared with GNSS configuration. Source, replay, session limits, buffers, recording and profile tools are available from the shared RX workspace. GNSS tabs cover signals, acquisition, tracking and navigation. The TX configuration area is reserved for Signal Generator and displays its availability.
 

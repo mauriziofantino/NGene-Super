@@ -48,17 +48,17 @@ const rows = entries => `<dl class="workspace-fields">${entries.map(([title, val
 const kpi = (label, value, detail) => `<article class="card workspace-kpi"><span>${label}</span><strong>${value}</strong><small>${detail}</small></article>`;
 const table = (columns, message) => `<div class="table-wrap workspace-table"><table><thead><tr>${columns.map(column => `<th scope="col">${column}</th>`).join('')}</tr></thead><tbody><tr><td colspan="${columns.length}" class="empty-table">${message}</td></tr></tbody></table></div>`;
 const unavailableNote = text => `<div class="workspace-callout"><strong>Not available in this receiver build.</strong> ${text}</div>`;
-function journeyMarkup() {
+function workspaceModulesMarkup() {
   const areas = [
-    ['monitoring', 'Signal Monitoring', 'rf', 'Spectrum, waterfall, wavelets and I/Q statistics.'],
-    ['receiver', 'GNSS Receiver', 'setup', 'Acquisition, tracking, navigation and PVT.'],
-    ['generator', 'Signal Generator', 'generator', 'Synthetic I/Q for file output or shared input.']
+    ['monitoring', 'Signal Monitoring', 'rf', 'showObservation', 'Spectrum, waterfall, wavelets and I/Q statistics.'],
+    ['receiver', 'GNSS Receiver', 'setup', 'showConfiguration', 'Acquisition, tracking, navigation and PVT.'],
+    ['generator', 'Signal Generator', 'generator', 'showGenerator', 'Synthetic I/Q for file output or shared input.']
   ];
-  return `<header class="workspace-hero"><div><h1>NGene EVO</h1><p>Configure the RX front-end above, then open a workspace. Start streaming opens the shared input. Start each processing module from its own workspace.</p></div></header>
-    <div class="module-grid">${areas.map(([id, name, view, text]) => `<section class="card module-card home-module-card">
+  return `<div class="module-grid">${areas.map(([id, name, view, controlId, text]) => `<section class="card module-card home-module-card">
       <span class="module-icon module-icon-${id}" aria-hidden="true"></span>
       <h2>${name}</h2><p>${text}</p><p data-module-state="${id}" class="badge">${id === 'generator' ? 'Unavailable in this build' : 'Inactive'}</p>
-      <p class="muted" data-module-summary="${id}"></p><div class="workspace-actions">${button(view, 'Open workspace')}
+      <p class="muted" data-module-summary="${id}"></p><div class="workspace-actions"><button type="button" class="quiet" id="${controlId}" data-view="${view}"
+        aria-controls="${ROUTES[view].id}" aria-label="Open ${name} workspace" aria-pressed="false">Open workspace</button>
       <button type="button" class="module-switch" role="switch" aria-checked="false" aria-label="${name} enabled" data-module-action="${id}" ${id === 'generator' ? 'aria-disabled="true"' : 'disabled'}>Activate</button>${id === 'generator' ? '' : `<button type="button" data-module-resume="${id}" hidden>Resume</button>`}</div></section>`).join('')}</div>`;
 }
 
@@ -186,9 +186,10 @@ function frequency(value, suffix, scale = 1e6) {
  * The application supplies snapshots; unavailable GNSS modules have no synthetic data.
  */
 export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings = () => {}, onBrowseReplay = () => {}, onPlotInterestChange = () => {}, onChannelInterest = () => {}, onOsnmaAccess} = {}) {
-  const renderers = {journey: journeyMarkup, tracking: trackingMarkup, navigation: navigationMarkup, pvt: pvtMarkup, osnma: osnmaMarkup};
+  document.getElementById('workspaceModules').innerHTML = workspaceModulesMarkup();
+  const renderers = { tracking: trackingMarkup, navigation: navigationMarkup, pvt: pvtMarkup, osnma: osnmaMarkup};
   for (const [name, render] of Object.entries(renderers)) {
-    const panel = document.getElementById(name === 'journey' ? 'homeModules' : ROUTES[name].id);
+    const panel = document.getElementById(ROUTES[name].id);
     if (panel) panel.innerHTML = render();
   }
   for (const [name, render] of [['record', recordingMarkup], ['health', healthMarkup]]) {
@@ -297,7 +298,8 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     }
     for (const item of nav) {
       const active = item.dataset.view === view;
-      item.classList.toggle('active', active); item.setAttribute('aria-pressed', String(active));
+      item.classList.toggle('active', active);
+      if (item.hasAttribute('aria-pressed')) item.setAttribute('aria-pressed', String(active));
       if (active) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
     }
     if (crumb && crumb.textContent !== ROUTES[view].label) crumb.textContent = ROUTES[view].label;
@@ -498,13 +500,13 @@ function channelStages(channel, status) {
   const sameEpoch = channel.epoch != null && String(channel.epoch) === String(pvt?.epoch);
   const sameAssignment = channel.tracking_start_sample == null ||
     (pvt?.sample != null && BigInt(pvt.sample) > BigInt(channel.tracking_start_sample));
-  const used = integrated && pvt?.available && sameEpoch && sameAssignment &&
+  const used = integrated && channel.state !== 3 && pvt?.available && sameEpoch && sameAssignment &&
     pvt.sky?.some(sat => sat.used !== false && sat.constellation === channel.constellation &&
       sat.prn === channel.prn &&
       (sat.constellation !== 1 || (sat.gps_signal ?? 0) === (channel.gps_signal ?? 0)));
   return {
     acquisition: channel.state === 1 ? 'Acquisition' : acquired ? 'Confirmed' : '—',
-    tracking: integrated ? 'Tracking' : channel.active ? 'Starting' : '—',
+    tracking: channel.state === 3 ? 'Holdover' : integrated ? 'Tracking' : channel.active ? 'Starting' : '—',
     decoding: channel.active && (channel.tow_valid || Number(channel.valid_subframes) > 0) ? 'Decoded' :
       signalPresentation(channel) === gpsL1cPresentation && Number(channel.navigation_symbols) > 0 ? 'Waiting for valid CNAV-2' :
       channel.bit_synchronized ? 'Demodulating' : '—',
@@ -544,7 +546,7 @@ function updateTracking(channels, run, status) {
   const table=document.querySelector('[data-tracking-table]');table.replaceChildren();
   const counts=document.createElement('p');
   const running=status?.state==='running';
-  counts.textContent=running?`${channels.length} channels | ${channels.filter(t=>t.state===2).length} tracking | ${channels.filter(t=>t.state===1).length} acquiring | ${channels.filter(t=>t.state===0).length} waiting`:`${channels.length} configured channels | Receiver ${status?.state||'disconnected'}`;
+  counts.textContent=running?`${channels.length} channels | ${channels.filter(t=>t.state===2).length} tracking | ${channels.filter(t=>t.state===3).length} holdover | ${channels.filter(t=>t.state===1).length} acquiring | ${channels.filter(t=>t.state===0).length} waiting`:`${channels.length} configured channels | Receiver ${status?.state||'disconnected'}`;
   table.append(counts);
   const wrap=document.createElement('div');wrap.className='channel-list-wrap';
   const grid=document.createElement('table');grid.className='channel-list';
@@ -565,7 +567,7 @@ function updateTracking(channels, run, status) {
     const stages=channelStages(t,status);
     const cn0=cn0Value(t);
     for(const value of [system,t.prn||'—',stages.acquisition,stages.tracking,
-      t.active?(t.pll?'PLL / DLL':'FLL / DLL'):'—',cn0?.toFixed(1)??'—',
+      t.active?(t.state===3?'Open loop':t.pll?'PLL / DLL':'FLL / DLL'):'—',cn0?.toFixed(1)??'—',
       t.active?Number(t.doppler_hz).toFixed(1):'—',reserved,stages.decoding,
       t.tow_valid?String(t.tow_seconds):'—',stages.pvt])row.insertCell().textContent=value;
     row.cells[1].style.color=signal?.colour || '';
@@ -653,6 +655,10 @@ function renderTracking(t,history,status) {
   satelliteSearchSpace?.setVisible(showMap);
   if(!t || !t.active || !Number(t.integrations)) {
     detail.textContent=t?`${t.active?'Waiting for first coherent integration':stages.acquisition==='Confirmed'?'Waiting for tracking assignment':t.state===1?'Acquisition in progress':'Waiting for an eligible search'} | C/N0 unavailable`:'No configured channels.';return;
+  }
+  if (t.state === 3) {
+    detail.textContent = 'Open-loop holdover. Checking for carrier recovery on this assignment.';
+    return;
   }
   const cn0=cn0Value(t);
   detail.textContent=`${status?.state!=='running'?'Receiver stopped; last observation | ':''}${t.pll?'PLL':'FLL pull-in'} / DLL | Doppler ${t.doppler_hz.toFixed(2)} Hz | code ${t.code_rate_hz.toFixed(3)} chip/s | C/N0 ${cn0===null?'unavailable':`${cn0.toFixed(1)} dB-Hz`} | ${(t.constellation===2||t.constellation===3)?(t.main_peak_verified?'BOC main peak verified':'BOC peak not yet consistent with the acquisition handoff'):t.constellation===4?`EGNOS L1 C/A ? ${t.valid_subframes} valid frames`:(signalPresentation(t)?.name || 'Unassigned')} | epoch ${t.epoch}, samples ${t.first_sample}-${t.end_sample}`;

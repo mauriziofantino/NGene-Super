@@ -60,12 +60,15 @@ static int Track(void *context, const TNgChannelId *id, TNgChannelState state,
     TNgTrackingSnapshot snapshot;
     int result;
     (void)id;
-    (void)state;
     result = NgTrackingProcess(context, window, error);
     NgTrackingRead(context, &snapshot);
-    *next = snapshot.active                ? NG_CHANNEL_TRACKING
-            : state == NG_CHANNEL_TRACKING ? NG_CHANNEL_HOLDOVER
-                                           : state;
+    if (snapshot.active) {
+        *next = snapshot.holdover ? NG_CHANNEL_HOLDOVER : NG_CHANNEL_TRACKING;
+    } else if (state == NG_CHANNEL_HOLDOVER) {
+        *next = NG_CHANNEL_FAST_REACQUISITION;
+    } else {
+        *next = state == NG_CHANNEL_TRACKING ? NG_CHANNEL_HOLDOVER : state;
+    }
     return result;
 }
 
@@ -95,7 +98,7 @@ static void Refresh(TNgChannelPool *pool)
         }
         pool->slots[k].channelId = k + 1;
         pool->slots[k].reservation = pool->reservation[k];
-        pool->slots[k].state = pool->slots[k].active ? 2u : 0u;
+        pool->slots[k].state = pool->slots[k].holdover ? 3u : pool->slots[k].active ? 2u : 0u;
         pool->jobs[k].id.satellite = pool->slots[k].prn;
         pool->jobs[k].id.constellation = pool->slots[k].constellation;
     }

@@ -40,6 +40,10 @@
 #include <stdlib.h>
 #include <string.h>
 #define NG_TRACKING_CHUNK 2048u
+#define NG_HOLDOVER_CHECK_MS 100u
+#define NG_HOLDOVER_MAX_DOPPLER_HZ 40.0
+#define NG_HOLDOVER_DOPPLER_STEP_HZ 2.5
+#define NG_GPS_CARRIER_STEP_MAX_HZ 175.0
 
 /** Private NCOs, integration accumulators and reusable block kernels. */
 struct TNgTracking {
@@ -65,24 +69,33 @@ struct TNgTracking {
     unsigned cn0Samples;           /**< Valid prompt moments accumulated since seed. */
     double lockI, lockQ;           /**< Classic length-100 PLL power means. */
     unsigned lockAge, failureMs;   /**< Signal-time acquisition/relock deadlines. */
+    unsigned cn0FailureMs;         /**< Separate duration below the configured signal cutoff. */
+    unsigned carrierProbeCount;    /**< GPS prompts in the current carrier-step test. */
+    uint64_t carrierProbeStart;    /**< Sample origin of the frozen probe oscillator. */
+    double carrierProbePhase;      /**< Frozen probe oscillator phase at that origin. */
     int qualified;                 /**< High PLL metric was established after the transient. */
-    double sideI[2], sideQ[2];     /**< Half-chip BOC qualification coherent sums. */
-    double peakPower[3];           /**< 100-ms accumulated left/prompt/right powers. */
-    unsigned peakMs;               /**< Signal-time age of the qualification sums. */
-    unsigned system;               /**< Constellation. */
-    unsigned period;               /**< Code length in chips. */
-    int started;                   /**< At least one window accepted after seed. */
-    uint64_t expected;             /**< Next contiguous sample. */
-    uint64_t start;                /**< Current integration origin. */
-    size_t accumulated;            /**< Samples accumulated so far. */
-    size_t target;                 /**< Samples in current coherent integration. */
-    int discardFirst;              /**< Discard the first partial primary-code period. */
-    double codePhase;              /**< Local code phase in chips. */
-    double carrierPhase;           /**< Local carrier phase in cycles. */
-    double carrierHz;              /**< IF plus estimated Doppler. */
-    double smoothedDopplerHz;      /**< Filtered output; carrier NCO stays untouched. */
-    double initialCarrier;         /**< Carrier anchor for Classic loop. */
-    double initialCode;            /**< Code-rate anchor for Classic loop. */
+    double trustedCarrierHz, trustedCodeRateHz; /**< Rates at the last qualified quality check. */
+    unsigned holdoverMs; /**< Signal milliseconds elapsed in open-loop recovery. */
+    double holdoverReal[NG_HOLDOVER_CHECK_MS]; /**< Real squared prompts within one check. */
+    double holdoverImag[NG_HOLDOVER_CHECK_MS]; /**< Imaginary squared prompts within one check. */
+    double holdoverPromptPower, holdoverEarlyPower, holdoverLatePower; /**< Code peak test. */
+    double sideI[2], sideQ[2]; /**< Half-chip BOC qualification coherent sums. */
+    double peakPower[3];       /**< 100-ms accumulated left/prompt/right powers. */
+    unsigned peakMs;           /**< Signal-time age of the qualification sums. */
+    unsigned system;           /**< Constellation. */
+    unsigned period;           /**< Code length in chips. */
+    int started;               /**< At least one window accepted after seed. */
+    uint64_t expected;         /**< Next contiguous sample. */
+    uint64_t start;            /**< Current integration origin. */
+    size_t accumulated;        /**< Samples accumulated so far. */
+    size_t target;             /**< Samples in current coherent integration. */
+    int discardFirst;          /**< Discard the first partial primary-code period. */
+    double codePhase;          /**< Local code phase in chips. */
+    double carrierPhase;       /**< Local carrier phase in cycles. */
+    double carrierHz;          /**< IF plus estimated Doppler. */
+    double smoothedDopplerHz;  /**< Filtered output; carrier NCO stays untouched. */
+    double initialCarrier;     /**< Carrier anchor for Classic loop. */
+    double initialCode;        /**< Code-rate anchor for Classic loop. */
     double coherentI[3], coherentQ[3];
     unsigned coherentPrompts;
     double loopStep[NG_LOOP_COUNT], loopIntegral[NG_LOOP_COUNT];
@@ -260,7 +273,8 @@ int NgTrackingSeed(TNgTracking *tracking, const TNgAcquisitionResult *result, TN
     tracking->m2 = tracking->m4 = tracking->cn0Smooth = 0;
     tracking->cn0Samples = 0;
     tracking->lockI = tracking->lockQ = 0;
-    tracking->lockAge = tracking->failureMs = 0;
+    tracking->lockAge = tracking->failureMs = tracking->cn0FailureMs = 0;
+    tracking->carrierProbeCount = 0;
     tracking->qualified = 0;
     tracking->peakMs = 0;
     memset(tracking->peakPower, 0, sizeof(tracking->peakPower));
@@ -704,6 +718,221 @@ static double L1cLoops(TNgTracking *tracking, double promptInPhase, double promp
     return phase;
 }
 
+/** Clear one integration before the next code period. */
+static void ClearIntegration(TNgTracking *tracking)
+{
+    memset(tracking->sumI, 0, sizeof(tracking->sumI));
+    memset(tracking->sumQ, 0, sizeof(tracking->sumQ));
+    tracking->beidouDataI = 0;
+    tracking->l1cDataI = tracking->l1cDataQ = 0;
+    tracking->cn0PromptI = tracking->cn0PromptQ = 0;
+    tracking->accumulated = 0;
+}
+
+/** Clear phase-dependent navigation state while retaining decoded broadcast data. */
+static void ResetCarrierNavigation(TNgTracking *tracking)
+{
+    const TNgBroadcast broadcast = tracking->navigation.snapshot.broadcast;
+    NgNavigationReset(&tracking->navigation);
+    NgTrackingRestoreBroadcast(tracking, &broadcast);
+    tracking->snapshot.navigation = tracking->navigation.snapshot;
+    tracking->transmitTimeValid = 0;
+    tracking->coherentPrompts = 0;
+}
+
+/** Preserve the NCO phases and propagate the last trusted rates without feedback. */
+static void BeginHoldover(TNgTracking *tracking)
+{
+    ResetCarrierNavigation(tracking);
+    tracking->carrierProbeCount = 0;
+    tracking->cn0Samples = 0;
+    tracking->m2 = tracking->m4 = tracking->cn0Smooth = 0;
+    tracking->carrierHz = tracking->trustedCarrierHz;
+    tracking->snapshot.codeRateHz = tracking->trustedCodeRateHz;
+    tracking->snapshot.pll = 0;
+    tracking->snapshot.holdover = 1;
+    tracking->snapshot.cn0Valid = 0;
+    tracking->snapshot.mainPeakVerified = 0;
+    tracking->snapshot.tapCount = 0;
+    tracking->holdoverMs = 0;
+    tracking->holdoverPromptPower = tracking->holdoverEarlyPower = tracking->holdoverLatePower = 0;
+    memset(tracking->peakPower, 0, sizeof(tracking->peakPower));
+    tracking->peakMs = 0;
+}
+
+/**
+ * Estimate residual Doppler and phase from squared prompts near the predicted NCO.
+ * The product of oscillator phasors is evaluated at integration midpoints.
+ */
+static double HoldoverCarrier(const TNgTracking *tracking, unsigned periodMs, double maxOffsetHz,
+                              double *frequencyHz, double *phaseCycles)
+{
+    const unsigned promptCount = NG_HOLDOVER_CHECK_MS / periodMs;
+    const double twoTurns = 12.566370614359173;
+    double bestPower = 0;
+    for (double offsetHz = -maxOffsetHz; offsetHz <= maxOffsetHz;
+         offsetHz += NG_HOLDOVER_DOPPLER_STEP_HZ) {
+        const double step = twoTurns * offsetHz * periodMs / 1000.0;
+        const double rotationI = cos(step);
+        const double rotationQ = -sin(step);
+        double carrierI = 1;
+        double carrierQ = 0;
+        double sumI = 0;
+        double sumQ = 0;
+        for (unsigned promptIndex = 0; promptIndex < promptCount; ++promptIndex) {
+            const double inPhase = tracking->holdoverReal[promptIndex];
+            const double quadrature = tracking->holdoverImag[promptIndex];
+            sumI += inPhase * carrierI - quadrature * carrierQ;
+            sumQ += inPhase * carrierQ + quadrature * carrierI;
+            const double nextI = carrierI * rotationI - carrierQ * rotationQ;
+            carrierQ = carrierI * rotationQ + carrierQ * rotationI;
+            carrierI = nextI;
+        }
+        const double power = sumI * sumI + sumQ * sumQ;
+        if (power > bestPower) {
+            bestPower = power;
+            *frequencyHz = offsetHz;
+            *phaseCycles = (atan2(sumQ, sumI) + (promptCount - 0.5) * step) / twoTurns;
+        }
+    }
+    return sqrt(bestPower);
+}
+
+/**
+ * Test 100 ms of open-loop prompts. Squaring z = I + jQ removes data polarity.
+ * The magnitude of sum(z?) / sum(|z|?) is the existing high PLL metric
+ * in the frame aligned to the estimated carrier phase. A centered code peak
+ * is required before applying half the argument as a carrier phase correction.
+ */
+static void CompleteHoldover(TNgTracking *tracking, double promptI, double promptQ,
+                             double earlyPower, double latePower)
+{
+    const double scale = 1.0 / (double)tracking->accumulated;
+    const double inPhase = promptI * scale;
+    const double quadrature = promptQ * scale;
+    const unsigned periodMs = tracking->period / 1023u;
+    const unsigned promptIndex = (tracking->holdoverMs % NG_HOLDOVER_CHECK_MS) / periodMs;
+    tracking->holdoverMs += periodMs;
+    const int referencePrompt = tracking->config.squareCarrier || tracking->config.mixerBits;
+    EstimateCn0(tracking, referencePrompt ? tracking->cn0PromptI * scale : inPhase,
+                referencePrompt ? tracking->cn0PromptQ * scale : quadrature,
+                (double)tracking->accumulated / tracking->stream.sampleRateHz);
+    tracking->holdoverReal[promptIndex] = inPhase * inPhase - quadrature * quadrature;
+    tracking->holdoverImag[promptIndex] = 2 * inPhase * quadrature;
+    tracking->holdoverPromptPower += inPhase * inPhase + quadrature * quadrature;
+    tracking->holdoverEarlyPower += earlyPower * scale * scale;
+    tracking->holdoverLatePower += latePower * scale * scale;
+    tracking->snapshot.firstSample = tracking->start;
+    tracking->snapshot.endSample = tracking->expected;
+    memset(tracking->sideI, 0, sizeof(tracking->sideI));
+    memset(tracking->sideQ, 0, sizeof(tracking->sideQ));
+    if (tracking->holdoverMs % NG_HOLDOVER_CHECK_MS == 0) {
+        double frequencyHz = 0;
+        double phaseCorrection = 0;
+        const double coherentPower = HoldoverCarrier(tracking, periodMs, NG_HOLDOVER_MAX_DOPPLER_HZ,
+                                                     &frequencyHz, &phaseCorrection);
+        const int belowCutoff = tracking->config.cn0CutoffDbHz > 0 &&
+                                (!tracking->snapshot.cn0Valid ||
+                                 tracking->snapshot.cn0DbHz < tracking->config.cn0CutoffDbHz);
+        if (!belowCutoff && coherentPower > 0.8 * tracking->holdoverPromptPower &&
+            tracking->holdoverPromptPower > tracking->holdoverEarlyPower &&
+            tracking->holdoverPromptPower > tracking->holdoverLatePower) {
+            tracking->carrierPhase =
+                fmod(tracking->carrierPhase + fmod(phaseCorrection, 1.0) + 1.0, 1.0);
+            tracking->carrierHz += frequencyHz;
+            tracking->initialCarrier = tracking->carrierHz;
+            tracking->initialCode = tracking->snapshot.codeRateHz;
+            tracking->carrierNco = tracking->codeNco = 0;
+            tracking->oldCarrierError = tracking->oldDllError = 0;
+            tracking->failureMs = tracking->cn0FailureMs = 0;
+            const double momentScale = periodMs / (2.0 * NG_HOLDOVER_CHECK_MS);
+            tracking->lockI = (tracking->holdoverPromptPower + coherentPower) * momentScale;
+            tracking->lockQ = (tracking->holdoverPromptPower - coherentPower) * momentScale;
+            tracking->snapshot.holdover = 0;
+            tracking->snapshot.pll = 1;
+        }
+        tracking->holdoverPromptPower = tracking->holdoverEarlyPower = tracking->holdoverLatePower =
+            0;
+    }
+    if (tracking->snapshot.holdover && tracking->holdoverMs >= NG_TRACKING_HOLDOVER_MS) {
+        tracking->snapshot.holdover = 0;
+        tracking->snapshot.active = 0;
+    }
+    ClearIntegration(tracking);
+}
+
+/**
+ * Recover a GPS carrier step while the same spreading code still correlates.
+ * Each squared complex prompt is re-referenced from the running PLL oscillator
+ * to the last trusted frequency. The 100-ms fit therefore measures residual
+ * input frequency rather than PLL motion. Only strong, centered code peaks
+ * and a coherent residual outside the narrow holdover range can move the NCO.
+ */
+static int RecoverGpsCarrierStep(TNgTracking *tracking, double promptI, double promptQ,
+                                 double earlyPower, double latePower)
+{
+    if (!tracking->failureMs || !tracking->snapshot.cn0Valid ||
+        (tracking->config.cn0CutoffDbHz > 0 &&
+         tracking->snapshot.cn0DbHz < tracking->config.cn0CutoffDbHz)) {
+        tracking->carrierProbeCount = 0;
+        return 0;
+    }
+    const double sampleRate = tracking->stream.sampleRateHz;
+    const double duration = (double)tracking->accumulated / sampleRate;
+    const double actualMidpoint = tracking->carrierPhase - 0.5 * duration * tracking->carrierHz;
+    if (!tracking->carrierProbeCount) {
+        tracking->carrierProbeStart = tracking->start;
+        tracking->carrierProbePhase = actualMidpoint - 0.5 * duration * tracking->trustedCarrierHz;
+        tracking->holdoverPromptPower = tracking->holdoverEarlyPower = tracking->holdoverLatePower =
+            0;
+    }
+    const double elapsed = (double)(tracking->expected - tracking->carrierProbeStart) / sampleRate;
+    const double predictedEnd = tracking->carrierProbePhase + elapsed * tracking->trustedCarrierHz;
+    const double referenceMidpoint = predictedEnd - 0.5 * duration * tracking->trustedCarrierHz;
+    const double angle = 6.2831853071795864769 * (actualMidpoint - referenceMidpoint);
+    const double cosine = cos(angle);
+    const double sine = sin(angle);
+    const double scale = 1.0 / (double)tracking->accumulated;
+    const double inPhase = (promptI * cosine - promptQ * sine) * scale;
+    const double quadrature = (promptI * sine + promptQ * cosine) * scale;
+    const unsigned promptIndex = tracking->carrierProbeCount++;
+    tracking->holdoverReal[promptIndex] = inPhase * inPhase - quadrature * quadrature;
+    tracking->holdoverImag[promptIndex] = 2 * inPhase * quadrature;
+    tracking->holdoverPromptPower += inPhase * inPhase + quadrature * quadrature;
+    tracking->holdoverEarlyPower += earlyPower * scale * scale;
+    tracking->holdoverLatePower += latePower * scale * scale;
+    if (tracking->carrierProbeCount < NG_HOLDOVER_CHECK_MS) {
+        return 0;
+    }
+    tracking->carrierProbeCount = 0;
+    if (tracking->holdoverPromptPower <= tracking->holdoverEarlyPower ||
+        tracking->holdoverPromptPower <= tracking->holdoverLatePower) {
+        return 0;
+    }
+    double residualHz = 0;
+    double phaseCycles = 0;
+    const double coherentPower =
+        HoldoverCarrier(tracking, 1, NG_GPS_CARRIER_STEP_MAX_HZ, &residualHz, &phaseCycles);
+    if (coherentPower <= 0.8 * tracking->holdoverPromptPower ||
+        fabs(residualHz) <= NG_HOLDOVER_MAX_DOPPLER_HZ) {
+        return 0;
+    }
+    tracking->carrierPhase = fmod(fmod(predictedEnd + phaseCycles, 1.0) + 1.0, 1.0);
+    tracking->carrierHz = tracking->trustedCarrierHz + residualHz;
+    tracking->initialCarrier = tracking->trustedCarrierHz = tracking->carrierHz;
+    tracking->carrierNco = tracking->oldCarrierError = 0;
+    tracking->oldI = tracking->oldQ = 0;
+    tracking->oldMean = tracking->meanFrequency = tracking->carrierHz;
+    tracking->snapshot.pll = 0;
+    tracking->qualified = 0;
+    tracking->lockAge = tracking->failureMs = tracking->cn0FailureMs = 0;
+    tracking->lockI = tracking->lockQ = 0;
+    ResetCarrierNavigation(tracking);
+    ClearIntegration(tracking);
+    return 1;
+}
+
+/** Update tracking loops and supervision after a coherent integration. */
 static void Complete(TNgTracking *tracking)
 {
     unsigned tapIndex;
@@ -714,8 +943,17 @@ static void Complete(TNgTracking *tracking)
                        tracking->sumQ[promptTap + 1] * tracking->sumQ[promptTap + 1];
     const int beidou = tracking->system == NG_CONSTELLATION_BEIDOU;
     const int l1c = tracking->snapshot.gpsSignal == NG_GPS_L1C_PILOT;
+    const int gpsCa = tracking->system == NG_CONSTELLATION_GPS && !l1c && !tracking->egnosPrompt;
     double promptInPhase = beidou ? tracking->sumQ[promptTap] : tracking->sumI[promptTap];
     double promptQuadrature = beidou ? -tracking->sumI[promptTap] : tracking->sumQ[promptTap];
+    if (tracking->snapshot.holdover) {
+        CompleteHoldover(tracking, promptInPhase, promptQuadrature, earlyPower, latePower);
+        return;
+    }
+    if (gpsCa && tracking->snapshot.pll &&
+        RecoverGpsCarrierStep(tracking, promptInPhase, promptQuadrature, earlyPower, latePower)) {
+        return;
+    }
     double error = 0;
     double dll = earlyPower + latePower > 0
                      ? (tracking->system == 1 ? 0.5 : 1.0 / 6.0) * (earlyPower - latePower) /
@@ -758,7 +996,7 @@ static void Complete(TNgTracking *tracking)
     const unsigned decisionUpdates =
         (tracking->config.fllDecisionIntervalMs + periodMs - 1) / periodMs;
     if (!beidou && !l1c && !tracking->snapshot.pll &&
-        tracking->snapshot.integrations % decisionUpdates == 0) {
+        ((tracking->lockAge + periodMs) / periodMs) % decisionUpdates == 0) {
         if (fabs(tracking->meanFrequency - tracking->oldMean) < tracking->config.fllTransitionHz) {
             tracking->snapshot.pll = 1;
             tracking->initialCarrier = tracking->carrierHz;
@@ -792,17 +1030,33 @@ static void Complete(TNgTracking *tracking)
             double ratio = total > 0 ? (tracking->lockI - tracking->lockQ) / total : 0;
             if (!tracking->qualified && ratio > 0.8) {
                 tracking->qualified = 1;
+                tracking->trustedCarrierHz = tracking->carrierHz;
+                tracking->trustedCodeRateHz = tracking->snapshot.codeRateHz;
             }
             if (tracking->qualified) {
                 const int belowCutoff = tracking->config.cn0CutoffDbHz > 0 &&
                                         tracking->snapshot.cn0Valid &&
                                         tracking->snapshot.cn0DbHz < tracking->config.cn0CutoffDbHz;
-                if (ratio < 0.4 || belowCutoff) {
+                if (belowCutoff) {
+                    tracking->cn0FailureMs += 100;
+                } else {
+                    tracking->cn0FailureMs = 0;
+                }
+                if (ratio < 0.4) {
                     tracking->failureMs += 100;
                 } else if (ratio > 0.8) {
                     tracking->failureMs = 0;
+                    if (!belowCutoff) {
+                        tracking->trustedCarrierHz = tracking->carrierHz;
+                        tracking->trustedCodeRateHz = tracking->snapshot.codeRateHz;
+                    }
                 }
-                if (tracking->failureMs > 1000) {
+                if (tracking->failureMs > 1000 || tracking->cn0FailureMs > 1000) {
+                    if (gpsCa || tracking->system == NG_CONSTELLATION_GALILEO) {
+                        BeginHoldover(tracking);
+                        ClearIntegration(tracking);
+                        return;
+                    }
                     tracking->snapshot.active = 0;
                 }
             }
@@ -892,12 +1146,7 @@ static void Complete(TNgTracking *tracking)
         tracking->snapshot.q[tapIndex] = tracking->sumQ[source] / (double)tracking->accumulated;
         tracking->snapshot.offset[tapIndex] = tracking->offsets[source];
     }
-    for (tapIndex = 0; tapIndex < tracking->config.tapCount; ++tapIndex) {
-        tracking->sumI[tapIndex] = tracking->sumQ[tapIndex] = 0;
-    }
-    tracking->beidouDataI = 0;
-    tracking->l1cDataI = tracking->l1cDataQ = 0;
-    tracking->accumulated = 0;
+    ClearIntegration(tracking);
 }
 
 /** Mix one chunk with the sinusoidal reference or the selected unquantized carrier. */
@@ -933,6 +1182,7 @@ int NgTrackingProcess(TNgTracking *tracking, const TNgIqView *window, TNgError *
         (tracking->started && window->meta.firstSample != tracking->expected) ||
         window->meta.firstSample < tracking->seed.firstSample) {
         tracking->snapshot.active = 0;
+        tracking->snapshot.holdover = 0;
         return NG_OK;
     }
     if (!tracking->started) {

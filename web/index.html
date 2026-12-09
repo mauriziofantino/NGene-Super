@@ -14,13 +14,7 @@
 <div class="receiver-app">
   <header class="application-header">
     <div class="application-bar">
-      <a class="brand workspace-brand" href="/" aria-label="NGene receiver home"><img class="brandmark" src="/ngene-logo.svg" alt="" width="42" height="42"><span>NGene<small>SOFTWARE GNSS RECEIVER</small></span></a>
-      <nav class="workspace-nav" aria-label="Workspaces">
-      <button type="button" class="workspace-nav-item" data-view="journey" aria-controls="journeyView" aria-pressed="false"><span class="workspace-nav-name">Home</span></button>
-      <button type="button" id="showObservation" class="workspace-nav-item" data-view="rf" aria-controls="observationView" aria-pressed="false"><span class="workspace-nav-name">Signal Monitoring</span></button>
-      <button type="button" id="showConfiguration" class="workspace-nav-item" data-view="setup" aria-controls="configurationView" aria-pressed="false"><span class="workspace-nav-name">GNSS Receiver</span></button>
-      <button type="button" class="workspace-nav-item" data-view="generator" aria-controls="generatorView" aria-pressed="false"><span class="workspace-nav-name">Signal Generator</span></button>
-    </nav>
+      <a class="brand workspace-brand" href="/" data-view="journey" aria-label="NGene receiver home"><img class="brandmark" src="/ngene-logo.svg" alt="" width="42" height="42"><span>NGene<small>SOFTWARE GNSS RECEIVER</small></span></a>
       <div class="topmeta"><span id="platform">Connecting&#8230;</span><span id="connection" class="connection">Offline</span><button id="exit" class="quiet" type="button">Exit service</button></div>
     </div>
     <div class="application-context">
@@ -45,16 +39,6 @@
             <span id="sharedRecording" class="badge">Recording off</span>
           </div>
         </div>
-        <div class="shared-module-status" aria-label="Processing status">
-          <button type="button" class="quiet" data-go="rf">Signal Monitoring <span class="badge" data-module-state="monitoring">Inactive</span></button>
-          <button type="button" class="quiet" data-go="setup">GNSS Receiver <span class="badge" data-module-state="receiver">Inactive</span></button>
-        </div>
-        <div class="source-counters" aria-label="Shared RX counters">
-          <span>Processed <strong data-counter="processed">0</strong> I/Q pairs</span>
-          <span>Delivery <strong data-counter="rate">—</strong></span>
-          <span>Lost <strong data-counter="dropped">0</strong> I/Q pairs</span>
-          <span>Written <strong data-counter="written">0 B</strong></span>
-        </div>
         <p id="sourceUnavailable" class="source-unavailable hidden" role="status"></p>
         <div id="notice" role="status" aria-live="polite" class="notice">The console is connecting to the local receiver.</div>
       </section>
@@ -65,7 +49,11 @@
   </div>
   <div id="quickRxForm"></div>
 </section>
-<div id="journeyView" class="hidden" data-workspace-view="journey" role="region" aria-label="Home"><div id="homeModules"></div><section class="metrics" aria-label="Live counters"><article class="metric card"><span>PROCESSED I/Q PAIRS</span><strong id="processed">0</strong><small id="windows">0 common windows</small></article><article class="metric card"><span>INPUT DELIVERY RATE</span><strong id="rate">—</strong><small id="elapsed">Elapsed 00:00</small></article><article class="metric card"><span>I/Q WRITTEN</span><strong id="written">0 B</strong><small id="recordState">Recording off</small></article><article class="metric card"><span>KNOWN INPUT LOSSES</span><strong id="dropped">0</strong><small id="gaps">0 gap events</small></article></section></div>
+<div id="journeyView" class="hidden" data-workspace-view="journey" role="region" aria-label="Home"><header class="workspace-hero"><h1>NGene EVO</h1></header></div>
+<section id="workspaceOverview" aria-label="Workspace controls and live counters">
+<nav id="workspaceModules" aria-label="Workspaces"></nav>
+<section class="metrics" aria-label="Live counters"><article class="metric card"><span>PROCESSED I/Q PAIRS</span><strong id="processed">0</strong><small id="windows">0 common windows</small></article><article class="metric card"><span>INPUT DELIVERY RATE</span><strong id="rate">—</strong><small id="elapsed">Elapsed 00:00</small></article><article class="metric card"><span>I/Q WRITTEN</span><strong id="written">0 B</strong><small id="recordState">Recording off</small></article><article class="metric card"><span>KNOWN INPUT LOSSES</span><strong id="dropped">0</strong><small id="gaps">0 gap events</small></article></section>
+</section>
 
 
 <nav id="gnssNavigation" class="workspace-nav workspace-section-nav gnss-navigation" hidden aria-label="GNSS receiver views">

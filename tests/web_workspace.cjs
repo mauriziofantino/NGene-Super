@@ -155,6 +155,8 @@ histogram_update_hz=20
         assert.equal(await page.locator(`#${id}`).isVisible(), other === key, `Only ${key} workspace should be displayed (${other})`);
         assert.equal(await page.locator(`#${id}`).getAttribute('data-workspace-view'), other, `${other} workspace identity`);
       }
+      assert(await page.locator('#workspaceOverview').isVisible(), 'Shared workspace cards and counters stay visible');
+      assert(await page.locator('#workspaceOverview #processed').isVisible());
       const nav = page.locator(`[data-view="${key}"]`).first();
       assert(key === 'source' || await nav.isVisible(), `${key} navigation remains available`);
       assert.equal(await nav.getAttribute('aria-current'), 'page', `${key} navigation has accessible current state`);
@@ -219,7 +221,7 @@ histogram_update_hz=20
 
     // Receiver configuration groups the full chain while keeping unavailable modules read-only.
     await select('setup');
-    assert.equal(await page.locator('#showConfiguration .workspace-nav-name').textContent(), 'GNSS Receiver');
+    assert.equal(await page.locator('#showConfiguration').getAttribute('aria-label'), 'Open GNSS Receiver workspace');
     assert.deepEqual(await page.locator('[data-settings]').evaluateAll(buttons => buttons.map(button => button.dataset.settings)), configurationTopics);
     const beforeConfiguration = writes.length;
     for (const topic of configurationTopics) {
@@ -265,9 +267,9 @@ histogram_update_hz=20
 
     await select('journey');
     assert.equal(await page.locator('#workspaceTour').count(), 0);
-    assert.deepEqual(await page.locator('[aria-label="Workspaces"] [data-view]').evaluateAll(nodes => nodes.map(node => node.dataset.view)), ['journey','rf','setup','generator']);
-    assert.deepEqual(await page.locator('.shared-module-status [data-go]').evaluateAll(nodes => nodes.map(node => node.dataset.go)), ['rf','setup']);
-    assert(await page.locator('#journeyView #processed').isVisible());
+    assert.deepEqual(await page.locator('[aria-label="Workspaces"] [data-view]').evaluateAll(nodes => nodes.map(node => node.dataset.view)), ['rf','setup','generator']);
+    assert.equal(await page.locator('.application-bar .workspace-nav').count(), 0);
+    assert(await page.locator('#workspaceOverview #processed').isVisible());
     await page.locator('#showConfiguration').click();
     await select('tracking');
     await page.goto(`${base}/#journey`);

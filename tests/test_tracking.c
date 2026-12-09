@@ -230,17 +230,22 @@ static void Cn0Reference(int squareCarrier, unsigned mixerBits)
     double reference = 10 * log10(2048000.0 / (2 * 8 * 8));
     fprintf(stderr, "C/N0 estimated %.3f, reference %.3f dB-Hz\n", snapshot.cn0DbHz, reference);
     CHECK(snapshot.cn0Valid && fabs(snapshot.cn0DbHz - reference) < 3);
-    /* A previously coherent channel must release its slot after Classic's
-       one-second relock timeout, rather than keep a stale PLL flag forever. */
-    for (; ms <= 31500; ++ms) {
+    /* Noise alone must exhaust the bounded holdover and release the slot. */
+    int observedHoldover = 0;
+    for (; ms <= 32000 + NG_TRACKING_HOLDOVER_MS; ++ms) {
         for (n = 0; n < 2048; ++n) {
             samples[n].i = (int8_t)lround(8 * Gaussian(&random));
             samples[n].q = (int8_t)lround(8 * Gaussian(&random));
         }
         view.meta.firstSample = (uint64_t)ms * 2048;
         CHECK(NgTrackingProcess(tracking, &view, &error) == NG_OK);
+        NgTrackingRead(tracking, &snapshot);
+        if (snapshot.holdover) {
+            observedHoldover = 1;
+            CHECK(snapshot.active && !snapshot.pll && !snapshot.navigation.towValid);
+        }
     }
-    NgTrackingRead(tracking, &snapshot);
+    CHECK(observedHoldover);
     CHECK(!snapshot.active && !snapshot.navigation.towValid);
     CHECK(NgTrackingSeed(tracking, &seed, &error) == NG_OK);
     view.meta.firstSample = (uint64_t)ms * 2048;
@@ -465,6 +470,99 @@ static void RunCorrelationContract(void)
     }
 }
 
+/** Exercise bounded GPS C/A holdover after a common carrier-phase disturbance. */
+static void HoldoverContract(int restore, int discontinuity, int carrierStep, int attenuation)
+{
+    const uint32_t sampleRate = 2048000;
+    const size_t samplesPerWindow = 2048;
+    const double tau = 6.2831853071795864769;
+    TNgTrackingConfig config;
+    TNgStreamInfo stream = {0};
+    TNgTracking *tracking;
+    TNgTrackingSnapshot snapshot;
+    TNgAcquisitionResult seed = {0};
+    TNgError error = {{0}};
+    TNgIq8 samples[2048];
+    int8_t chips[1023];
+    int held = 0;
+    int recovered = 0;
+    int released = 0;
+    unsigned fllReturns = 0;
+    int wasPll = 0;
+    double heldCodeRate = 0;
+    TNgIqView window = {samples, {0}, NG_FORMAT_CI8};
+    window.meta.count = samplesPerWindow;
+    window.meta.epoch = 9;
+    stream.sampleRateHz = sampleRate;
+    seed.prn = 7;
+    seed.confirmed = 1;
+    seed.epoch = window.meta.epoch;
+    NgTrackingDefaults(&config);
+    config.cn0CutoffDbHz = attenuation ? 35 : 0;
+    CHECK(NgGpsCaGenerate(seed.prn, chips, &error) == NG_OK);
+    CHECK(NgTrackingCreate(&config, &stream, NG_CONSTELLATION_GPS, &tracking, &error) == NG_OK);
+    CHECK(NgTrackingSeed(tracking, &seed, &error) == NG_OK);
+    for (size_t firstSample = 0; firstSample < 7 * sampleRate; firstSample += samplesPerWindow) {
+        const int disturbed =
+            firstSample >= 2 * sampleRate && (!restore || firstSample < 4 * sampleRate);
+        for (size_t index = 0; index < samplesPerWindow; ++index) {
+            const size_t sample = firstSample + index;
+            const size_t chip = sample * UINT64_C(1023) / samplesPerWindow % 1023;
+            const double offsetHz = attenuation ? 0
+                                    : disturbed ? (carrierStep ? 117.5 : 250.0)
+                                    : firstSample >= 4 * sampleRate && !carrierStep ? 12.5
+                                                                                    : 0;
+            const double phase =
+                (attenuation ? 0 : 1) + tau * offsetHz * (double)sample / (double)sampleRate;
+            const int amplitude =
+                attenuation && disturbed ? ((firstSample / samplesPerWindow) % 2 ? 20 : 60) : 50;
+            samples[index].i = (int8_t)lround(amplitude * chips[chip] * cos(phase));
+            samples[index].q = (int8_t)lround(amplitude * chips[chip] * sin(phase));
+        }
+        window.meta.firstSample = firstSample;
+        if (held && discontinuity) {
+            window.meta.flags = NG_BLOCK_GAP;
+        }
+        CHECK(NgTrackingProcess(tracking, &window, &error) == NG_OK);
+        NgTrackingRead(tracking, &snapshot);
+        if (carrierStep) {
+            CHECK(snapshot.active && !snapshot.holdover);
+            if (firstSample >= 2 * sampleRate && wasPll && !snapshot.pll) {
+                ++fllReturns;
+                CHECK(!snapshot.navigation.towValid);
+            }
+            wasPll = snapshot.pll;
+            if (firstSample == 3 * sampleRate) {
+                CHECK(snapshot.pll && fabs(snapshot.dopplerHz - 117.5) < 10);
+            }
+            if (firstSample == 5 * sampleRate) {
+                CHECK(snapshot.pll && fabs(snapshot.dopplerHz) < 10);
+            }
+            continue;
+        }
+        if (snapshot.holdover) {
+            CHECK(snapshot.active && !snapshot.pll && !snapshot.navigation.towValid);
+            CHECK(snapshot.acquisitionSeed.prn == seed.prn);
+            if (!held) {
+                heldCodeRate = snapshot.codeRateHz;
+            }
+            CHECK(snapshot.codeRateHz == heldCodeRate);
+            held = 1;
+        } else if (held && snapshot.active && snapshot.pll) {
+            CHECK(snapshot.trackingStartSample == 0 && snapshot.acquisitionSeed.prn == seed.prn);
+            CHECK(firstSample >= 4 * sampleRate && firstSample < 5 * sampleRate);
+            recovered = 1;
+            break;
+        } else if (held && !snapshot.active) {
+            released = 1;
+            break;
+        }
+    }
+    CHECK(carrierStep ? fllReturns >= 2 : held);
+    CHECK(carrierStep || (recovered == restore && released == !restore));
+    NgTrackingDestroy(tracking);
+}
+
 /** Compare arbitrary window splits and independent sign-XOR selection. */
 int main(void)
 {
@@ -507,6 +605,11 @@ int main(void)
     Convergence(2, 1, -1, -0.5, 1, 0, 1);
     Convergence(1, 0, 1, 0.12, 40, -0.5, 1);
     Convergence(2, 0, 1, 0.05, 40, -0.25, 1);
+    HoldoverContract(1, 0, 0, 0);
+    HoldoverContract(0, 0, 0, 0);
+    HoldoverContract(0, 1, 0, 0);
+    HoldoverContract(1, 0, 1, 0);
+    HoldoverContract(0, 0, 0, 1);
     puts("tracking contracts passed");
     return 0;
 }

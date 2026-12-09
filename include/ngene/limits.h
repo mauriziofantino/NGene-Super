@@ -1,6 +1,8 @@
 /** @file limits.h @brief Common units, dimensional limits and default receiver profile. */
 #ifndef NGENE_LIMITS_H
 #define NGENE_LIMITS_H
+
+#define NG_TRACKING_HOLDOVER_MS 2000u /**< Open-loop recovery budget in signal milliseconds. */
 #include <stdint.h>
 /** Largest complex FFT supported by the architecture-specific kernels. */
 #define NG_FFT_MAX_SIZE 16384
