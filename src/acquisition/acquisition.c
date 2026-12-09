@@ -54,9 +54,15 @@ struct TNgAcquisition {
     TNgAcquisitionSearchSpace *spaces;            /**< Completed display archives. */
     TNgAcquisitionPool *pool;                     /**< Shared scheduler. */
     unsigned nextPrn, captureLastPrn, activeJobs; /**< Published capture cursor and borrowers. */
-    unsigned nextCapturePrn; /**< Producer cursor for bounded B1C search batches. */
-    unsigned quota;          /**< Free receiver slots, published under pool mutex. */
-    uint32_t busyContexts;   /**< Pool-mutex-protected exclusive lanes. */
+    unsigned prnOrder[NG_SATELLITE_MAX_PRN];      /**< Cursor-to-PRN mapping. */
+    double assistedDoppler[NG_SATELLITE_MAX_PRN]; /**< Startup physical Doppler in Hz. */
+    double assistanceWidth;                       /**< Conservative Doppler half-width in Hz. */
+    uint64_t assistedPending; /**< At most one bounded search per predicted PRN. */
+    TNgAcquisitionCodeHint codeHints[NG_SATELLITE_MAX_PRN]; /**< Mutex-protected live references. */
+    uint64_t assistedCodeUsed; /**< Failed narrow searches return to the full grid. */
+    unsigned nextCapturePrn;   /**< Producer cursor for bounded B1C search batches. */
+    unsigned quota;            /**< Free receiver slots, published under pool mutex. */
+    uint32_t busyContexts;     /**< Pool-mutex-protected exclusive lanes. */
 };
 
 /** A worker has no RF cursor; it borrows one published capture and a private workspace. */
@@ -207,7 +213,8 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
             acquisition->nextPrn = acquisition->captureLastPrn + 1;
         }
         while (acquisition->nextPrn <= acquisition->captureLastPrn &&
-               (acquisition->excludedMask & (UINT64_C(1) << (acquisition->nextPrn - 1)))) {
+               (acquisition->excludedMask &
+                (UINT64_C(1) << (acquisition->prnOrder[acquisition->nextPrn - 1] - 1)))) {
             ++acquisition->nextPrn;
         }
         if (acquisition->nextPrn > acquisition->captureLastPrn) {
@@ -221,7 +228,7 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
             NgMutexUnlock(&acquisition->mutex);
             continue;
         }
-        prn = acquisition->nextPrn++;
+        prn = acquisition->prnOrder[acquisition->nextPrn++ - 1];
         for (lane = 0; lane < acquisition->contextCount; ++lane) {
             if (!(acquisition->busyContexts & (UINT32_C(1) << lane))) {
                 break;
@@ -234,6 +241,25 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
         RefreshJobs(acquisition);
         job->acquisition = acquisition;
         job->capture = acquisition->capture;
+        const uint64_t prnBit = UINT64_C(1) << (prn - 1);
+        if (acquisition->assistedPending & prnBit) {
+            job->capture.assistedDopplerHz = acquisition->assistedDoppler[prn - 1];
+            job->capture.assistedHalfWidthHz = acquisition->assistanceWidth;
+            acquisition->assistedPending &= ~prnBit;
+        }
+        const TNgAcquisitionCodeHint *hint = &acquisition->codeHints[prn - 1];
+        if (!(acquisition->assistedCodeUsed & prnBit) && hint->widthChips > 0 &&
+            hint->epoch == job->capture.origin.epoch) {
+            const double elapsed =
+                ((double)job->capture.origin.firstSample - (double)hint->sample) /
+                job->capture.stream.sampleRateHz;
+            if (fabs(elapsed) <= 2.0) {
+                job->capture.assistedCodeChips = hint->phaseChips + elapsed * hint->rateHz;
+                job->capture.assistedCodeWidthChips =
+                    hint->widthChips + fabs(elapsed) * hint->rateWidthHz;
+                acquisition->assistedCodeUsed |= prnBit;
+            }
+        }
         job->capture.displayPrn =
             NgMonotonicSeconds() < acquisition->observedUntil ? acquisition->observedPrn : 0;
         job->generation = acquisition->captureGeneration;
@@ -251,6 +277,42 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
         return 1;
     }
     return 0;
+}
+
+void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,
+                         const double dopplerHz[NG_SATELLITE_MAX_PRN], double uncertaintyHz)
+{
+    if (!acquisition) {
+        return;
+    }
+    unsigned cursor = acquisition->config.firstPrn;
+    acquisition->assistedPending = 0;
+    acquisition->assistanceWidth = uncertaintyHz;
+    for (unsigned passIndex = 0; passIndex < 2; ++passIndex) {
+        for (unsigned prn = acquisition->config.firstPrn; prn <= acquisition->config.lastPrn;
+             ++prn) {
+            const uint64_t bit = UINT64_C(1) << (prn - 1);
+            if (((visible & bit) != 0) != (passIndex == 0)) {
+                continue;
+            }
+            acquisition->prnOrder[cursor++ - 1] = prn;
+            if (passIndex == 0 && dopplerHz && uncertaintyHz > 0 && isfinite(dopplerHz[prn - 1])) {
+                acquisition->assistedDoppler[prn - 1] = dopplerHz[prn - 1];
+                acquisition->assistedPending |= bit;
+            }
+        }
+    }
+}
+
+void NgAcquisitionAssistCode(TNgAcquisition *acquisition,
+                             const TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN])
+{
+    /* A C/A timing hint does not resolve an L1C primary-code period. */
+    if (acquisition && acquisition->config.gpsMode == NG_GPS_CA_ONLY) {
+        NgMutexLock(&acquisition->mutex);
+        memcpy(acquisition->codeHints, hints, sizeof(acquisition->codeHints));
+        NgMutexUnlock(&acquisition->mutex);
+    }
 }
 
 /** Copy a native strategy's completed map on the worker that owns its private workspace. */
@@ -744,6 +806,7 @@ static int CreateWithDuration(const TNgAcquisitionConfig *config, const TNgStrea
     }
     acquisition->quota = wanted;
     acquisition->nextPrn = acquisition->nextCapturePrn = config->firstPrn;
+    NgAcquisitionAssist(acquisition, 0, NULL, 0);
     acquisition->captureLastPrn = config->lastPrn;
     acquisition->snapshot.enabled = 1;
     acquisition->snapshot.gpsMode = config->gpsMode;

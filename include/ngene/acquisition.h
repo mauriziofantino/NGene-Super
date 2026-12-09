@@ -94,12 +94,26 @@ typedef struct {
 
 /** Strategy input. All memory is immutable and owned by the runner until search returns. */
 typedef struct {
-    const TNgComplex *samples; /**< Native-rate ADC samples, never sign-quantized. */
-    size_t count;              /**< Contiguous pairs for the configured capture duration. */
-    TNgStreamInfo stream;      /**< Actual rate and digital IF, never inferred from device name. */
-    TNgBlockMeta origin;       /**< First capture sample and continuity generation. */
-    unsigned displayPrn;       /**< Frozen observer request; zero skips display reduction. */
+    const TNgComplex *samples;  /**< Native-rate ADC samples, never sign-quantized. */
+    size_t count;               /**< Contiguous pairs for the configured capture duration. */
+    TNgStreamInfo stream;       /**< Actual rate and digital IF, never inferred from device name. */
+    TNgBlockMeta origin;        /**< First capture sample and continuity generation. */
+    unsigned displayPrn;        /**< Frozen observer request; zero skips display reduction. */
+    double assistedDopplerHz;   /**< First-pass predicted physical Doppler in Hz. */
+    double assistedHalfWidthHz; /**< Zero disables narrowing. */
+    double assistedCodeChips;   /**< Predicted primary-code phase at the first capture sample. */
+    double assistedCodeWidthChips; /**< Code-phase uncertainty in chips; zero disables clipping. */
 } TNgAcquisitionCapture;
+
+/** Project one common sample-epoch code reference onto a later capture. */
+typedef struct {
+    uint64_t epoch;     /**< Continuity generation. */
+    uint64_t sample;    /**< Reference sample. */
+    double phaseChips;  /**< Primary-code phase at sample. */
+    double rateHz;      /**< Predicted primary-code rate in chips per second. */
+    double widthChips;  /**< Code-phase uncertainty at sample; zero means unavailable. */
+    double rateWidthHz; /**< Bound on code-rate error in chips per second. */
+} TNgAcquisitionCodeHint;
 
 /** Cooperative cancellation predicate; nonzero invalidates any pending result. */
 typedef int (*TNgAcquisitionCancel)(void *context);
@@ -115,6 +129,13 @@ typedef struct {
 } TNgAcquisitionStrategy;
 /** Opaque owned runner with one bounded capture and one worker. */
 typedef struct TNgAcquisition TNgAcquisition;
+
+/** Reorder the initial sweep and apply first-attempt Doppler bounds before workers receive input. */
+void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,
+                         const double dopplerHz[NG_SATELLITE_MAX_PRN], double uncertaintyHz);
+/** Publish bounds anchored to received navigation time; apply at most one per PRN per run. */
+void NgAcquisitionAssistCode(TNgAcquisition *acquisition,
+                             const TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN]);
 /** Set GPS PRN1..32, sinusoidal carrier and SIMD products; enabled by default. */
 void NgAcquisitionDefaults(TNgAcquisitionConfig *config);
 /** Select one display PRN with a short lease; zero removes interest. Never changes decisions. */

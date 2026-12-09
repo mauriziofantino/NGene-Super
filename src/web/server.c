@@ -860,6 +860,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         cJSON *p = cJSON_AddObjectToObject(object, "pvt");
         cJSON_AddBoolToObject(p, "available", s->available);
         cJSON_AddBoolToObject(p, "velocity_available", s->velocityAvailable);
+        cJSON_AddNumberToObject(p, "startup_assistance", s->startupAssistance);
         Number(p, "satellites", s->satellites);
         Number(p, "gps", s->gps);
         Number(p, "galileo", s->galileo);

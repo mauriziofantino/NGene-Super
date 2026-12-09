@@ -1113,6 +1113,7 @@ static void Complete(TNgTracking *tracking)
     }
     double elapsed =
         (double)(tracking->start - tracking->seed.firstSample) / tracking->stream.sampleRateHz;
+    tracking->snapshot.codePhaseChips = tracking->codePhase;
     double reference =
         fmod(tracking->seed.codePhaseChips +
                  elapsed * 1023000.0 * (1.0 + tracking->seed.dopplerHz / 1575420000.0),

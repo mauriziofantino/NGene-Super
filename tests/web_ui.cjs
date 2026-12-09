@@ -62,8 +62,32 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
         await page.locator('#' + id + ' summary').click();
       }
     };
+    await page.addInitScript(() => {
+      const NativeWebSocket = window.WebSocket;
+      window.testTelemetrySockets = [];
+      window.testPageHidden = false;
+      Object.defineProperty(document, 'hidden', {get: () => window.testPageHidden});
+      window.WebSocket = class extends NativeWebSocket {
+        constructor(...args) {
+          super(...args);
+          window.testTelemetrySockets.push(this);
+        }
+      };
+    });
     await page.goto(base);
     await page.waitForFunction(() => document.getElementById('connection').textContent === 'Connected');
+    await page.evaluate(() => {
+      window.testPageHidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.testTelemetrySockets.at(-1).close();
+    });
+    await page.waitForFunction(() => document.getElementById('connection').textContent === 'Disconnected');
+    await page.evaluate(() => {
+      window.testPageHidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(() => window.testTelemetrySockets.length === 2 &&
+      document.getElementById('connection').textContent === 'Connected');
     await state('stopped');
     await page.locator('#quickRxSettings').click();
     await page.locator('#showRxSettings').click();

@@ -15,6 +15,8 @@ void NgTrackingBankRead(TNgTrackingBank *bank, TNgTrackingSnapshot snapshots[32]
 void NgTrackingBankReadAll(TNgTrackingBank *bank, TNgTrackingSnapshot snapshots[64]);
 /** Copy the last common-epoch broadcast solution on the receiver owner thread. */
 void NgTrackingBankReadPvt(TNgTrackingBank *bank, TNgPvtSnapshot *snapshot);
+/** Load profile-local live assistance after linking all subscription banks. */
+void NgTrackingBankAssistance(TNgTrackingBank *bank, const char *profileDirectory);
 /** Set common-epoch PVT smoothing before receiver processing starts. */
 /** Receiver owner publishes optional correlator interest between window dispatches. */
 void NgTrackingBankReadEgnos(TNgTrackingBank *bank, TNgTrackingSnapshot *snapshot);

@@ -145,6 +145,14 @@ Prefix: `/api/v1`. Responses are JSON; 64-bit counters and revisions are **decim
 | POST `/shutdown` | `{}`; closes HTTP, stops the receiver, drains the recorder, and exits |
 | WebSocket `/events?token=…` | Client sends a `status` text frame; server replies with a JSON snapshot, or a terminal-shutdown event before closing |
 
+When a tab is hidden, the browser pauses telemetry polls and its own reply
+watchdog. On return it requests fresh status or reconnects the WebSocket
+without reloading the document or discarding an unsaved profile. An explicit
+terminal shutdown retains the suspended-console behavior.
+On Windows, the Edge regression closes the socket while the tab reports
+itself hidden and verifies that visibility restores status frames on a new
+socket in the same document. See local `build/receiver-focus-test.log`.
+
 202 means **accepted**, not completed. Wait for `completed_command_id >= command_id` and check `command_ok`, `state`, and `message`. A 409 response indicates a state, revision, or pending-operation conflict; 400 means invalid input; 403 means invalid origin/token. Profile-save failures are returned as 409 conflicts with an explanatory message.
 
 WebSocket telemetry is client-requested, with at most one outstanding request and one latest snapshot waiting to render. The GUI provides 1/2/4/10/20/30 Hz refresh limits. Three clients are allowed; requests less than 20 ms apart close the connection to limit abuse. The `status:MASK` command updates interest in PSD (bit 1), histograms (bit 2), and wavelets (bit 4). Plain `status` requests PSD and histograms. Each connection retains its own interest: disabling the final consumer immediately suspends collection, with a two-second expiry for silent clients. Responses contain empty arrays for unrequested or disabled diagnostics while retaining configuration and sequences. No raw I/Q is transmitted. JSON and networking run outside sample callbacks. Each PSD includes integrity statistics and a hash; see [ITERATION_04.md](ITERATION_04.md).

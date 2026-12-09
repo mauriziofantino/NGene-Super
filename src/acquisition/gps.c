@@ -433,6 +433,10 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     /* Same 667 Hz grid as Classic; explicitly cover both search edges. */
     for (bin = 0; bin <= 15; ++bin) {
         double frequency = bin == 15 ? 5000 : -5000 + (double)bin * 667;
+        if (capture->displayPrn != prn && capture->assistedHalfWidthHz > 0 &&
+            fabs(frequency - capture->assistedDopplerHz) > capture->assistedHalfWidthHz + 333.5) {
+            continue;
+        }
         if (cancel(cancelContext)) {
             return NG_END;
         }
@@ -448,10 +452,14 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
                     search->space.power[bin][column] = value;
                 }
             }
-            if (search->power[k] > best) {
+            const double codePhase = -(double)k * NG_GPS_CA_LENGTH / (double)search->size;
+            if (search->power[k] > best &&
+                (capture->displayPrn == prn || !(capture->assistedCodeWidthChips > 0) ||
+                 fabs(remainder(codePhase - capture->assistedCodeChips, NG_GPS_CA_LENGTH)) <=
+                     capture->assistedCodeWidthChips + 0.5 * NG_GPS_CA_LENGTH / search->size)) {
                 best = search->power[k];
                 doppler = frequency;
-                phase = -(double)k * NG_GPS_CA_LENGTH / (double)search->size;
+                phase = codePhase;
             }
         }
     }

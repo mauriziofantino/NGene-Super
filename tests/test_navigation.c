@@ -31,12 +31,12 @@ static uint32_t Word(uint32_t data, unsigned previous)
 }
 
 /** Feed known data through complete 20-ms coherent prompt integrations. */
-static void Frame(TNgNavigation *n, int inverted, int corrupt)
+static void Frame(TNgNavigation *n, int inverted, int corrupt, unsigned towIndex, unsigned id)
 {
-    unsigned k, b, ms, previous = 0;
-    uint64_t sample = 0;
+    unsigned k, b, ms, previous = (n->shift & 3u) ^ (inverted ? 3u : 0u);
+    uint64_t sample = n->epochs * 2400u;
     for (k = 0; k < 10; ++k) {
-        uint32_t data = k == 0 ? UINT32_C(0x8b0000) : k == 1 ? (12345u << 7) | (2u << 2) : 0;
+        uint32_t data = k == 0 ? UINT32_C(0x8b0000) : k == 1 ? (towIndex << 7) | (id << 2) : 0;
         uint32_t word = Word(data, previous);
         previous = word & 3u;
         if (corrupt && k == 5) {
@@ -79,19 +79,25 @@ int main(void)
         /* Already aligned bit timing isolates framing; full synchronization tested below. */
         n.snapshot.bitSynchronized = 1;
         n.shift = inversion ? 3u : 0u; /* Preceding D29/D30 in received polarity. */
-        Frame(&n, (int)inversion, 0);
+        Frame(&n, (int)inversion, 0, 12345u, 2u);
         CHECK(n.snapshot.symbols == 300);
         CHECK(n.snapshot.validSubframes == 1 && n.snapshot.towValid);
         CHECK(n.snapshot.towSeconds == 12345u * 6u && n.snapshot.subframeId == 2);
         CHECK(n.snapshot.boundarySample == UINT64_C(14400000));
-        for (k = 0; k < 301; ++k) {
+        Frame(&n, (int)inversion, 1, 12346u, 3u);
+        CHECK(n.snapshot.towValid && n.snapshot.validSubframes == 1 && n.snapshot.parityErrors);
+        CHECK(n.snapshot.boundarySample == UINT64_C(14400000));
+        Frame(&n, (int)inversion, 0, 12347u, 4u);
+        CHECK(n.snapshot.towValid && n.snapshot.validSubframes == 2);
+        CHECK(n.snapshot.boundarySample == UINT64_C(43200000));
+        for (k = 0; k < 600; ++k) {
             NgNavigationGpsBit(&n, 0, 0);
         }
         CHECK(!n.snapshot.towValid); /* A stale HOW never remains current indefinitely. */
     }
     NgNavigationReset(&n);
     n.snapshot.bitSynchronized = 1;
-    Frame(&n, 0, 1);
+    Frame(&n, 0, 1, 12345u, 2u);
     CHECK(!n.snapshot.validSubframes && !n.snapshot.towValid && n.snapshot.parityErrors);
     NgNavigationReset(&n);
     for (k = 0; k < 300; ++k) {

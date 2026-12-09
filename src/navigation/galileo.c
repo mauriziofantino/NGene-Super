@@ -115,8 +115,8 @@ void NgNavigationGalileoPrompt(TNgNavigation *navigation, double i, int pll, uin
     navigation->snapshot.bitSynchronized = 1;
     navigation->snapshot.validSubframes++;
     navigation->snapshot.subframeId = data[0] >> 2;
-    navigation->galileo.age = 0;
     if (NgBroadcastGalileo(&navigation->snapshot.broadcast, data)) {
+        navigation->galileo.age = 0;
         /* Galileo time words refer to the start of the two-second page. */
         navigation->snapshot.towSeconds =
             ((unsigned)navigation->snapshot.broadcast.tow + 2u) % 604800u;

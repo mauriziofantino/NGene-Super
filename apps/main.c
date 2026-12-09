@@ -1,4 +1,5 @@
 #include "tracking/bank.h"
+#include "platform/files.h"
 /** @file main.c
  * @brief NGene command-line and embedded console entry point.
  */
@@ -285,6 +286,14 @@ int main(int argc, char **argv)
     if (NgTrackingBankLink(trackingBanks[0], trackingBanks[1], &error) != NG_OK ||
         NgTrackingBankLink(trackingBanks[0], trackingBanks[2], &error) != NG_OK) {
         goto cleanup;
+    }
+    if (!config.recordOnly && config.frontend != NG_FRONTEND_FILE) {
+        char profilePath[320];
+        if (NgDirectoryPrepare(outputDirectory, profilePath, sizeof(profilePath)) != 0) {
+            NgFail(&error, "Cannot open the receiver profile directory for navigation cache");
+            goto cleanup;
+        }
+        NgTrackingBankAssistance(trackingBanks[0], profilePath);
     }
     result = NgReceiverRun(&config, &frontend, &conditioner,
                            acquisitionCount ? acquisitionChannels : NULL, acquisitionCount,

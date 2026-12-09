@@ -535,6 +535,11 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
         unsigned bins = search->periodsPerSecond == 100 ? 201u : 116u;
         for (bin = 0; bin < bins; ++bin) {
             double frequency = -5000 + (double)bin * step;
+            if (capture->displayPrn != prn && capture->assistedHalfWidthHz > 0 &&
+                fabs(frequency - capture->assistedDopplerHz) >
+                    capture->assistedHalfWidthHz + 0.5 * step) {
+                continue;
+            }
             if (cancel(cancelContext)) {
                 return NG_END;
             }
@@ -550,10 +555,15 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
                         search->space.power[bin][column] = value;
                     }
                 }
-                if (search->power[k] > best) {
+                const double codePhase = -(double)k * search->periodChips / (double)search->size;
+                if (search->power[k] > best &&
+                    (capture->displayPrn == prn || !(capture->assistedCodeWidthChips > 0) ||
+                     fabs(remainder(codePhase - capture->assistedCodeChips, search->periodChips)) <=
+                         capture->assistedCodeWidthChips +
+                             0.5 * search->periodChips / search->size)) {
                     best = search->power[k];
                     doppler = frequency;
-                    phase = -(double)k * search->periodChips / (double)search->size;
+                    phase = codePhase;
                 }
             }
             if (search->dataSideband) {

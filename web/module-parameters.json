@@ -639,6 +639,35 @@
           "topic": "navigation",
           "fields": [
             {
+              "key": "navigation.start_mode",
+              "label": "Receiver start",
+              "type": "select",
+              "default": "cold",
+              "options": [
+                {"value": "cold", "label": "Cold"},
+                {"value": "warm", "label": "Warm"},
+                {"value": "hot", "label": "Hot"}
+              ]
+            },
+            {
+              "key": "navigation.assistance_doppler_hz",
+              "label": "Startup Doppler uncertainty (Hz)",
+              "type": "number",
+              "default": 0,
+              "min": 0,
+              "max": 5000,
+              "hint": "Include oscillator and receiver motion uncertainty. Zero keeps the full Doppler grid."
+            },
+            {
+              "key": "navigation.assistance_position_m",
+              "label": "Last-fix uncertainty (m)",
+              "type": "number",
+              "default": 0,
+              "min": 0,
+              "max": 10000,
+              "hint": "Include possible receiver displacement. Zero requires each satellite's own live time."
+            },
+            {
               "key": "navigation.gps_pvt_signal",
               "label": "Preferred GPS signal in PVT",
               "type": "select",

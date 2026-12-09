@@ -207,6 +207,10 @@ is **partial Classic PVT integration**: per-satellite carrier smoothing and GPS 
 Klobuchar corrections are present; full weighted/adaptive Kalman processing,
 Galileo/EGNOS ionosphere and integrity/outlier qualification remain pending.
 
+Live startup has a profile-local [cold/warm/hot assistance path](STARTUP_ASSISTANCE.md)
+with previous position, broadcast age checks, ionosphere cache, first-pass
+acquisition bounds and optional RINEX 4 import. Hardware TTFF is still unmeasured.
+
 PLL power qualification and bounded loss/reacquisition now release failed slots;
 parsed broadcast data survives reacquisition, but fresh decoding must establish
 TOW. Complete Classic false-lock correction, NCO holdover and verified fast

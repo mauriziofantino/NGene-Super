@@ -7,7 +7,8 @@
 #include <string.h>
 
 /** Search for a fresh bit phase after two subframe durations without valid LNAV. */
-#define NG_GPS_LNAV_RESYNC_BITS 600u
+#define NG_GPS_LNAV_SUBFRAME_BITS 300u
+#define NG_GPS_LNAV_RESYNC_BITS (2u * NG_GPS_LNAV_SUBFRAME_BITS)
 
 /** Clear all assignment-owned data before the next signal epoch. */
 void NgNavigationReset(TNgNavigation *navigation)
@@ -52,16 +53,21 @@ int NgNavigationGpsParity(uint32_t *word)
 /** Decode a subframe only after all ten consecutive words pass parity. */
 void NgNavigationGpsBit(TNgNavigation *navigation, unsigned bit, uint64_t endSample)
 {
+    /* A rejected payload does not erase the last observed boundary. With
+     * continuous symbol timing, keep it through one missed 6-s subframe. */
+    const int anchored = navigation->snapshot.towValid;
     navigation->snapshot.symbols++;
     if (navigation->sinceValidBits < NG_GPS_LNAV_RESYNC_BITS) {
         navigation->sinceValidBits++;
     }
-    if (navigation->sinceValidBits > 300) {
+    if (navigation->sinceValidBits >= NG_GPS_LNAV_RESYNC_BITS) {
         navigation->snapshot.towValid = 0;
     }
     navigation->shift = (navigation->shift << 1) | (bit & 1u);
     if (!navigation->collecting) {
-        if ((navigation->shift & 255u) == 0x8bu || (navigation->shift & 255u) == 0x74u) {
+        const unsigned bitInSubframe = navigation->sinceValidBits % NG_GPS_LNAV_SUBFRAME_BITS;
+        if ((!anchored || bitInSubframe == 8) &&
+            ((navigation->shift & 255u) == 0x8bu || (navigation->shift & 255u) == 0x74u)) {
             navigation->collecting = 1;
             navigation->wordBits = 8;
             navigation->wordCount = 0;
@@ -74,7 +80,6 @@ void NgNavigationGpsBit(TNgNavigation *navigation, unsigned bit, uint64_t endSam
     navigation->wordBits = 0;
     if (!NgNavigationGpsParity(&navigation->shift)) {
         navigation->snapshot.parityErrors++;
-        navigation->snapshot.towValid = 0;
         navigation->collecting = 0;
         navigation->wordCount = 0;
         return;
@@ -83,7 +88,14 @@ void NgNavigationGpsBit(TNgNavigation *navigation, unsigned bit, uint64_t endSam
     if (navigation->wordCount == 10) {
         unsigned tow = ((navigation->words[1] >> 13) & 0x1ffffu) * 6u;
         unsigned id = (navigation->words[1] >> 8) & 7u;
-        if (((navigation->words[0] >> 22) & 255u) == 0x8bu && id >= 1 && id <= 5 && tow < 604800u) {
+        const unsigned elapsedSubframes = navigation->sinceValidBits / NG_GPS_LNAV_SUBFRAME_BITS;
+        const int timeConsistent =
+            !anchored ||
+            (navigation->sinceValidBits % NG_GPS_LNAV_SUBFRAME_BITS == 0 &&
+             tow == (navigation->snapshot.towSeconds + 6u * elapsedSubframes) % 604800u &&
+             id == (navigation->snapshot.subframeId - 1 + elapsedSubframes) % 5 + 1);
+        if (((navigation->words[0] >> 22) & 255u) == 0x8bu && id >= 1 && id <= 5 && tow < 604800u &&
+            timeConsistent) {
             navigation->snapshot.towValid = 1;
             navigation->snapshot.towSeconds = tow;
             navigation->snapshot.subframeId = id;
@@ -91,8 +103,9 @@ void NgNavigationGpsBit(TNgNavigation *navigation, unsigned bit, uint64_t endSam
             navigation->snapshot.boundarySample = endSample;
             NgBroadcastGps(&navigation->snapshot.broadcast, navigation->words, id);
             navigation->sinceValidBits = 0;
-        } else {
+        } else if (!timeConsistent) {
             navigation->snapshot.towValid = 0;
+            navigation->sinceValidBits = NG_GPS_LNAV_RESYNC_BITS;
         }
         navigation->collecting = 0;
         navigation->wordCount = 0;

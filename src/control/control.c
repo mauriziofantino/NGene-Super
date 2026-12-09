@@ -570,11 +570,19 @@ static int CreateChannels(TNgControl *c, TNgError *error)
                                      &c->channels[acquisitionCount++], &c->trackingBanks[2], error);
         }
         if (result == NG_OK) {
-            result = NgTrackingBankLink(c->trackingBanks[0], c->trackingBanks[2], error);
+            result =
+                NgTrackingBankLink(c->trackingBanks[0] ? c->trackingBanks[0] : c->trackingBanks[1],
+                                   c->trackingBanks[2], error);
         }
     }
 
     if (result == NG_OK) {
+        if (c->runConfig.frontend != NG_FRONTEND_FILE) {
+            TNgTrackingBank *owner = c->trackingBanks[0]   ? c->trackingBanks[0]
+                                     : c->trackingBanks[1] ? c->trackingBanks[1]
+                                                           : c->trackingBanks[2];
+            NgTrackingBankAssistance(owner, c->profileDirectory);
+        }
         result = NgChannelDispatchCreate(c->channels, acquisitionCount, 1, &c->dispatch, error);
     }
     return result;

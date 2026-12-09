@@ -34,3 +34,13 @@ eligible for position. At least one valid HOW was seen in both runs. The shorter
 establish position accuracy or reproduce the reported cluster shift. The
 reference executable was the existing local EVO build and acquisition timing
 may vary between runs. Live HackRF and 8.814 Msps remain unverified.
+
+After a live report of continued decoding loss, the GPS LNAV decoder
+separates rejection of a corrupted word from loss of the latest accepted
+HOW. It retains that anchor through one missed subframe while PLL and
+symbol timing remain continuous. It checks the next parity-valid HOW
+against the expected boundary, time and subframe ID, and expires the
+anchor after two misses. Galileo's TOW age resets on a TOW-bearing page.
+The tests exercise the skipped GPS subframe and subsequent recovery in
+both polarities. Live HackRF remains unverified.
+[IS-GPS-200N](https://www.navcen.uscg.gov/sites/default/files/pdf/gps/IS-GPS-200N.pdf).

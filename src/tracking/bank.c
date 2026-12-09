@@ -1,10 +1,13 @@
 /** @file bank.c @brief One receiver slot pool shared by all acquisition strategies. */
 #include "tracking/bank.h"
+#include "tracking/assistance.h"
 #include "tracking/egnos.h"
 #include "core/channel_dispatch.h"
 #include "platform/platform.h"
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <math.h>
 
 /** Signal batched per tracking dispatch. Tracking accepts arbitrary window splits, so this
  * changes only how often workers meet at the barrier (250 instead of 1000 times a second)
@@ -15,6 +18,8 @@
 typedef struct {
     TNgEgnos *egnos;               /**< Optional GPS L1 augmentation channel. */
     TNgPvtSnapshot pvt;            /**< Last common-epoch code/Doppler solve. */
+    TNgAssistance assistance;      /**< Profile-local aid, enabled only for live sources. */
+    TNgTrackingSnapshot aided[64]; /**< Private common-epoch PVT candidates. */
     double sampleRate;             /**< Actual source pairs per second. */
     uint64_t lastPvtSample;        /**< Last periodic solver invocation. */
     TNgTrackingConfig config;      /**< Frozen total capacity and reservations. */
@@ -405,10 +410,58 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
         (bank->pool->pvt.epoch != bank->pool->epoch || !bank->pool->lastPvtSample ||
          bank->pool->expected < bank->pool->lastPvtSample ||
          (double)(bank->pool->expected - bank->pool->lastPvtSample) >= bank->pool->sampleRate)) {
-        NgPvtComputePreferredGps(bank->pool->slots, bank->pool->epoch, bank->pool->expected,
-                                 bank->pool->sampleRate, bank->pool->config.broadcastIonosphere,
-                                 bank->pool->config.preferGpsL1c,
-                                 NgEgnosCorrections(bank->pool->egnos), &bank->pool->pvt);
+        TNgChannelPool *pool = bank->pool;
+        const double now = (double)time(NULL);
+        const int useAssistance =
+            pool->assistance.path[0] && pool->config.startMode != NG_START_COLD;
+        if (useAssistance && pool->config.startMode == NG_START_HOT &&
+            pool->config.assistancePositionM > 0 && pool->config.assistanceDopplerHz > 0) {
+            for (unsigned system = 1; system <= NG_CONSTELLATION_COUNT; ++system) {
+                if (!pool->acquisition[system - 1]) {
+                    continue;
+                }
+                TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN];
+                NgAssistanceCodeHints(&pool->assistance, pool->slots, system, pool->epoch,
+                                      pool->expected, pool->sampleRate, now,
+                                      pool->config.assistancePositionM,
+                                      pool->config.assistanceDopplerHz, hints);
+                NgAcquisitionAssistCode(pool->acquisition[system - 1], hints);
+            }
+        }
+        if (useAssistance) {
+            memcpy(pool->aided, pool->slots, sizeof(pool->aided));
+            NgAssistanceApplyIono(&pool->assistance, pool->aided, now);
+        }
+        NgPvtComputePreferredGps(useAssistance ? pool->aided : pool->slots, pool->epoch,
+                                 pool->expected, pool->sampleRate, pool->config.broadcastIonosphere,
+                                 pool->config.preferGpsL1c, NgEgnosCorrections(pool->egnos),
+                                 &pool->pvt);
+        if (!pool->pvt.available && pool->assistance.path[0] &&
+            pool->config.startMode == NG_START_HOT) {
+            const int aid =
+                NgAssistanceAlign(&pool->assistance, pool->aided, pool->epoch, pool->expected,
+                                  pool->sampleRate, now, pool->config.assistancePositionM);
+            if (aid) {
+                TNgPvtSnapshot candidate;
+                NgPvtComputePreferredGps(pool->aided, pool->epoch, pool->expected, pool->sampleRate,
+                                         pool->config.broadcastIonosphere,
+                                         pool->config.preferGpsL1c, NgEgnosCorrections(pool->egnos),
+                                         &candidate);
+                const double distance =
+                    hypot(hypot(candidate.ecef[0] - pool->assistance.position[0],
+                                candidate.ecef[1] - pool->assistance.position[1]),
+                          candidate.ecef[2] - pool->assistance.position[2]);
+                const unsigned states =
+                    3u + (candidate.gps > 0) + (candidate.galileo > 0) + (candidate.beidou > 0);
+                if (candidate.available &&
+                    (!(aid & 2) || (candidate.satellites > states &&
+                                    distance <= pool->config.assistancePositionM))) {
+                    candidate.startupAssistance = (unsigned)aid;
+                    pool->pvt = candidate;
+                }
+            }
+        }
+        NgAssistanceUpdate(&pool->assistance, pool->slots, &pool->pvt, now);
         bank->pool->pvt.egnosPrn = NgEgnosPrn(bank->pool->egnos);
         const TNgSbasCorrections *corrections = NgEgnosCorrections(bank->pool->egnos);
         bank->pool->pvt.egnosFrames = corrections ? corrections->frameCount : 0;
@@ -421,13 +474,43 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
 static const TNgChannelOps bankOps = {
     Process, (1u << NG_FORMAT_CI8) | (1u << NG_FORMAT_CI16) | (1u << NG_FORMAT_SC16_Q11), NULL, 0};
 
+/** Derive start-of-run priority and Doppler from the cached fix and valid broadcast. */
+void NgTrackingBankAssistance(TNgTrackingBank *bank, const char *profileDirectory)
+{
+    if (!bank) {
+        return;
+    }
+    TNgChannelPool *pool = bank->pool;
+    NgAssistanceOpen(&pool->assistance, profileDirectory);
+    if (pool->config.startMode == NG_START_COLD) {
+        return;
+    }
+    const double now = (double)time(NULL);
+    for (unsigned system = 1; system <= NG_CONSTELLATION_COUNT; ++system) {
+        uint64_t visible = 0;
+        double dopplerHz[NG_SATELLITE_MAX_PRN] = {0};
+        const unsigned limit = NgConstellationPrnLimit((TNgConstellation)system);
+        for (unsigned prn = 1; prn <= limit; ++prn) {
+            if (NgAssistancePredict(&pool->assistance, system, prn, NG_GPS_L1_CA, now,
+                                    &dopplerHz[prn - 1])) {
+                visible |= UINT64_C(1) << (prn - 1);
+            }
+        }
+        NgAcquisitionAssist(pool->acquisition[system - 1], visible, dopplerHz,
+                            pool->config.assistanceDopplerHz);
+    }
+}
+
 /** Join the pool before releasing any private state. */
 static void DestroyPool(TNgChannelPool *pool)
 {
-    unsigned k;
     if (!pool) {
         return;
     }
+    if (NgAssistanceSave(&pool->assistance) != 0) {
+        fprintf(stderr, "NGene: unable to save navigation cache %s\n", pool->assistance.path);
+    }
+    unsigned k;
     NgEgnosDestroy(pool->egnos);
     NgChannelDispatchDestroy(pool->dispatch);
     for (k = 0; k < pool->config.channelCount; ++k) {

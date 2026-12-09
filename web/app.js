@@ -752,7 +752,7 @@ function requestStatus() {
   // for the selected display refresh interval before notifying the receiver.
   statusRequestPending=true;
   const now = performance.now();
-  if (!connected() || waiting || now-lastRequest < 34 || now-lastResponse < 34) return;
+  if (document.hidden || !connected() || waiting || now-lastRequest < 34 || now-lastResponse < 34) return;
   statusRequestPending=false;waiting = true; lastRequest = performance.now(); socket.send(`status:${diagnosticInterest()}`);
 }
 function renderStatus(next) {
@@ -890,23 +890,107 @@ function suspendForTerminalShutdown() {
   log('Receiver announced terminal shutdown.');
   socket?.close(1000, 'service stopping');
 }
+let connecting = false;
+let reconnectTimer = null;
+
+/** A transient telemetry disconnect keeps the profile and command session alive. */
+function retryConnection() {
+  if (quitting || document.hidden || reconnectTimer !== null) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, 1000);
+}
 async function connect() {
-  if (quitting) return;
+  if (quitting || document.hidden || connecting || socket) return;
+  connecting = true;
   try {
     capabilities = await api('bootstrap'); token = capabilities.token;
-    $('platform').textContent = `${capabilities.os} / ${capabilities.architecture}`; $('version').textContent = `v${capabilities.version}`;
+    if (quitting || document.hidden) return;
+    $('platform').textContent = `${capabilities.os} / ${capabilities.architecture}`;
+    $('version').textContent = `v${capabilities.version}`;
     if (!moduleForm) {
       moduleForm = moduleParameters(await api('module-schema'));
       fields.push(...moduleForm.fields);
       receiverConfiguration = createReceiverConfiguration($('gnssSettings'), moduleForm.references);
     }
     await loadConfig();
-    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/v1/events?token=${encodeURIComponent(token)}`);
-    socket.onopen = () => { lastResponse=-Infinity; $('connection').textContent = 'Connected'; $('connection').classList.add('online'); waiting = false; log('Connected to NGene.'); requestStatus(); refreshFiles(); };
-    socket.onmessage = event => { waiting=false; lastResponse=performance.now(); try { const message=JSON.parse(event.data); if(message?.event==='service_stopping'&&message.source==='terminal'){suspendForTerminalShutdown();return;} pendingTelemetry=message; if(!renderPending){renderPending=true;requestAnimationFrame(()=>{renderPending=false;const latest=pendingTelemetry;pendingTelemetry=null;if(latest && connected() && !quitting)renderStatus(latest);});} } catch(error){log(`Invalid telemetry: ${error.message}`,true);} };
-    socket.onclose = () => { waiting = false; quiesceConsole(); $('connection').textContent = terminalShutdown ? 'Suspended' : quitting ? 'Service closed' : 'Disconnected'; if (!quitting) notice('Receiver disconnected. Reload the page after the service is available.', false, 'connection');};
-    socket.onerror = () => socket.close();
-  } catch (error) { $('connection').textContent = 'Disconnected'; notice(error.message, true); controls(); }
+    if (quitting || document.hidden) return;
+    const link = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/v1/events?token=${encodeURIComponent(token)}`);
+    socket = link;
+    link.onopen = () => {
+      if (socket !== link || quitting) return;
+      lastRequest = lastResponse = -Infinity;
+      waiting = false;
+      $('connection').textContent = 'Connected';
+      $('connection').classList.add('online');
+      $('files').inert = false;
+      notice('Connected to NGene.', false, 'connection');
+      log('Connected to NGene.');
+      controls();
+      requestStatus();
+      refreshFiles();
+    };
+    link.onmessage = event => {
+      if (socket !== link || quitting) return;
+      waiting = false;
+      lastResponse = performance.now();
+      try {
+        const message = JSON.parse(event.data);
+        if (message?.event === 'service_stopping' && message.source === 'terminal') {
+          suspendForTerminalShutdown();
+          return;
+        }
+        pendingTelemetry = message;
+        if (!renderPending) {
+          renderPending = true;
+          requestAnimationFrame(() => {
+            renderPending = false;
+            const latest = pendingTelemetry;
+            pendingTelemetry = null;
+            if (latest && connected()) renderStatus(latest);
+          });
+        }
+      } catch (error) {
+        log(`Invalid telemetry: ${error.message}`, true);
+      }
+    };
+    link.onclose = () => {
+      if (socket !== link) return;
+      socket = null;
+      waiting = false;
+      pendingTelemetry = null;
+      $('connection').classList.remove('online');
+      $('connection').textContent = terminalShutdown ? 'Suspended' : quitting ? 'Service closed' : 'Disconnected';
+      controls();
+      if (!quitting) {
+        notice('Telemetry connection interrupted. Reconnecting?', false, 'connection');
+        retryConnection();
+      }
+    };
+    link.onerror = () => link.close();
+  } catch (error) {
+    if (!quitting) {
+      $('connection').textContent = 'Disconnected';
+      notice(error.message, true, 'connection');
+      controls();
+      retryConnection();
+    }
+  } finally {
+    connecting = false;
+  }
+}
+
+/** Resume an idle or interrupted connection without refreshing the profile page. */
+function resumeTelemetry() {
+  if (quitting || document.hidden) return;
+  if (!socket) {
+    connect();
+  } else if (waiting && performance.now() - lastRequest > 4000) {
+    socket.close();
+  } else {
+    requestStatus();
+  }
 }
 const analysisFields = [
   ['spectrum_enabled','Spectrum enabled',['true','false']],
@@ -1895,10 +1979,12 @@ for(const id of waveletIds){
     requestStatus();
   });
 }
-document.addEventListener('visibilitychange',requestStatus);
+document.addEventListener('visibilitychange', resumeTelemetry);
+window.addEventListener('focus', resumeTelemetry);
+window.addEventListener('pageshow', resumeTelemetry);
 $('hackrfPreset').addEventListener('click', () => { Object.assign(values, {'frontend.type':'hackrf','frontend.stream_format':'auto','frontend.sample_rate_hz':'16000000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'16000','hackrf.bandwidth_hz':'0','hackrf.lna_gain_db':'16','hackrf.vga_gain_db':'20','hackrf.rf_amp':'false','hackrf.antenna_power':'false','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'}); buildForm(); dirtyState(true); });
 $('exit').addEventListener('click', async () => { if (!confirm('Stop the receiver, finish recording and close the local NGene service?')) return; try { await api('shutdown', {}); quitting = true; notice('NGene is closing. Restart ngene --web to reconnect.'); } catch (error) { notice(error.message, true); } });
-const statusTimer = setInterval(() => { if (waiting && performance.now() - lastRequest > 4000) socket?.close(); else if (statusRequestPending||performance.now() - lastRequest >= Number($('refresh').value)) requestStatus(); }, 10);
+const statusTimer = setInterval(() => { if (document.hidden || quitting) return; if (waiting && performance.now() - lastRequest > 4000) socket?.close(); else if (statusRequestPending||performance.now() - lastRequest >= Number($('refresh').value)) requestStatus(); }, 10);
 
 const plotResizeObserver=new ResizeObserver(schedulePlotDraw);
 for(const id of ['spectrum','waterfall','waterfall3D','histogramI','histogramQ',...waveletIds])plotResizeObserver.observe($(id));
