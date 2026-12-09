@@ -637,7 +637,9 @@ int NgConfigRead(FILE *input, TNgConfig *config, TNgError *error)
 {
     char line[1024];
     char section[64] = "";
-    char keys[128][128];
+    /* A complete profile currently needs more than 128 keys. Keep room for
+     * additional settings while bounding duplicate-key tracking. */
+    char keys[256][128];
     size_t number = 0;
     size_t keyCount = 0;
     if (input == NULL || config == NULL) {
@@ -702,7 +704,7 @@ int NgConfigRead(FILE *input, TNgConfig *config, TNgError *error)
                 return NgFail(error, "Duplicate config key %s", key);
             }
         }
-        if (keyCount == 128) {
+        if (keyCount == sizeof(keys) / sizeof(keys[0])) {
             return NgFail(error, "Too many config keys");
         }
         (void)CopyText(keys[keyCount++], sizeof(keys[0]), key);

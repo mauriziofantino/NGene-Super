@@ -118,7 +118,11 @@ int main(void)
     NgControlConfig(c, &saved, &revision);
     CHECK(revision == 2);
     snprintf(path, sizeof(path), "%s/receiver.ini", directory);
-    CHECK(NgConfigLoad(path, &saved, &error) == NG_OK);
+    const int loadResult = NgConfigLoad(path, &saved, &error);
+    if (loadResult != NG_OK) {
+        fprintf(stderr, "Cannot reload saved controller profile: %s\n", error.message);
+    }
+    CHECK(loadResult == NG_OK);
     CHECK(saved.sampleRateHz == cfg.sampleRateHz && saved.runSeconds == 0);
     file = tmpfile();
     CHECK(file != NULL);
