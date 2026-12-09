@@ -560,7 +560,7 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
                     (capture->displayPrn == prn || !(capture->assistedCodeWidthChips > 0) ||
                      fabs(remainder(codePhase - capture->assistedCodeChips, search->periodChips)) <=
                          capture->assistedCodeWidthChips +
-                             0.5 * search->periodChips / search->size)) {
+                             0.5 * search->periodChips / (double)search->size)) {
                     best = search->power[k];
                     doppler = frequency;
                     phase = codePhase;
