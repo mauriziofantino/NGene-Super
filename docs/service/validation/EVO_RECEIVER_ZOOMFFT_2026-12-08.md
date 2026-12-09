@@ -236,3 +236,51 @@ aggiornati coprono l'UI e la persistenza del seed, con uno script dedicato
 al riferimento spettrale. Non è stato aggiunto profiling al programma
 operativo. La suite non include misure live con SiGe collegato né
 esecuzioni native Linux e macOS.
+
+
+## 4. Confronto delle tre FFT su SiGe, 9 dicembre 2026
+
+A 16384 punti, il replay CI8 SiGe del 27 novembre ha riprodotto il picco
+artificiale della scaled a +499,50 Hz con le divisioni troncate. Il picco
+del gruppo che parte da 0 Hz era a −59,051 dBFS/bin, contro −74,368 dBFS/bin
+per float. L'arrotondamento al più vicino con parità in caso di mezzo passo
+(compreso in `e7f10dc`) aveva ridotto il livello a −72,527 dBFS/bin. La
+conversione a guadagno fisso lasciava ancora molto margine Q14 inutilizzato
+a banda intera quando i campioni SiGe occupavano solo pochi livelli ADC.
+
+La scaled a banda intera usa ora un guadagno binario comune a tutti i
+segmenti Welch del burst. Il massimo modulo delle componenti centrate
+determina il guadagno, così i campioni restano entro ±16384. La PSD
+compensa il quadrato del guadagno. La FFT continua a dividere per due a
+ogni stadio. L'offset DC rimane la stima del preprocessore e il gruppo
+centrale conserva la potenza effettivamente calcolata.
+
+Replay Windows Release, 8,1838 Msps, Hann, stesso burst iniziale per i
+tre modi. I valori sono i massimi nei gruppi di 16 bin che partono da 0 Hz.
+
+| Decimazione | Segmenti Welch | Float | Integer precise | Integer scaled | Scaled − float |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | −74,642 | −74,642 | −74,647 | −0,005 dB |
+| 1 | 4 | −74,368 | −74,368 | −74,379 | −0,011 dB |
+| 4 | 1 | −77,524 | −77,524 | −77,541 | −0,017 dB |
+| 4 | 4 | −79,834 | −79,835 | −79,863 | −0,029 dB |
+
+A banda intera e quattro segmenti, tutte e tre le FFT individuano il
+picco nativo a −4,0919 MHz, con 0,004 dB di differenza scaled–float.
+Sui 1024 gruppi pubblicati, a banda intera lo scarto assoluto massimo
+rispetto a float è 0,001 dB per precise e 0,061 dB per scaled (95º
+percentile scaled 0,027 dB). A zoom ×4, i massimi rispettivi sono 0,002
+e 0,484 dB (95º percentile scaled 0,090 dB).
+Nel sintetico a coppie I/Q opposte e quattro segmenti, il gruppo centrale
+della scaled scende da −81,278 a −114,391 dBFS/bin. Float restituisce
+−117,849 dBFS/bin sullo stesso gruppo. La quantizzazione per stadio
+rimane visibile nei minimi spettrali profondi.
+
+`FullBandScaledNoise` in `tests/test_analysis.c` verifica il rumore CI8
+debole a media zero, con soglia sui gruppi adiacenti a DC e confronto del
+livello del picco con float. Restano da verificare SiGe live e i job
+nativi Linux e macOS sulle modifiche del 9 dicembre. Su Windows passano
+`analysis_worker_contract`, `fft_integer_contract` e il confronto con il
+riferimento offline in `tests/zoom_fft_reference.cjs`. Il controllo layout
+dei due file C modificati passa; il target globale segnala violazioni
+preesistenti nei file FFT e Web.

@@ -367,6 +367,53 @@ static double BandPower(const TNgAnalysisSnapshot *frame, double lowHz, double h
     return 10 * log10(power / (double)bins);
 }
 
+/** @brief Check low-level full-band noise for a false peak around DC. */
+static void FullBandScaledNoise(void)
+{
+    enum { PAIRS = 16384 };
+
+    static TNgIq8 samples[PAIRS];
+    uint32_t randomState = 127;
+    for (size_t sampleIndex = 0; sampleIndex < PAIRS; sampleIndex += 2) {
+        randomState = randomState * UINT32_C(1664525) + UINT32_C(1013904223);
+        const int inPhase = (int)(randomState >> 24) % 7 - 3;
+        const int quadrature = (int)((randomState >> 16) & 255) % 7 - 3;
+        samples[sampleIndex].i = (int8_t)inPhase;
+        samples[sampleIndex].q = (int8_t)quadrature;
+        samples[sampleIndex + 1].i = (int8_t)-inPhase;
+        samples[sampleIndex + 1].q = (int8_t)-quadrature;
+    }
+
+    TNgAnalysisConfig config;
+    TNgError error = {{0}};
+    TNgAnalysis *analysis;
+    TNgIqView input = {samples, {0}, NG_FORMAT_CI8};
+    input.meta.count = PAIRS;
+    NgAnalysisDefaults(&config);
+    config.fftSize = PAIRS;
+    config.averages = 1;
+    config.window = NG_WINDOW_HANN;
+    config.histogramEnabled = 0;
+    const TNgSearchFftMode modes[] = {NG_SEARCH_FFT_FLOAT, NG_SEARCH_FFT_INTEGER_PRECISE,
+                                      NG_SEARCH_FFT_INTEGER_SCALED};
+    double referencePeak = 0;
+    for (size_t modeIndex = 0; modeIndex < sizeof(modes) / sizeof(modes[0]); ++modeIndex) {
+        config.fftMode = modes[modeIndex];
+        CHECK(NgAnalysisCreate(2097152, &config, &analysis, &error) == NG_OK);
+        NgAnalysisInterest(analysis, 1, NgMonotonicSeconds() + 2);
+        Submit(analysis, &input, 0);
+        WaitResult(analysis, 1);
+        const size_t centerGroup = snapshot.spectrumBins / 2;
+        CHECK(snapshot.spectrumDbfs[centerGroup - 1] < -105);
+        CHECK(snapshot.spectrumDbfs[centerGroup] < -105);
+        if (modeIndex == 0) {
+            referencePeak = snapshot.peakDbfs;
+        }
+        CHECK(fabs(snapshot.peakDbfs - referencePeak) < 0.1);
+        NgAnalysisDestroy(analysis);
+    }
+}
+
 /** @brief Compare both sides of a broadband spectral edge at equal frequency resolution. */
 static void ZoomBroadbandCapture(void)
 {
@@ -497,6 +544,7 @@ static void WaterfallSnapshot(void)
 int main(void)
 {
     ZoomCapture();
+    FullBandScaledNoise();
     ZoomBroadbandCapture();
     TNgAnalysisConfig c;
     TNgAnalysis *a;

@@ -519,6 +519,7 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
     int removedDc[2];
     int source = b->kind ? c->histogramPre : c->spectrumPre;
     int fftAttenuated = 0;
+    unsigned scaledWindowShift = 15;
     int adcLimit = b->format == NG_FORMAT_CI16       ? 32768
                    : b->format == NG_FORMAT_SC16_Q11 ? 2048
                                                      : 128;
@@ -643,16 +644,31 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             }
             a->searchPlanSize = n;
         }
-        /* Offset subtraction can extend beyond the ADC range. Keep every FFT
-         * component inside its Q14 contract, then restore power normalization. */
         if (!zoomed) {
-            for (k = 0; k < 2 * b->count; ++k) {
-                if (k % 2048 == 0 && BurstCurrent(a, b) == 0) {
+            int32_t peakComponent = 0;
+            for (size_t componentIndex = 0; componentIndex < 2 * b->count; ++componentIndex) {
+                if (componentIndex % 2048 == 0 && BurstCurrent(a, b) == 0) {
                     return 0;
                 }
-                if (a->centered[k] < -adcLimit || a->centered[k] > adcLimit) {
+                const int32_t magnitude = abs(a->centered[componentIndex]);
+                if (magnitude > peakComponent) {
+                    peakComponent = magnitude;
+                }
+                if (!scaled && peakComponent > adcLimit) {
                     fftAttenuated = 1;
                     break;
+                }
+            }
+            /* Choose one binary gain for all Welch segments. The largest centered
+             * component sets Q14 headroom, including excursions beyond ADC full scale. */
+            if (scaled && peakComponent > 0) {
+                while (peakComponent > 16384) {
+                    peakComponent = (peakComponent + 1) / 2;
+                    ++scaledWindowShift;
+                }
+                while (peakComponent <= 8192) {
+                    peakComponent *= 2;
+                    --scaledWindowShift;
                 }
             }
         }
@@ -731,14 +747,13 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
                 NgZoomWindowQ14(a->input, a->zoomOutput + offset, a->window, n,
                                 zoomQ14Gain / 32768.0f);
             } else if (scaled) {
-                const unsigned shift = 15u + (unsigned)(b->format == NG_FORMAT_CI16) +
-                                       (unsigned)fftAttenuated;
-                for (k = 0; k < n; ++k) {
-                    const int32_t weight = fftScale * a->window[k];
-                    a->input[2 * k] = (int16_t)NgRoundPowerOfTwo(
-                        a->centered[2 * (offset + k)] * weight, shift);
-                    a->input[2 * k + 1] = (int16_t)NgRoundPowerOfTwo(
-                        a->centered[2 * (offset + k) + 1] * weight, shift);
+                for (size_t sampleIndex = 0; sampleIndex < n; ++sampleIndex) {
+                    const size_t componentIndex = 2 * (offset + sampleIndex);
+                    const int32_t weight = a->window[sampleIndex];
+                    a->input[2 * sampleIndex] = (int16_t)NgRoundPowerOfTwo(
+                        a->centered[componentIndex] * weight, scaledWindowShift);
+                    a->input[2 * sampleIndex + 1] = (int16_t)NgRoundPowerOfTwo(
+                        a->centered[componentIndex + 1] * weight, scaledWindowShift);
                 }
             }
             if (BurstCurrent(a, b) == 0) {
@@ -787,6 +802,9 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
          * Undo the zoom input gain in power and retain the same ADC full-scale reference. */
         const double zoomFullScale = scaled ? (double)zoomQ14Gain * adcLimit : (double)n * adcLimit;
         const double normalization = (double)c->averages * gain * gain;
+        const double fullBandFullScale = scaled
+                                             ? ldexp((double)adcLimit, 15 - (int)scaledWindowShift)
+                                             : (fftAttenuated ? 8192.0 : 16384.0);
         double zoomPowerScale = zoomed ? 1.0 / (normalization * zoomFullScale * zoomFullScale) : 0;
         if (zoomed && c->density != 0) {
             zoomPowerScale /= s->enbwHz;
@@ -797,8 +815,7 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
             if (zoomed) {
                 value = power * zoomPowerScale;
             } else {
-                value = power * (fftAttenuated ? 4.0 : 1.0) /
-                        ((double)c->averages * 16384 * 16384 * gain * gain);
+                value = power / (normalization * fullBandFullScale * fullBandFullScale);
                 if (c->density != 0) {
                     value /= s->enbwHz;
                 }
