@@ -148,7 +148,10 @@ Prefix: `/api/v1`. Responses are JSON; 64-bit counters and revisions are **decim
 When a tab is hidden, the browser pauses telemetry polls and its own reply
 watchdog. On return it requests fresh status or reconnects the WebSocket
 without reloading the document or discarding an unsaved profile. An explicit
-terminal shutdown retains the suspended-console behavior.
+terminal shutdown retains the suspended-console behavior. The browser retries a
+WebSocket handshake after a four-second timeout. JSON API calls have a
+ten-second timeout, and the browser shares any in-flight profile read between
+telemetry and reconnection. A failed save keeps the draft available for retry.
 On Windows, the Edge regression closes the socket while the tab reports
 itself hidden and verifies that visibility restores status frames on a new
 socket in the same document. See local `build/receiver-focus-test.log`.

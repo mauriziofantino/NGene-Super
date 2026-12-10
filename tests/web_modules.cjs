@@ -377,7 +377,14 @@ histogram_update_hz=12
     if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'receiver-draft-with-monitor.png'), fullPage:true});
     await page.locator('#start').click();
     const both = await wait(s => s.receiver_active && s.monitor_active_mask === 3 && channelTracking(s), 'shared GPS tracking and RF');
-    await until(() => channels.isDisabled(), 'Receiver settings locked during tracking');
+    await until(() => channels.isEnabled(), 'Next-run draft editable during tracking');
+    await page.locator('[data-settings="navigation"]').click();
+    const startMode = page.locator('[name="navigation.start_mode"]');
+    const originalMode = await startMode.inputValue();
+    await startMode.selectOption(originalMode === 'hot' ? 'warm' : 'hot');
+    assert(await page.locator('#apply').isDisabled());
+    assert((await get('config')).ini.includes('start_mode=' + originalMode));
+    await startMode.selectOption(originalMode);
     if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'receiver-configuration-running.png'), fullPage:true});
     await measure('GNSS and monitoring');
     await lifecycle('recording/start');

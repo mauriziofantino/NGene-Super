@@ -641,6 +641,7 @@
             {
               "key": "navigation.start_mode",
               "label": "Receiver start",
+              "hint": "Select the startup assistance mode for the next receiver run.",
               "type": "select",
               "default": "cold",
               "options": [

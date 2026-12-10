@@ -19,7 +19,7 @@ bladeRF RX0, and fixed-profile SiGe inputs; file replay; shared-stream recording
 browser diagnostics; and modular DSP and channel interfaces.
 
 The web Receiver supports offline profile preparation with SiGe disconnected and
-Receiver draft edits while only shared streaming is active. Channel diagnostics
+Receiver draft edits during shared streaming and GNSS processing. Channel diagnostics
 show the acquisition seed for the active tracking assignment. The Zoom FFT
 validation covers synthetic and recorded SiGe I/Q on Windows. Live USB and
 native Linux and macOS verification remain open.

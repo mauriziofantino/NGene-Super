@@ -286,9 +286,7 @@ function receiverDraftDirty() {
   return [...(moduleForm?.definitions.keys() || [])].some(key => values[key] !== savedValues[key]);
 }
 function receiverDraftEditable() {
-  return editable() || (connected() && status?.state === 'running' &&
-    !status.receiver_active && (!status.receiver_requested || status.receiver_error) &&
-    !httpBusy && !pendingCommand && !calibrationBusy);
+  return Object.keys(savedValues).length > 0 && !httpBusy && !quitting;
 }
 function editable() { return connected() && status && ['stopped', 'error'].includes(status.state) && !httpBusy && !pendingCommand && !calibrationBusy; }
 function pairs(value) { try { return BigInt(value || '0').toLocaleString('en-US'); } catch { return '—'; } }
@@ -613,9 +611,7 @@ function controls() {
   moduleForm?.update($('configForm'), values, receiverDraftEditable());
   const lock = $('configLockReason');
   const lockReason = status?.state === 'running'
-    ? (sharedTopics.has(selectedSettings) ? 'Stop streaming to change the shared RX profile.' : status.receiver_active
-      ? 'Receiver parameters are locked during GNSS processing. Stop streaming to apply a new profile.'
-      : 'You can edit Receiver settings for the next run. Stop streaming to apply and save the draft.')
+    ? (sharedTopics.has(selectedSettings) ? 'Stop streaming to change the shared RX profile.' : 'Edit Receiver settings for the next run. Stop streaming to apply and save the draft.')
     : '';
   if (lock.textContent !== lockReason) lock.textContent = lockReason;
   lock.hidden = !lockReason;
@@ -720,12 +716,18 @@ function updateModuleControls(ready, running, pending) {
 async function api(path, body) {
   serviceRequests.signal.throwIfAborted();
   const options = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-NGene-Token': token}, body: JSON.stringify(body)};
-  const response = await fetch(`/api/v1/${path==='bootstrap'||path==='shutdown'?'':sessionPrefix()}${path}`, {...options, signal:serviceRequests.signal});
+  const signal = AbortSignal.any([serviceRequests.signal, AbortSignal.timeout(10000)]);
+  const response = await fetch(`/api/v1/${path==='bootstrap'||path==='shutdown'?'':sessionPrefix()}${path}`, {...options, signal});
   const data = await response.json(); if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`); return data;
 }
-async function loadConfig(force = false) {
+let configRequest;
+function loadConfig() {
+  if (!configRequest) configRequest = readConfig().finally(() => { configRequest = null; });
+  return configRequest;
+}
+async function readConfig() {
   const data = await api('config');
-  if (!dirty || force) { revision = data.revision; analysisConfigRevision=revision; analysisConfig=null; savedValues = parseIni(data.ini); values = {...savedValues}; clearProfileErrors(); buildForm(); if (!analysisDirty) buildAnalysisForm(); dirtyState(false); selectSettings(selectedSettings); syncPlotVisibility(); }
+  if (!dirty && !httpBusy) { revision = data.revision; analysisConfigRevision=revision; analysisConfig=null; savedValues = parseIni(data.ini); values = {...savedValues}; clearProfileErrors(); buildForm(); if (!analysisDirty) buildAnalysisForm(); dirtyState(false); selectSettings(selectedSettings); syncPlotVisibility(); }
   else if (data.revision !== revision) { notice('The server configuration changed. Export your draft, then reload this page before applying.', true); }
 }
 async function applyConfig(validateOnly = false) {
@@ -804,11 +806,10 @@ function renderStatus(next) {
   if (next.state === 'error' || next.state === 'starting') {
     if (analysisSnapshot || waveletFrame) resetAnalysis(next.analysis?.config);
   }
-  renderAnalysis(next.analysis,next.revision);
-
-  if (next.revision !== revision && !dirty) loadConfig().catch(error => log(error.message, true));
+  if (next.revision !== revision && !dirty && !httpBusy) loadConfig().catch(error => log(error.message, true));
   if (performance.now() - lastFileRefresh > 4000) refreshFiles();
   controls();
+  renderAnalysis(next.analysis,next.revision);
 }
 async function refreshFiles() {
   if (fileBusy || !connected()) return; const fileSession = selectedSession; fileBusy = true; lastFileRefresh = performance.now();
@@ -905,7 +906,9 @@ async function connect() {
   if (quitting || document.hidden || connecting || socket) return;
   connecting = true;
   try {
-    capabilities = await api('bootstrap'); token = capabilities.token;
+    capabilities = await api('bootstrap');
+    if (token && token !== capabilities.token) pendingCommand = null;
+    token = capabilities.token;
     if (quitting || document.hidden) return;
     $('platform').textContent = `${capabilities.os} / ${capabilities.architecture}`;
     $('version').textContent = `v${capabilities.version}`;
@@ -917,8 +920,11 @@ async function connect() {
     await loadConfig();
     if (quitting || document.hidden) return;
     const link = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/v1/events?token=${encodeURIComponent(token)}`);
+    status = null;
     socket = link;
+    const handshake = setTimeout(() => link.close(), 4000);
     link.onopen = () => {
+      clearTimeout(handshake);
       if (socket !== link || quitting) return;
       lastRequest = lastResponse = -Infinity;
       waiting = false;
@@ -956,6 +962,7 @@ async function connect() {
       }
     };
     link.onclose = () => {
+      clearTimeout(handshake);
       if (socket !== link) return;
       socket = null;
       waiting = false;
