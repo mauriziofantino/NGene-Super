@@ -64,6 +64,7 @@ int main(void)
     char absolute[384];
     CHECK(NgDirectoryPrepare(directory, absolute, sizeof(absolute)) == 0);
     NgDirectoryRemoveFile(absolute, "navigation-cache.txt");
+    NgDirectoryRemoveFile(absolute, "navigation-import.txt");
     NgAssistanceOpen(&stored, absolute);
     TNgPvtSnapshot fix = {0};
     fix.available = 1;
@@ -90,6 +91,13 @@ int main(void)
     double doppler;
     CHECK(NgAssistancePredict(&loaded, NG_CONSTELLATION_GPS, 2, NG_GPS_L1_CA, now, &doppler));
     CHECK(isfinite(doppler));
+    TNgPvtObservation observation;
+    memset(&channels[1].navigation.broadcast, 0, sizeof(channels[1].navigation.broadcast));
+    CHECK(NgPvtObserve(&channels[1], 7, sample, sampleRate, 100000.08, &observation) == NG_END);
+    CHECK(!NgAssistanceApplyBroadcast(&loaded, channels, 7, now + 7201));
+    CHECK(NgAssistanceApplyBroadcast(&loaded, channels, 7, now));
+    CHECK(NgPvtObserve(&channels[1], 7, sample, sampleRate, 100000.08, &observation) == NG_OK);
+    CHECK(fabs(observation.nativeTransmitTow - 100000.005) < 1e-9);
     channels[1].navigation.towValid = 0;
     memset(&channels[1].navigation.broadcast, 0, sizeof(channels[1].navigation.broadcast));
     TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN];
@@ -99,14 +107,40 @@ int main(void)
     channels[1].codePhaseChips = fmod(hints[1].phaseChips + 1023.0, 1023.0);
     CHECK(NgAssistanceAlign(&loaded, channels, 7, sample, sampleRate, now, 0) == 0);
     CHECK(!channels[1].navigation.towValid);
-    CHECK(NgAssistanceAlign(&loaded, channels, 7, sample, sampleRate, now, 1000.0) == 2);
+    CHECK(NgAssistanceAlign(&loaded, channels, 7, sample, sampleRate, now, 1000.0) == 1);
     CHECK(channels[1].navigation.towValid && channels[1].navigation.broadcast.ephemeridesReceived);
     CHECK(channels[1].navigation.broadcast.ionoReceived);
     CHECK(channels[1].navigation.broadcast.iono.alphaGps[0] == 9.0e-9);
     CHECK(
         fabs(remainder(channels[1].navigation.transmitTimeSeconds * 1023000.0 - hints[1].phaseChips,
                        1023.0)) < 0.001);
+    /* A web record can carry a newer generation even when its reference predates
+     * the last RF reception. After another RF update, a restart keeps the RF record. */
+    TNgAssistance imported = stored;
+    snprintf(imported.path, sizeof(imported.path), "%s/navigation-import.txt", absolute);
+    TNgAssistRecord *webRecord = &imported.records[0][0];
+    webRecord->unixSeconds = now - 60;
+    webRecord->nativeTow = 99940.005;
+    webRecord->broadcast.eph.toe = webRecord->broadcast.clk.toc = 100060;
+    CHECK(NgAssistanceSave(&imported) == 0);
+
+    memset(&loaded, 0, sizeof(loaded));
+    NgAssistanceOpen(&loaded, absolute);
+    CHECK(loaded.records[0][0].broadcast.eph.toe == 100060);
+    NgAssistanceUpdate(&loaded, channels, &fix, now + 30);
+    CHECK(loaded.records[0][0].broadcast.eph.toe == 100060);
+    channels[0].navigation.transmitTimeSeconds = 100120.005;
+    channels[0].navigation.broadcast.eph.toe = channels[0].navigation.broadcast.clk.toc = 100120;
+    NgAssistanceUpdate(&loaded, channels, &fix, now + 120);
+    CHECK(loaded.records[0][0].broadcast.eph.toe == 100120);
+    CHECK(NgAssistanceSave(&loaded) == 0);
+    memset(&loaded, 0, sizeof(loaded));
+    NgAssistanceOpen(&loaded, absolute);
+    CHECK(loaded.records[0][0].broadcast.eph.toe == 100120);
+    CHECK(loaded.records[0][0].broadcast.ionoReceived);
+    NgDirectoryRemoveFile(absolute, "navigation-import.txt");
     NgDirectoryRemoveFile(absolute, "navigation-cache.txt");
-    puts("navigation assistance cache, age, orbit, phase and ionosphere passed");
+    puts(
+        "navigation assistance cache, RF/web generations, age, orbit, phase and ionosphere passed");
     return 0;
 }

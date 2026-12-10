@@ -53,7 +53,8 @@ const fields = [
 let values = {}, savedValues = {}, revision = '1', token = '', status = null, capabilities = null;
 let dirty = false, httpBusy = false, pendingCommand = null, socket = null;
 let terminalShutdown = false;
-const serviceRequests = new AbortController();
+let serviceRequests = new AbortController();
+let profileConflict = false;
 let calibrationBusy = false, calibrationJobId = null, calibrationRequest = null;
 let calibrationStopRequested = false;
 let calibrationPolling = false, calibrationTerminal = '';
@@ -127,7 +128,7 @@ const interfaceParameterHelp = {
   "computeSpectrum": "Run the shared FFT and spectral power calculation for spectrum and waterfall views.",
   "computeHistogram": "Accumulate I/Q amplitudes and compute their statistics independently of the FFT.",
   "computeWavelet": "Compute a complex Morlet transform for both scalogram views. This adds a separate worker calculation.",
-  "importIni": "Load a saved INI into the editable draft. Apply the profile to use it.",
+  "loadIni": "Load a saved INI into the editable draft. Apply the profile to use it.",
   "iniEditor": "Edit receiver-side INI keys directly. Use edited INI to load the text as a draft.",
   "pickerDirectory": "Directory on the receiver computer to browse for sample files.",
   "pickerFilter": "Filter the current directory listing by filename."
@@ -202,7 +203,6 @@ function log(message, error = false) {
   while ($('events').children.length > 50) $('events').lastChild.remove();
 }
 function notice(message, error = false, owner = 'action') {
-  if (serviceRequests.signal.aborted && owner !== 'connection') return;
   if (owner === 'receiver' && !error && lastNotice.error && lastNotice.owner !== 'receiver') return;
   lastNotice = {error, owner};
   if ($('notice').textContent !== message) $('notice').textContent = message;
@@ -226,7 +226,7 @@ function attachFieldFeedback(input, wrapper) {
 }
 function profileSummary() {
   const first = profileErrors.values().next().value;
-  const message = first || profileRequestNotice?.message || (dirty ? 'Unsaved changes. Apply & save before starting.' : `Profile r${revision} · parameters lock during reception.`);
+  const message = first || profileRequestNotice?.message || (dirty ? 'Unsaved draft. Save an INI copy or apply it on the receiver.' : `Profile r${revision} · parameters lock during reception.`);
   const node = $('configMessage');
   if (node.textContent !== message) node.textContent = message;
   node.classList.toggle('error', Boolean(first || profileRequestNotice?.error));
@@ -285,11 +285,7 @@ function connected() { return !quitting && socket?.readyState === WebSocket.OPEN
 function receiverDraftDirty() {
   return [...(moduleForm?.definitions.keys() || [])].some(key => values[key] !== savedValues[key]);
 }
-function receiverDraftEditable() {
-  return editable() || (connected() && status?.state === 'running' &&
-    !status.receiver_active && (!status.receiver_requested || status.receiver_error) &&
-    !httpBusy && !pendingCommand && !calibrationBusy);
-}
+function draftEditable() { return Object.keys(savedValues).length > 0 && !httpBusy; }
 function editable() { return connected() && status && ['stopped', 'error'].includes(status.state) && !httpBusy && !pendingCommand && !calibrationBusy; }
 function pairs(value) { try { return BigInt(value || '0').toLocaleString('en-US'); } catch { return '—'; } }
 function bytes(value) { const n = Number(value); if (n < 1000) return `${n} B`; if (n < 1e6) return `${(n / 1e3).toFixed(1)} kB`; if (n < 1e9) return `${(n / 1e6).toFixed(2)} MB`; return `${(n / 1e9).toFixed(2)} GB`; }
@@ -420,7 +416,7 @@ function selectSettings(topic) {
   if (shell.parentNode !== host) host.append(shell);
   $('configurationTitle').textContent = shared ? 'Shared RX settings' : 'Receiver configuration';
   $('configurationDescription').textContent = shared
-    ? 'One input for Signal Monitoring, GNSS Receiver and recording. Apply changes while shared RX is idle.'
+    ? 'Configure the input shared by Signal Monitoring, GNSS Receiver and recording.'
     : 'Configure GNSS signals and processing before starting the receiver.';
   $('applyAndStart').hidden = !shared;
   for (const button of document.querySelectorAll('[data-settings]')) {
@@ -436,11 +432,9 @@ function selectSettings(topic) {
   $('sourcePresets').classList.toggle('hidden', topic !== 'source');
   $('calibrationStatus').classList.toggle('hidden', topic !== 'source');
   receiverConfiguration?.select(topic);
-  $('apply').disabled = !editable() || referenceSettingsOnly();
   $('profileSettings').classList.toggle('hidden', topic !== 'profile');
   updateSourceFields();
 }
-function referenceSettingsOnly() { return ['acquisition', 'tracking', 'navigation'].includes(selectedSettings) && ![...(moduleForm?.groups.values() || [])].some(g => g.topic === selectedSettings); }
 function validateProfileFields() {
   refreshProfileErrors(true);
   const invalid = [...$('configForm').elements].find(input => profileErrors.has(input.name));
@@ -482,8 +476,10 @@ function buildForm() {
     const scaledFrequency = frequencyUnits(key);
     title.textContent = label; units.className = 'unit'; units.textContent = scaledFrequency?.unit || unit || ''; title.append(units); wrapper.append(title);
     const nativeBandwidth = key === 'hackrf.bandwidth_hz' && values['frontend.type'] !== 'hackrf';
-    const input = document.createElement(type === 'select' && !nativeBandwidth ? 'select' : 'input'); input.name = key;
-    if (type === 'select' && !nativeBandwidth) {
+    const manualTunerGain = key === 'rtlsdr.gain_tenths_db' && !deviceCaps?.tuner_gains_tenths_db?.length;
+    const useSelect = type === 'select' && !nativeBandwidth && !manualTunerGain;
+    const input = document.createElement(useSelect ? 'select' : 'input'); input.name = key;
+    if (useSelect) {
       const choices = key === 'rtlsdr.gain_tenths_db' ? (deviceCaps?.tuner_gains_tenths_db || [values[key] || '0']) : options;
       if (key === 'rtlsdr.gain_tenths_db' && values['rtlsdr.auto_gain'] !== 'false' &&
           !choices.some(option => String(option) === String(values[key]))) {
@@ -492,8 +488,8 @@ function buildForm() {
       }
       for (const option of choices) { const element = document.createElement('option'); element.value = typeof option === 'object' ? option.value : option; element.textContent = typeof option === 'object' ? option.label : option === 'true' ? 'On' : option === 'false' ? 'Off' : option === 'record' ? 'Record only' : option === 'capture' ? 'Capture' : option; element.disabled = option?.disabled === true; input.append(element); }
     }
-    else { input.type = nativeBandwidth ? 'number' : type; if(input.type==='number'){input.step='any';input.min='0'; if(key==='frontend.sample_rate_hz'){input.min='1';input.max='20000000';input.step='1';} if(key.endsWith('frequency_hz')){input.max='6000000000';input.step='1';} } input.inputMode = type === 'number' ? 'decimal' : 'text'; input.autocomplete = 'off'; }
-    const limits = {'buffer.window_samples':[1,1048576], 'buffer.ingress_blocks':[2,4096], 'buffer.ring_blocks':[2,4096], 'recording.queue_blocks':[2,4096], 'receiver.idle_timeout_ms':[100,3600000], 'receiver.run_seconds':[0,31536000], 'rtlsdr.ppm':[-1000,1000], 'bladerf.gain_db':[-100,100]};
+    else { input.type = nativeBandwidth || manualTunerGain ? 'number' : type; if(input.type==='number'){input.step='any';input.min='0'; if(key==='frontend.sample_rate_hz'){input.min='1';input.max='20000000';input.step='1';} if(key.endsWith('frequency_hz')){input.max='6000000000';input.step='1';} } input.inputMode = type === 'number' ? 'decimal' : 'text'; input.autocomplete = 'off'; }
+    const limits = {'buffer.window_samples':[1,1048576], 'buffer.ingress_blocks':[2,4096], 'buffer.ring_blocks':[2,4096], 'recording.queue_blocks':[2,4096], 'receiver.idle_timeout_ms':[100,3600000], 'receiver.run_seconds':[0,31536000], 'rtlsdr.ppm':[-1000,1000], 'rtlsdr.gain_tenths_db':[-1000,1000], 'bladerf.gain_db':[-100,100]};
     if (input.type === 'number') { input.step = key === 'receiver.run_seconds' ? 'any' : '1'; if (limits[key]) [input.min,input.max] = limits[key]; }
     const descriptor = moduleForm?.definitions.get(key);
     if (descriptor && input.type === 'number') {
@@ -563,20 +559,20 @@ function updateSourceFields() {
     gain.min=source==='bladerf' && caps ? caps.gain_min_db : -100;
     gain.max=source==='bladerf' && caps ? caps.gain_max_db : 100;
     gain.step=source==='bladerf' && caps ? caps.gain_step_db : 1;
-    gain.disabled=!editable()||source!=='bladerf'||!caps;
+    gain.disabled=!draftEditable()||source!=='bladerf';
   }
   const rtlGain=document.querySelector('[name="rtlsdr.gain_tenths_db"]');
-  if(rtlGain)rtlGain.disabled=!editable()||source!=='rtlsdr'||values['rtlsdr.auto_gain']!=='false'||!caps;
+  if(rtlGain)rtlGain.disabled=!draftEditable()||source!=='rtlsdr'||values['rtlsdr.auto_gain']!=='false';
   const rtlIfGain=document.querySelector('[name="rtlsdr.if_gain_db"]');
   if(rtlIfGain){
-    const available=source==='rtlsdr'&&caps?.e4000_if_gain_available;
+    const available=source==='rtlsdr'&&(!caps||caps.e4000_if_gain_available);
     rtlIfGain.closest('.field').classList.toggle('hidden',!available);
-    rtlIfGain.disabled=!editable()||!available||values['rtlsdr.auto_gain']!=='false';
+    rtlIfGain.disabled=!draftEditable()||!available||values['rtlsdr.auto_gain']!=='false';
   }
   const ppm=document.querySelector('[name="rtlsdr.ppm"]');if(ppm){ppm.min=-1000;ppm.max=1000;ppm.step=1;}
   const tuning=document.querySelector('[name="frontend.center_frequency_hz"]');
   if(tuning){tuning.min=(caps?.frequency_min_hz||0)/1e6;tuning.max=(caps?.frequency_max_hz||(source==='rtlsdr'?4294967295:6000000000))/1e6;}
-  for(const key of ['frontend.sample_rate_hz','frontend.center_frequency_hz','frontend.signal_frequency_hz','hackrf.bandwidth_hz']) {const input=document.querySelector(`[name="${key}"]`);if(input)input.disabled=!editable()||source==='sige';}
+  for(const key of ['frontend.sample_rate_hz','frontend.center_frequency_hz','frontend.signal_frequency_hz','hackrf.bandwidth_hz']) {const input=document.querySelector(`[name="${key}"]`);if(input)input.disabled=!draftEditable()||source==='sige';}
   const bandwidth=document.querySelector('[name="hackrf.bandwidth_hz"]');if(bandwidth)bandwidth.closest('.field')?.classList.toggle('hidden',source==='sige');
   $('sigeInfo').classList.toggle('hidden',source!=='sige'||selectedSettings!=='source');
   for (const group of document.querySelectorAll('[data-group]')) {
@@ -588,6 +584,7 @@ function updateSourceFields() {
 function controls() {
   syncWaterfallSnapshot();
   const ready = editable(), running = connected() && status?.state === 'running';
+  const canEdit = draftEditable();
   const commandPending = httpBusy || pendingCommand !== null;
   const zoomDisabled = !connected() || commandPending || ['starting','stopping'].includes(status?.state);
   for (const control of document.querySelectorAll('#resetZoom, #zoomPowerUnits, .plot-reset-zoom')) {
@@ -595,27 +592,26 @@ function controls() {
   }
   for(const id of ['showSpectrum','showWaterfall','showWaterfall3D'])$(id).disabled=commandPending||['starting','stopping'].includes(status?.state);
   for (const field of $('configForm').elements) {
-    if (field.name && !moduleForm?.definitions.has(field.name)) field.disabled = !ready;
+    if (field.name && !moduleForm?.definitions.has(field.name)) field.disabled = !canEdit;
   }
-  for (const id of ['browseReplay', 'filePreset', 'hackrfPreset', 'rtlPreset', 'bladePreset', 'sigePreset', 'deviceLimits', 'importIni', 'useIni', 'iniEditor', 'apply']) $(id).disabled = !ready;
+  for (const id of ['browseReplay', 'deviceLimits']) $(id).disabled = !ready;
+  for (const id of ['filePreset', 'hackrfPreset', 'rtlPreset', 'bladePreset', 'sigePreset', 'loadIni', 'useIni', 'iniEditor']) $(id).disabled = !canEdit;
+  $('exportIni').disabled = Object.keys(savedValues).length === 0;
+  $('reconnect').hidden = !quitting;
   $('calibrateGains').disabled = !ready || ['file','sige'].includes(values['frontend.type']) || !capabilities?.[values['frontend.type']];
   $('cancelCalibration').classList.toggle('hidden', !calibrationBusy);
   $('cancelCalibration').disabled = !connected() || !calibrationBusy || calibrationStopRequested;
   $('cancelCalibration').textContent = calibrationStopRequested ? 'Stopping…' : 'Stop calibration';
-  $('apply').disabled = !ready || referenceSettingsOnly();
+  $('apply').hidden = quitting || !token || !status || ['running', 'starting', 'stopping'].includes(status.state);
+  $('apply').disabled = !canEdit || Boolean(pendingCommand) || calibrationBusy || profileConflict;
   $('applyAndStart').disabled = !ready;
-  if (capabilities && !capabilities.hackrf) $('hackrfPreset').disabled = true;
-  $('rtlPreset').disabled = !ready || !capabilities?.rtlsdr;
-  $('bladePreset').disabled = !ready || !capabilities?.bladerf;
-  $('sigePreset').disabled = !ready || !capabilities?.sige;
   updateSourceFields();
-  const sourceSelect=document.querySelector('[name="frontend.type"]'); if(sourceSelect){for(const option of sourceSelect.options)option.disabled=option.value!=='file' && !capabilities?.[option.value];}
-  moduleForm?.update($('configForm'), values, receiverDraftEditable());
+  moduleForm?.update($('configForm'), values, canEdit);
   const lock = $('configLockReason');
-  const lockReason = status?.state === 'running'
-    ? (sharedTopics.has(selectedSettings) ? 'Stop streaming to change the shared RX profile.' : status.receiver_active
-      ? 'Receiver parameters are locked during GNSS processing. Stop streaming to apply a new profile.'
-      : 'You can edit Receiver settings for the next run. Stop streaming to apply and save the draft.')
+  const lockReason = profileConflict
+    ? 'The receiver profile changed. Save your draft as INI, then reload to review the current profile.'
+    : quitting ? 'Edit and save an INI here. Restart NGene and select Reconnect to save on the receiver.'
+    : status?.state === 'running' ? 'Save an INI anytime. Stop streaming to apply the draft on the receiver.'
     : '';
   if (lock.textContent !== lockReason) lock.textContent = lockReason;
   lock.hidden = !lockReason;
@@ -720,16 +716,21 @@ function updateModuleControls(ready, running, pending) {
 async function api(path, body) {
   serviceRequests.signal.throwIfAborted();
   const options = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-NGene-Token': token}, body: JSON.stringify(body)};
-  const response = await fetch(`/api/v1/${path==='bootstrap'||path==='shutdown'?'':sessionPrefix()}${path}`, {...options, signal:serviceRequests.signal});
+  const response = await fetch(`/api/v1/${path==='bootstrap'||path==='shutdown'?'':sessionPrefix()}${path}`, {...options, signal:AbortSignal.any([serviceRequests.signal, AbortSignal.timeout(10000)])});
   const data = await response.json(); if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`); return data;
 }
 async function loadConfig(force = false) {
   const data = await api('config');
-  if (!dirty || force) { revision = data.revision; analysisConfigRevision=revision; analysisConfig=null; savedValues = parseIni(data.ini); values = {...savedValues}; clearProfileErrors(); buildForm(); if (!analysisDirty) buildAnalysisForm(); dirtyState(false); selectSettings(selectedSettings); syncPlotVisibility(); }
-  else if (data.revision !== revision) { notice('The server configuration changed. Export your draft, then reload this page before applying.', true); }
+  if (httpBusy) return;
+  if (!dirty || force) { profileConflict = false; revision = data.revision; analysisConfigRevision=revision; analysisConfig=null; savedValues = parseIni(data.ini); values = {...savedValues}; clearProfileErrors(); buildForm(); if (!analysisDirty) buildAnalysisForm(); dirtyState(false); selectSettings(selectedSettings); syncPlotVisibility(); }
+  else {
+    profileConflict = toIni(parseIni(data.ini)) !== toIni(savedValues);
+    if (!profileConflict) revision = data.revision;
+    controls();
+  }
 }
 async function applyConfig(validateOnly = false) {
-  if(!validateProfileFields())return;
+  if (httpBusy || quitting || (!validateOnly && profileConflict) || !validateProfileFields()) return;
   httpBusy = true; controls();
   try {
     const result = await api(validateOnly ? 'config/validate' : 'config', {revision, ini: toIni(values)});
@@ -870,8 +871,6 @@ async function deleteFile(name, directory, fileRevision) {
 }
 function quiesceConsole() {
   serviceRequests.abort();
-  clearInterval(statusTimer);
-  clearInterval(calibrationTimer);
   pendingTelemetry = null;
   $('files').inert = true;
   waiting = false;
@@ -886,7 +885,7 @@ function suspendForTerminalShutdown() {
   quiesceConsole();
   $('connection').textContent = 'Suspended';
   $('connection').classList.remove('online');
-  notice('Receiver closed from the terminal. This console is suspended. Reload after restarting NGene.', false, 'connection');
+  notice('Receiver closed from the terminal. This console is suspended. Restart NGene and select Reconnect.', false, 'connection');
   log('Receiver announced terminal shutdown.');
   socket?.close(1000, 'service stopping');
 }
@@ -922,6 +921,7 @@ async function connect() {
       if (socket !== link || quitting) return;
       lastRequest = lastResponse = -Infinity;
       waiting = false;
+      terminalShutdown = false;
       $('connection').textContent = 'Connected';
       $('connection').classList.add('online');
       $('files').inert = false;
@@ -970,7 +970,10 @@ async function connect() {
     };
     link.onerror = () => link.close();
   } catch (error) {
-    if (!quitting) {
+    if (terminalShutdown) {
+      suspendForTerminalShutdown();
+      notice(error.message + ' Restart NGene and select Reconnect.', true, 'connection');
+    } else if (!quitting) {
       $('connection').textContent = 'Disconnected';
       notice(error.message, true, 'connection');
       controls();
@@ -1847,14 +1850,15 @@ $('recordStart').addEventListener('click', () => command('recording/start')); $(
 $('reloadFiles').addEventListener('click', refreshFiles); $('clearLog').addEventListener('click', () => $('events').replaceChildren());
 $('pausePlot').addEventListener('click', () => { paused = !paused; if(paused)waterfallScroll.pause(performance.now());else waterfallScroll.resume(performance.now());$('pausePlot').textContent = paused ? 'Resume plots' : 'Pause plots'; if (!paused && status)renderAnalysis(status.analysis,status.revision);if(!paused)animateWaterfallScroll();requestStatus(); });
 $('useIni').addEventListener('click', () => { try { values = parseIni($('iniEditor').value); buildForm(); dirtyState(true); } catch (error) { notice(error.message, true); } });
-$('importIni').addEventListener('change', async event => { try { const file = event.target.files[0]; if (!file) return; if (file.size > 12000) throw new Error('INI file exceeds 12 kB.'); values = parseIni(await file.text()); buildForm(); dirtyState(true); notice('INI imported into draft. Validate and apply before starting.'); } catch (error) { notice(error.message, true); } finally { event.target.value = ''; } });
-$('exportIni').addEventListener('click', () => { const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'})), link = document.createElement('a'); link.href = url; link.download = 'receiver.ini'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
+$('loadIni').addEventListener('click', () => $('importIni').click());
+$('importIni').addEventListener('change', async event => { try { const file = event.target.files[0]; if (!file) return; if (file.size > 12000) throw new Error('INI file exceeds 12 kB.'); const ini = await file.text(); if (!draftEditable()) return; values = parseIni(ini); buildForm(); dirtyState(true); notice('INI imported into draft. Validate and apply before starting.'); } catch (error) { notice(error.message, true); } finally { event.target.value = ''; } });
+$('exportIni').addEventListener('click', () => { const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'})), link = document.createElement('a'); link.href = url; link.download = 'receiver-' + new Date().toISOString().replaceAll(':', '-') + '.ini'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
 $('rtlPreset').addEventListener('click', () => {
   deviceCaps = null;
   Object.assign(values, {'frontend.type':'rtlsdr','frontend.stream_format':'auto','frontend.sample_rate_hz':'2400000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'2400','hackrf.bandwidth_hz':'0','rtlsdr.auto_gain':'true','rtlsdr.gain_tenths_db':'0','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'});
   buildForm(); dirtyState(true);
 });
-$('sigePreset').addEventListener('click',()=>{if(!editable())return;applySigeProfile();dirtyState(true);buildForm();});
+$('sigePreset').addEventListener('click',()=>{if(!draftEditable())return;applySigeProfile();dirtyState(true);buildForm();});
 $('bladePreset').addEventListener('click', () => {
   deviceCaps = null;
   Object.assign(values, {'frontend.type':'bladerf','frontend.stream_format':'auto','frontend.sample_rate_hz':'16000000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'16000','hackrf.bandwidth_hz':'0','bladerf.gain_db':'30','bladerf.format':'SC16_Q11','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'});
@@ -1922,7 +1926,7 @@ $('cancelCalibration').addEventListener('click', async () => {
   try { renderCalibration(await api('frontend/calibrate/cancel', {job_id:$('cancelCalibration').dataset.jobId})); }
   catch (error) { calibrationStopRequested = false; controls(); notice(error.message, true); }
 });
-const calibrationTimer = setInterval(pollCalibration, 750);
+setInterval(pollCalibration, 750);
 $('calibrateGains').addEventListener('click', async () => {
   if (!editable() || ['file','sige'].includes(values['frontend.type']) || !validateProfileFields()) return;
   const requested = {revision, ini:toIni(values), source:values['frontend.type']};
@@ -1982,9 +1986,19 @@ for(const id of waveletIds){
 document.addEventListener('visibilitychange', resumeTelemetry);
 window.addEventListener('focus', resumeTelemetry);
 window.addEventListener('pageshow', resumeTelemetry);
+$('reconnect').addEventListener('click', () => {
+  terminalShutdown = true;
+  quitting = false;
+  status = null;
+  calibrationBusy = false;
+  serviceRequests = new AbortController();
+  $('connection').textContent = 'Connecting';
+  controls();
+  connect();
+});
 $('hackrfPreset').addEventListener('click', () => { Object.assign(values, {'frontend.type':'hackrf','frontend.stream_format':'auto','frontend.sample_rate_hz':'16000000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'16000','hackrf.bandwidth_hz':'0','hackrf.lna_gain_db':'16','hackrf.vga_gain_db':'20','hackrf.rf_amp':'false','hackrf.antenna_power':'false','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'}); buildForm(); dirtyState(true); });
 $('exit').addEventListener('click', async () => { if (!confirm('Stop the receiver, finish recording and close the local NGene service?')) return; try { await api('shutdown', {}); quitting = true; notice('NGene is closing. Restart ngene --web to reconnect.'); } catch (error) { notice(error.message, true); } });
-const statusTimer = setInterval(() => { if (document.hidden || quitting) return; if (waiting && performance.now() - lastRequest > 4000) socket?.close(); else if (statusRequestPending||performance.now() - lastRequest >= Number($('refresh').value)) requestStatus(); }, 10);
+setInterval(() => { if (document.hidden || quitting) return; if (waiting && performance.now() - lastRequest > 4000) socket?.close(); else if (statusRequestPending||performance.now() - lastRequest >= Number($('refresh').value)) requestStatus(); }, 10);
 
 const plotResizeObserver=new ResizeObserver(schedulePlotDraw);
 for(const id of ['spectrum','waterfall','waterfall3D','histogramI','histogramQ',...waveletIds])plotResizeObserver.observe($(id));

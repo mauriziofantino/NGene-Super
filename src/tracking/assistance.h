@@ -32,7 +32,17 @@ const TNgBroadcast *NgAssistanceBroadcast(const TNgAssistance *assistance, unsig
 /** Predict visibility and range-rate Doppler from the cached live ECEF position. */
 int NgAssistancePredict(const TNgAssistance *assistance, unsigned system, unsigned prn,
                         TNgGpsSignal signal, double now, double *doppler);
-/** Resolve primary-code ambiguities relative to a same-system live TOW observation. */
+/**
+ * @brief Supply fresh cached or imported orbit and clock to channels with live transmit time.
+ * @param assistance Profile-local navigation records.
+ * @param channels Copies of current tracking observations, updated in place.
+ * @param epoch Current receiver stream epoch.
+ * @param now Current UTC Unix time in seconds.
+ * @return Nonzero if at least one channel received broadcast data.
+ */
+int NgAssistanceApplyBroadcast(const TNgAssistance *assistance, TNgTrackingSnapshot channels[64],
+                               uint64_t epoch, double now);
+/** Return nonzero when primary-code ambiguities are resolved using a same-system live TOW. */
 int NgAssistanceAlign(const TNgAssistance *assistance, TNgTrackingSnapshot channels[64],
                       uint64_t epoch, uint64_t sample, double sampleRate, double now,
                       double positionBound);

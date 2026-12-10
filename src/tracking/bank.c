@@ -397,6 +397,15 @@ static int Accumulate(TNgChannelPool *pool, const TNgIqView *window, TNgError *e
     return NG_OK;
 }
 
+/** Solve one common sample using the selected tracking observations and live corrections. */
+static void ComputePoolPvt(const TNgChannelPool *pool, const TNgTrackingSnapshot channels[64],
+                           TNgPvtSnapshot *solution)
+{
+    NgPvtComputePreferredGps(channels, pool->epoch, pool->expected, pool->sampleRate,
+                             pool->config.broadcastIonosphere, pool->config.preferGpsL1c,
+                             NgEgnosCorrections(pool->egnos), solution);
+}
+
 /** Every signal observes one common frame, followed by its own bounded capture copy. */
 static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
                    const TNgIqView *window, TNgChannelState *next, TNgError *error)
@@ -432,33 +441,28 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
             memcpy(pool->aided, pool->slots, sizeof(pool->aided));
             NgAssistanceApplyIono(&pool->assistance, pool->aided, now);
         }
-        NgPvtComputePreferredGps(useAssistance ? pool->aided : pool->slots, pool->epoch,
-                                 pool->expected, pool->sampleRate, pool->config.broadcastIonosphere,
-                                 pool->config.preferGpsL1c, NgEgnosCorrections(pool->egnos),
-                                 &pool->pvt);
-        if (!pool->pvt.available && pool->assistance.path[0] &&
-            pool->config.startMode == NG_START_HOT) {
-            const int aid =
-                NgAssistanceAlign(&pool->assistance, pool->aided, pool->epoch, pool->expected,
-                                  pool->sampleRate, now, pool->config.assistancePositionM);
-            if (aid) {
-                TNgPvtSnapshot candidate;
-                NgPvtComputePreferredGps(pool->aided, pool->epoch, pool->expected, pool->sampleRate,
-                                         pool->config.broadcastIonosphere,
-                                         pool->config.preferGpsL1c, NgEgnosCorrections(pool->egnos),
-                                         &candidate);
-                const double distance =
-                    hypot(hypot(candidate.ecef[0] - pool->assistance.position[0],
-                                candidate.ecef[1] - pool->assistance.position[1]),
-                          candidate.ecef[2] - pool->assistance.position[2]);
-                const unsigned states =
-                    3u + (candidate.gps > 0) + (candidate.galileo > 0) + (candidate.beidou > 0);
-                if (candidate.available &&
-                    (!(aid & 2) || (candidate.satellites > states &&
-                                    distance <= pool->config.assistancePositionM))) {
-                    candidate.startupAssistance = (unsigned)aid;
-                    pool->pvt = candidate;
-                }
+        ComputePoolPvt(pool, useAssistance ? pool->aided : pool->slots, &pool->pvt);
+        if (!pool->pvt.available && useAssistance &&
+            NgAssistanceApplyBroadcast(&pool->assistance, pool->aided, pool->epoch, now)) {
+            ComputePoolPvt(pool, pool->aided, &pool->pvt);
+            if (pool->pvt.available) {
+                pool->pvt.startupAssistance = 1u;
+            }
+        }
+        if (!pool->pvt.available && useAssistance && pool->config.startMode == NG_START_HOT &&
+            NgAssistanceAlign(&pool->assistance, pool->aided, pool->epoch, pool->expected,
+                              pool->sampleRate, now, pool->config.assistancePositionM)) {
+            TNgPvtSnapshot candidate;
+            ComputePoolPvt(pool, pool->aided, &candidate);
+            const double distance = hypot(hypot(candidate.ecef[0] - pool->assistance.position[0],
+                                                candidate.ecef[1] - pool->assistance.position[1]),
+                                          candidate.ecef[2] - pool->assistance.position[2]);
+            const unsigned states =
+                3u + (candidate.gps > 0) + (candidate.galileo > 0) + (candidate.beidou > 0);
+            if (candidate.available && candidate.satellites > states &&
+                distance <= pool->config.assistancePositionM) {
+                candidate.startupAssistance = 3u;
+                pool->pvt = candidate;
             }
         }
         NgAssistanceUpdate(&pool->assistance, pool->slots, &pool->pvt, now);

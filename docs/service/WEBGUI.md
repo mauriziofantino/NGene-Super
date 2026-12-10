@@ -147,8 +147,7 @@ Prefix: `/api/v1`. Responses are JSON; 64-bit counters and revisions are **decim
 
 When a tab is hidden, the browser pauses telemetry polls and its own reply
 watchdog. On return it requests fresh status or reconnects the WebSocket
-without reloading the document or discarding an unsaved profile. An explicit
-terminal shutdown retains the suspended-console behavior.
+without reloading the document or discarding an unsaved profile. A terminal shutdown suspends live controls. The loaded profile remains editable, and **Save INI** downloads a copy from any configuration tab. Restart NGene and select **Reconnect** to apply the draft on the receiver.
 On Windows, the Edge regression closes the socket while the tab reports
 itself hidden and verifies that visibility restores status frames on a new
 socket in the same document. See local `build/receiver-focus-test.log`.
@@ -160,7 +159,7 @@ WebSocket telemetry is client-requested, with at most one outstanding request an
 When the process receives a terminal stop signal, the server sends
 `{"event":"service_stopping","source":"terminal"}` on each active status
 connection, then gives clients up to three seconds to close before tearing down
-the service. The GUI marks the console suspended and does not retry the closing
+the service. The GUI suspends live controls and waits for **Reconnect** before contacting the closing
 service. API shutdown from the GUI retains its existing close behavior.
 
 Host/Origin are restricted to the local listener; the token changes on restart. The server does not send permissive CORS headers, accept arbitrary download paths, or serve static filesystem directories. This model supports local use and tunnelling, rather than a public website. A directory selected through configuration authorizes writing there with the process's permissions.

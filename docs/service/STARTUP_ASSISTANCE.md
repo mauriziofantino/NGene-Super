@@ -15,12 +15,12 @@ assistance_position_m=0
 | Modalità | Dati e operazioni |
 | --- | --- |
 | `cold` (default) | Ricerca completa e navigazione dal segnale. La sessione live può salvare dati per la successiva partenza. |
-| `warm` | Usa l'ultima posizione e le orbite recenti per dare precedenza ai satelliti sopra l'orizzonte. Può restringere il primo tentativo Doppler se si specifica un limite in Hz. |
-| `hot` | Come warm, più riuso di orbita e clock nel PVT. Se si conosce un limite all'errore della posizione precedente, può ricavare il tempo di trasmissione di altri canali da un TOW live della stessa costellazione. Con un limite Doppler impostato usa lo stesso riferimento per restringere anche la finestra di ricerca della fase di codice. |
+| `warm` | Usa l'ultima posizione e le orbite recenti per dare precedenza ai satelliti sopra l'orizzonte. Può restringere il primo tentativo Doppler se si specifica un limite in Hz. Con TOW già osservato su un canale, usa orbita e clock validi dalla cache per calcolare lo pseudorange prima di decodificare le effemeridi in aria. |
+| `hot` | Come warm. Se si conosce un limite all'errore della posizione precedente, può ricavare il tempo di trasmissione di altri canali da un TOW live della stessa costellazione. Con un limite Doppler impostato usa lo stesso riferimento per restringere anche la finestra di ricerca della fase di codice. |
 
 `assistance_doppler_hz` include l'incertezza dell'oscillatore, la componente
 radiale della velocità del ricevitore e l'errore della previsione. Con zero
-la griglia Doppler resta completa. `assistance_position_m` include lo
+la griglia Doppler resta completa. Per GPS L1 C/A il TOW può arrivare dal HOW di un singolo subframe valido. `assistance_position_m` include lo
 spostamento possibile dall'ultimo fix. Con zero ogni canale deve fornire il
 proprio TOW. Il vecchio fix è un riferimento geometrico, mai pubblicato come
 un nuovo fix.
@@ -62,8 +62,8 @@ per broadcast da cache, bit 2 per tempo di codice ricostruito.
 si sostituisce atomicamente il file dopo averlo scritto. Contiene l'ultima
 posizione ottenuta senza ambiguità assistite e i parametri broadcast
 decodificati per satellite e segnale. Il decoder operativo continua a
-elaborare i messaggi in aria. I record assistiti entrano in copia nel PVT,
-con dati RF preferiti quando disponibili. I replay non leggono né
+elaborare i messaggi in aria. Per ogni satellite e segnale la cache conserva la generazione più recente in base alle epoche di orbita e clock, preferendo la radio a parità di generazione. La chiusura salva il risultato locale e non avvia download. I record assistiti entrano in copia nel PVT,
+con dati RF preferiti quando disponibili. Warm e Hot tentano il fix prima con i TOW osservati e le effemeridi riutilizzabili. Solo Hot può tentare un fix aggiuntivo con periodi di codice ricostruiti, entro il limite di posizione configurato. I replay non leggono né
 aggiornano la cache live.
 
 Il riuso richiede età entro due ore per il riferimento salvato, toe e toc.
@@ -100,7 +100,7 @@ fallito o senza record validi lascia il file precedente disponibile.
 ## Verifica
 
 Windows x64, 5/5 CTest mirati. Il test deterministico copre il salvataggio e la rilettura di
-configurazione, posizione, effemeridi e modello ionosferico, la scadenza,
+configurazione, posizione, effemeridi e modello ionosferico, la scadenza, il confronto tra generazioni radio e RINEX,
 la stima Doppler e la ricostruzione della fase con un TOW live sintetico.
 Dal prodotto BKG/DLR del 26 novembre 2026, alle 16:40 UTC, l'import reale
 ha selezionato 32 record GPS LNAV, 24 Galileo I/NAV e 30 BeiDou CNV1.

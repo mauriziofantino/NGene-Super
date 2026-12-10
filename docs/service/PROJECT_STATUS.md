@@ -18,8 +18,9 @@ NGene EVO is a portable C11 GNSS receiver foundation with native HackRF, RTL-SDR
 bladeRF RX0, and fixed-profile SiGe inputs; file replay; shared-stream recording;
 browser diagnostics; and modular DSP and channel interfaces.
 
-The web Receiver supports offline profile preparation with SiGe disconnected and
-Receiver draft edits while only shared streaming is active. Channel diagnostics
+The web Receiver supports editing and exporting the loaded RX and GNSS profile during
+streaming and after a terminal shutdown. The same browser tab can reconnect to a restarted
+service and apply its draft when RX is idle. Channel diagnostics
 show the acquisition seed for the active tracking assignment. The Zoom FFT
 validation covers synthetic and recorded SiGe I/Q on Windows. Live USB and
 native Linux and macOS verification remain open.

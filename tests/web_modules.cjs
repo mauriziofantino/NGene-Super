@@ -370,14 +370,27 @@ histogram_update_hz=12
     });
     const originalChannels = await channels.inputValue();
     await channels.fill(String(Number(originalChannels) + 1));
-    assert(await page.locator('#apply').isDisabled());
+    assert(await page.locator('#apply').isHidden());
+    assert(await page.locator('#exportIni').isEnabled());
     assert(await page.locator('#start').isDisabled());
     assert.match((await get('config')).ini, new RegExp('channels=' + originalChannels + '\\b'));
     await channels.fill(originalChannels);
     if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'receiver-draft-with-monitor.png'), fullPage:true});
     await page.locator('#start').click();
     const both = await wait(s => s.receiver_active && s.monitor_active_mask === 3 && channelTracking(s), 'shared GPS tracking and RF');
-    await until(() => channels.isDisabled(), 'Receiver settings locked during tracking');
+    await until(() => channels.isEnabled(), 'Next-run receiver draft remains editable during tracking');
+    await page.locator('[data-settings="navigation"]').click();
+    const startMode = page.locator('[name="navigation.start_mode"]');
+    const originalMode = await startMode.inputValue();
+    const draftMode = originalMode === 'cold' ? 'warm' : 'cold';
+    await startMode.selectOption(draftMode);
+    const downloadReady = page.waitForEvent('download');
+    await page.locator('#exportIni').click();
+    const exported = await downloadReady;
+    assert(fs.readFileSync(await exported.path(), 'utf8').includes('start_mode=' + draftMode));
+    assert((await get('config')).ini.includes('start_mode=' + originalMode));
+    assert.equal((await status()).run_id, both.run_id);
+    await startMode.selectOption(originalMode);
     if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'receiver-configuration-running.png'), fullPage:true});
     await measure('GNSS and monitoring');
     await lifecycle('recording/start');
@@ -458,6 +471,8 @@ histogram_update_hz=12
         .replace('type=file', 'type=sige')
         .replace('sample_rate_hz=2400000', 'sample_rate_hz=8183800')
         .replace('center_frequency_hz=1575420000', 'center_frequency_hz=1575381500')});
+      // This case starts from the profile installed above through the API.
+      await page.reload();
       await until(() => page.locator('#sourceUnavailable').isVisible(), 'unsupported SiGe warning');
       assert.match(await page.locator('#sourceUnavailable').textContent(), /SiGe.*MULTISDR=ON/);
       assert(await page.locator('#recordStart').isDisabled());
