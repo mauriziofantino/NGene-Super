@@ -17,7 +17,7 @@ typedef struct {
 enum { NG_LOOP_DLL, NG_LOOP_FLL, NG_LOOP_PLL, NG_LOOP_COUNT };
 
 /** Navigation assistance policy for a newly started live receiver. */
-typedef enum { NG_START_COLD, NG_START_WARM, NG_START_HOT } TNgStartMode;
+typedef enum { NG_START_COLD, NG_START_WARM } TNgStartMode;
 
 /** GPS code used to form a tracking observation. */
 
@@ -50,11 +50,9 @@ typedef struct {
     int egnosEnabled;        /**< Search, track and apply EGNOS L1 corrections. */
     int broadcastIonosphere; /**< Apply satellite broadcast ionosphere corrections in PVT. */
     int preferGpsL1c;        /**< Prefer eligible L1C observations over C/A for the same PRN. */
-    TNgStartMode startMode;  /**< Cold, visibility/Doppler assistance, or cached navigation. */
+    TNgStartMode startMode;  /**< Cold radio start or warm broadcast assistance. */
     double
         assistanceDopplerHz; /**< User bound on unmodelled Doppler in Hz; zero disables clipping. */
-    double
-        assistancePositionM; /**< Prior position error bound in metres; zero requires live TOW. */
     unsigned dopplerSmoothingMs; /**< Output Doppler filter time constant; zero disables. */
 } TNgTrackingConfig;
 

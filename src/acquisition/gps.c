@@ -453,11 +453,7 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
                 }
             }
             const double codePhase = -(double)k * NG_GPS_CA_LENGTH / (double)search->size;
-            if (search->power[k] > best &&
-                (capture->displayPrn == prn || !(capture->assistedCodeWidthChips > 0) ||
-                 fabs(remainder(codePhase - capture->assistedCodeChips, NG_GPS_CA_LENGTH)) <=
-                     capture->assistedCodeWidthChips +
-                         0.5 * NG_GPS_CA_LENGTH / (double)search->size)) {
+            if (search->power[k] > best) {
                 best = search->power[k];
                 doppler = frequency;
                 phase = codePhase;

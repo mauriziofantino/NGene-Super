@@ -266,10 +266,9 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     if (strcmp(key, "navigation.start_mode") == 0) {
         if (strcmp(value, "cold") == 0) {
             c->tracking.startMode = NG_START_COLD;
-        } else if (strcmp(value, "warm") == 0) {
+        } else if (strcmp(value, "warm") == 0 || strcmp(value, "hot") == 0) {
+            /* Migrate old profiles to measured-time warm startup. */
             c->tracking.startMode = NG_START_WARM;
-        } else if (strcmp(value, "hot") == 0) {
-            c->tracking.startMode = NG_START_HOT;
         } else {
             return NG_ERROR;
         }
@@ -279,7 +278,9 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
         return ParseReal(value, &c->tracking.assistanceDopplerHz);
     }
     if (strcmp(key, "navigation.assistance_position_m") == 0) {
-        return ParseReal(value, &c->tracking.assistancePositionM);
+        /* Accept the retired key in existing profiles. */
+        double legacyPositionMetres;
+        return ParseReal(value, &legacyPositionMetres);
     }
     if (strcmp(key, "navigation.broadcast_ionosphere") == 0 ||
         strcmp(key, "tracking.broadcast_ionosphere") == 0) {
@@ -736,11 +737,9 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
     if (config == NULL) {
         return NgFail(error, "Missing config");
     }
-    if (config->tracking.startMode < NG_START_COLD || config->tracking.startMode > NG_START_HOT ||
+    if (config->tracking.startMode < NG_START_COLD || config->tracking.startMode > NG_START_WARM ||
         !(config->tracking.assistanceDopplerHz >= 0 &&
-          config->tracking.assistanceDopplerHz <= 5000) ||
-        !(config->tracking.assistancePositionM >= 0 &&
-          config->tracking.assistancePositionM <= 10000)) {
+          config->tracking.assistanceDopplerHz <= 5000)) {
         return NgFail(error, "Invalid navigation startup mode or assistance uncertainty");
     }
     if (config->replaySpectrumInverted != 0 && config->replaySpectrumInverted != 1) {
@@ -985,11 +984,9 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
     fprintf(output, "\n[navigation]\nbroadcast_ionosphere=%s\n",
             config->tracking.broadcastIonosphere ? "true" : "false");
     fprintf(output, "gps_pvt_signal=%s\n", config->tracking.preferGpsL1c ? "l1c" : "l1ca");
-    fprintf(output, "start_mode=%s\nassistance_doppler_hz=%.17g\nassistance_position_m=%.17g\n",
-            config->tracking.startMode == NG_START_HOT    ? "hot"
-            : config->tracking.startMode == NG_START_WARM ? "warm"
-                                                          : "cold",
-            config->tracking.assistanceDopplerHz, config->tracking.assistancePositionM);
+    fprintf(output, "start_mode=%s\nassistance_doppler_hz=%.17g\n",
+            config->tracking.startMode == NG_START_WARM ? "warm" : "cold",
+            config->tracking.assistanceDopplerHz);
     fprintf(output, "gps_mode=%s\n",
             config->acquisition.gpsMode == NG_GPS_PURE_L1C       ? "pure_l1c"
             : config->acquisition.gpsMode == NG_GPS_ASSISTED_L1C ? "l1c_assisted_ca"

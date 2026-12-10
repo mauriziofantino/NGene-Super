@@ -157,7 +157,9 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.waitForFunction(() => document.getElementById('configMessage').classList.contains('error') &&
       !document.getElementById('apply').disabled);
     assert.equal(await startMode.inputValue(), 'warm', 'A timed-out save preserves the draft');
-    for (const mode of ['warm', 'hot', 'cold']) {
+    assert(await startMode.locator('option[value="agnss"]').isDisabled());
+    assert.equal(await startMode.locator('option[value="hot"]').count(), 0);
+    for (const mode of ['warm', 'cold']) {
       await startMode.selectOption(mode);
       await page.locator('#apply').click();
       await page.waitForFunction(() => !document.getElementById('configBadge').classList.contains('dirty'));

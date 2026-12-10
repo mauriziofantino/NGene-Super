@@ -16,7 +16,7 @@ typedef struct {
 /** Copied solution; available denotes converged broadcast least squares, not integrity. */
 typedef struct {
     int available;                     /**< Position/clock iteration converged with full rank. */
-    unsigned startupAssistance;        /**< 1 cached broadcast; 2 reconstructed code time. */
+    unsigned startupAssistance;        /**< 1 when cached broadcast data assists the fix. */
     int velocityAvailable;             /**< Doppler velocity/drift solve has full rank. */
     unsigned satellites;               /**< Total admitted observations. */
     unsigned gps;                      /**< Admitted GPS observations. */

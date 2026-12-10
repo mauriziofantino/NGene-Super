@@ -641,13 +641,13 @@
             {
               "key": "navigation.start_mode",
               "label": "Receiver start",
-              "hint": "Cold starts from radio data. Warm uses recent assistance and live transmit times. Hot can transfer live time between satellites when last-fix uncertainty is configured.",
+              "hint": "Cold starts from radio data. Warm reuses recent navigation data with measured transmit times.",
               "type": "select",
               "default": "cold",
               "options": [
                 {"value": "cold", "label": "Cold"},
                 {"value": "warm", "label": "Warm"},
-                {"value": "hot", "label": "Hot"}
+                {"value": "agnss", "label": "A-GNSS (unavailable)", "disabled": true}
               ]
             },
             {
@@ -658,15 +658,6 @@
               "min": 0,
               "max": 5000,
               "hint": "Include oscillator and receiver motion uncertainty. Zero keeps the full Doppler grid."
-            },
-            {
-              "key": "navigation.assistance_position_m",
-              "label": "Last-fix uncertainty (m)",
-              "type": "number",
-              "default": 0,
-              "min": 0,
-              "max": 10000,
-              "hint": "Hot start only. Include possible receiver displacement. Zero requires each satellite's own live time."
             },
             {
               "key": "navigation.gps_pvt_signal",

@@ -52,9 +52,8 @@ int main(void)
     CHECK(NgConfigRead(saved, &roundTrip, &error) == NG_OK);
     fclose(saved);
     remove(configPath);
-    CHECK(roundTrip.tracking.startMode == NG_START_HOT);
+    CHECK(roundTrip.tracking.startMode == NG_START_WARM);
     CHECK(roundTrip.tracking.assistanceDopplerHz == 750);
-    CHECK(roundTrip.tracking.assistancePositionM == 2500);
     static TNgTrackingSnapshot channels[64];
     static TNgAssistance stored, loaded, cold, imported;
     const double now = 1760000000;
@@ -104,21 +103,13 @@ int main(void)
     CHECK(fabs(observation.nativeTransmitTow - 100000.005) < 1e-9);
     channels[1].navigation.towValid = 0;
     memset(&channels[1].navigation.broadcast, 0, sizeof(channels[1].navigation.broadcast));
-    TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN];
-    NgAssistanceCodeHints(&loaded, channels, NG_CONSTELLATION_GPS, 7, sample, sampleRate, now,
-                          1000.0, 1000.0, hints);
-    CHECK(hints[1].sample == sample && hints[1].widthChips > 0);
-    channels[1].codePhaseChips = fmod(hints[1].phaseChips + 1023.0, 1023.0);
-    CHECK(NgAssistanceAlign(&loaded, channels, 7, sample, sampleRate, now, 0) == 0);
-    CHECK(!channels[1].navigation.towValid);
-    CHECK(NgAssistanceAlign(&loaded, channels, 7, sample, sampleRate, now, 1000.0) == 1);
-    CHECK(channels[1].navigation.towValid && channels[1].navigation.broadcast.ephemeridesReceived);
+    channels[1].codePhaseChips = 500.0;
+    CHECK(!NgAssistanceApplyBroadcast(&loaded, channels, 7, now));
+    NgAssistanceApplyIono(&loaded, channels, now);
     CHECK(channels[1].navigation.broadcast.ionoReceived);
     CHECK(channels[1].navigation.broadcast.iono.alphaGps[0] == 9.0e-9);
-    CHECK(
-        fabs(remainder(channels[1].navigation.transmitTimeSeconds * 1023000.0 - hints[1].phaseChips,
-                       1023.0)) < 0.001);
-    channels[1].navigation.towValid = 0;
+    CHECK(!channels[1].navigation.towValid);
+    CHECK(NgPvtObserve(&channels[1], 7, sample, sampleRate, 100000.08, &observation) == NG_END);
     /* A web record can carry a newer generation even when its reference predates
      * the last RF reception. After another RF update, a restart keeps the RF record. */
     imported = stored;

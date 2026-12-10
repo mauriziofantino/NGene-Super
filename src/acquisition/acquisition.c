@@ -59,11 +59,10 @@ struct TNgAcquisition {
     double assistedDoppler[NG_SATELLITE_MAX_PRN];  /**< Startup physical Doppler in Hz. */
     double assistanceWidth;                        /**< Conservative Doppler half-width in Hz. */
     uint64_t assistedPending; /**< At most one bounded search per predicted PRN. */
-    TNgAcquisitionCodeHint codeHints[NG_SATELLITE_MAX_PRN]; /**< Mutex-protected live references. */
-    uint64_t assistedCodeUsed; /**< Failed narrow searches return to the full grid. */
-    unsigned nextCapturePrn;   /**< Producer cursor for bounded B1C search batches. */
-    unsigned quota;            /**< Free receiver slots, published under pool mutex. */
-    uint32_t busyContexts;     /**< Pool-mutex-protected exclusive lanes. */
+
+    unsigned nextCapturePrn; /**< Producer cursor for bounded B1C search batches. */
+    unsigned quota;          /**< Free receiver slots, published under pool mutex. */
+    uint32_t busyContexts;   /**< Pool-mutex-protected exclusive lanes. */
 };
 
 /** A worker has no RF cursor; it borrows one published capture and a private workspace. */
@@ -248,19 +247,6 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
             job->capture.assistedHalfWidthHz = acquisition->assistanceWidth;
             acquisition->assistedPending &= ~prnBit;
         }
-        const TNgAcquisitionCodeHint *hint = &acquisition->codeHints[prn - 1];
-        if (!(acquisition->assistedCodeUsed & prnBit) && hint->widthChips > 0 &&
-            hint->epoch == job->capture.origin.epoch) {
-            const double elapsed =
-                ((double)job->capture.origin.firstSample - (double)hint->sample) /
-                job->capture.stream.sampleRateHz;
-            if (fabs(elapsed) <= 2.0) {
-                job->capture.assistedCodeChips = hint->phaseChips + elapsed * hint->rateHz;
-                job->capture.assistedCodeWidthChips =
-                    hint->widthChips + fabs(elapsed) * hint->rateWidthHz;
-                acquisition->assistedCodeUsed |= prnBit;
-            }
-        }
         job->capture.displayPrn =
             NgMonotonicSeconds() < acquisition->observedUntil ? acquisition->observedPrn : 0;
         job->generation = acquisition->captureGeneration;
@@ -321,17 +307,6 @@ void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,
                          const double dopplerHz[NG_SATELLITE_MAX_PRN], double uncertaintyHz)
 {
     NgAcquisitionAssistRanked(acquisition, visible, dopplerHz, NULL, uncertaintyHz);
-}
-
-void NgAcquisitionAssistCode(TNgAcquisition *acquisition,
-                             const TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN])
-{
-    /* A C/A timing hint does not resolve an L1C primary-code period. */
-    if (acquisition && acquisition->config.gpsMode == NG_GPS_CA_ONLY) {
-        NgMutexLock(&acquisition->mutex);
-        memcpy(acquisition->codeHints, hints, sizeof(acquisition->codeHints));
-        NgMutexUnlock(&acquisition->mutex);
-    }
 }
 
 /** Copy a native strategy's completed map on the worker that owns its private workspace. */

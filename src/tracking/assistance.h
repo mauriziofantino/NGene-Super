@@ -52,16 +52,7 @@ int NgAssistancePredict(const TNgAssistance *assistance, unsigned system, unsign
  */
 int NgAssistanceApplyBroadcast(const TNgAssistance *assistance, TNgTrackingSnapshot channels[64],
                                uint64_t epoch, double now);
-/** Return nonzero when primary-code ambiguities are resolved using a same-system live TOW. */
-int NgAssistanceAlign(const TNgAssistance *assistance, TNgTrackingSnapshot channels[64],
-                      uint64_t epoch, uint64_t sample, double sampleRate, double now,
-                      double positionBound);
 /** Supply recent ionospheric coefficients without changing a channel's orbit or clock. */
 void NgAssistanceApplyIono(const TNgAssistance *assistance, TNgTrackingSnapshot channels[64],
                            double now);
-/** Predict code phases at a common sample from a live TOW and bounded prior position. */
-void NgAssistanceCodeHints(const TNgAssistance *assistance, const TNgTrackingSnapshot channels[64],
-                           unsigned system, uint64_t epoch, uint64_t sample, double sampleRate,
-                           double now, double positionBound, double dopplerBound,
-                           TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN]);
 #endif

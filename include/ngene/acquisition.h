@@ -101,19 +101,7 @@ typedef struct {
     unsigned displayPrn;        /**< Frozen observer request; zero skips display reduction. */
     double assistedDopplerHz;   /**< First-pass predicted physical Doppler in Hz. */
     double assistedHalfWidthHz; /**< Zero disables narrowing. */
-    double assistedCodeChips;   /**< Predicted primary-code phase at the first capture sample. */
-    double assistedCodeWidthChips; /**< Code-phase uncertainty in chips; zero disables clipping. */
 } TNgAcquisitionCapture;
-
-/** Project one common sample-epoch code reference onto a later capture. */
-typedef struct {
-    uint64_t epoch;     /**< Continuity generation. */
-    uint64_t sample;    /**< Reference sample. */
-    double phaseChips;  /**< Primary-code phase at sample. */
-    double rateHz;      /**< Predicted primary-code rate in chips per second. */
-    double widthChips;  /**< Code-phase uncertainty at sample; zero means unavailable. */
-    double rateWidthHz; /**< Bound on code-rate error in chips per second. */
-} TNgAcquisitionCodeHint;
 
 /** Cooperative cancellation predicate; nonzero invalidates any pending result. */
 typedef int (*TNgAcquisitionCancel)(void *context);
@@ -138,9 +126,6 @@ void NgAcquisitionAssistRanked(TNgAcquisition *acquisition, uint64_t visible,
                                const double dopplerHz[NG_SATELLITE_MAX_PRN],
                                const double rangeMetres[NG_SATELLITE_MAX_PRN],
                                double uncertaintyHz);
-/** Publish bounds anchored to received navigation time; apply at most one per PRN per run. */
-void NgAcquisitionAssistCode(TNgAcquisition *acquisition,
-                             const TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN]);
 /** Set GPS PRN1..32, sinusoidal carrier and SIMD products; enabled by default. */
 void NgAcquisitionDefaults(TNgAcquisitionConfig *config);
 /** Select one display PRN with a short lease; zero removes interest. Never changes decisions. */

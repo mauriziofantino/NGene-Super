@@ -318,6 +318,8 @@ function parseIni(text) {
     }
   }
   delete parsed['beidou_acquisition.enabled'];
+  if (parsed['navigation.start_mode'] === 'hot') parsed['navigation.start_mode'] = 'warm';
+  delete parsed['navigation.assistance_position_m'];
   if (Object.hasOwn(parsed, 'tracking.egnos')) {
     parsed['receiver.egnos'] ??= parsed['tracking.egnos'];
     delete parsed['tracking.egnos'];

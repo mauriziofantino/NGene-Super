@@ -215,6 +215,13 @@ static void Fixture(unsigned mask, int rollover)
             CHECK(early.ionosphereCorrected[0] == corrected.ionosphereCorrected[0]);
             CHECK(early.ionosphereCorrected[0] > 0);
             CHECK(memcmp(early.ecef, corrected.ecef, sizeof(early.ecef)) == 0);
+            /* One real TOW cannot qualify the remaining channels for warm PVT. */
+            for (unsigned slotIndex = 1; slotIndex < 10; ++slotIndex) {
+                aided[slotIndex].navigation.towValid = 0;
+            }
+            NgAssistanceApplyBroadcast(&assistance, aided, 7, now);
+            NgPvtCompute(aided, 7, 2400000, 2400000, &early);
+            CHECK(!early.available);
         }
         for (k = 0; k < 10; ++k) {
             channels[k].navigation.broadcast.ionoReceived = 0;

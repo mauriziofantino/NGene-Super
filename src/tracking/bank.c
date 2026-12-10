@@ -7,7 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <math.h>
 
 /** Signal batched per tracking dispatch. Tracking accepts arbitrary window splits, so this
  * changes only how often workers meet at the barrier (250 instead of 1000 times a second)
@@ -441,7 +440,7 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
         TNgChannelPool *pool = bank->pool;
         const double now = (double)time(NULL);
         const int useAssistance =
-            pool->assistance.path[0] && pool->config.startMode != NG_START_COLD;
+            pool->assistance.path[0] && pool->config.startMode == NG_START_WARM;
         if (useAssistance && NgAssistancePollWeb(&pool->assistance)) {
             ApplyAcquisitionAssistance(pool, now);
         }
@@ -453,39 +452,9 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
                 NgAssistanceApplyBroadcast(&pool->assistance, pool->aided, pool->epoch, now);
             NgAssistanceApplyIono(&pool->assistance, pool->aided, now);
         }
-        if (useAssistance && pool->config.startMode == NG_START_HOT &&
-            pool->config.assistancePositionM > 0 && pool->config.assistanceDopplerHz > 0) {
-            for (unsigned system = 1; system <= NG_CONSTELLATION_COUNT; ++system) {
-                if (!pool->acquisition[system - 1]) {
-                    continue;
-                }
-                TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN];
-                NgAssistanceCodeHints(&pool->assistance, pool->aided, system, pool->epoch,
-                                      pool->expected, pool->sampleRate, now,
-                                      pool->config.assistancePositionM,
-                                      pool->config.assistanceDopplerHz, hints);
-                NgAcquisitionAssistCode(pool->acquisition[system - 1], hints);
-            }
-        }
         ComputePoolPvt(pool, useAssistance ? pool->aided : pool->slots, &pool->pvt);
         if (pool->pvt.available && broadcastAssisted) {
             pool->pvt.startupAssistance = 1u;
-        }
-        if (!pool->pvt.available && useAssistance && pool->config.startMode == NG_START_HOT &&
-            NgAssistanceAlign(&pool->assistance, pool->aided, pool->epoch, pool->expected,
-                              pool->sampleRate, now, pool->config.assistancePositionM)) {
-            TNgPvtSnapshot candidate;
-            ComputePoolPvt(pool, pool->aided, &candidate);
-            const double distance = hypot(hypot(candidate.ecef[0] - pool->assistance.position[0],
-                                                candidate.ecef[1] - pool->assistance.position[1]),
-                                          candidate.ecef[2] - pool->assistance.position[2]);
-            const unsigned states =
-                3u + (candidate.gps > 0) + (candidate.galileo > 0) + (candidate.beidou > 0);
-            if (candidate.available && candidate.satellites > states &&
-                distance <= pool->config.assistancePositionM) {
-                candidate.startupAssistance = 3u;
-                pool->pvt = candidate;
-            }
         }
         NgAssistanceUpdate(&pool->assistance, NULL, &pool->pvt, now);
         bank->pool->pvt.egnosPrn = NgEgnosPrn(bank->pool->egnos);
@@ -500,14 +469,14 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
 static const TNgChannelOps bankOps = {
     Process, (1u << NG_FORMAT_CI8) | (1u << NG_FORMAT_CI16) | (1u << NG_FORMAT_SC16_Q11), NULL, 0};
 
-/** Load local assistance immediately and refresh it concurrently on warm or hot start. */
+/** Load local assistance immediately and refresh it concurrently on warm start. */
 void NgTrackingBankAssistance(TNgTrackingBank *bank, const char *profileDirectory)
 {
     if (!bank || !bank->ownsPool || !profileDirectory || !*profileDirectory) {
         return;
     }
     TNgChannelPool *pool = bank->pool;
-    const int usePrevious = pool->config.startMode != NG_START_COLD;
+    const int usePrevious = pool->config.startMode == NG_START_WARM;
     NgAssistanceOpen(&pool->assistance, profileDirectory, usePrevious);
     if (usePrevious) {
         ApplyAcquisitionAssistance(pool, (double)time(NULL));
