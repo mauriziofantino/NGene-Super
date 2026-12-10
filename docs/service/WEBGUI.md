@@ -148,6 +148,8 @@ Prefix: `/api/v1`. Responses are JSON; 64-bit counters and revisions are **decim
 When a tab is hidden, the browser pauses telemetry polls and its own reply
 watchdog. On return it requests fresh status or reconnects the WebSocket
 without reloading the document or discarding an unsaved profile. A terminal shutdown suspends live controls. The loaded profile remains editable, and **Save INI** downloads a copy from any configuration tab. Restart NGene and select **Reconnect** to apply the draft on the receiver.
+The browser retries a WebSocket handshake after four seconds. JSON API calls
+have a ten-second timeout. A failed save keeps the draft available for retry.
 On Windows, the Edge regression closes the socket while the tab reports
 itself hidden and verifies that visibility restores status frames on a new
 socket in the same document. See local `build/receiver-focus-test.log`.
@@ -215,7 +217,7 @@ PSD and histograms have separate rates and pre/post sources, integer 0..99% over
 
 **Enable** in the **Signal spectrum** and **Spectrogram / waterfall** headings controls the two plots independently and the runtime enable state of their shared FFT. Turning on the first plot sets `spectrum_enabled=true`, even if the initial profile set it to Off; turning off the last sets it to false. Turning off one while the other remains on changes only that plot's visibility. Disabled content collapses: canvas, axes and related commands do not remain as a frozen image. Headings and switches remain accessible so the plots can be re-enabled. A disabled waterfall neither accumulates history nor prepares images or meshes. With both disabled, the browser does not request PSD and runtime configuration disables the FFT producer; reception and histograms remain independently enabled. These changes have the same scope as Diagnostics configuration and are shared with other connected browsers.
 
-The switches read the currently applied server parameters and change only `spectrum_enabled`: other applied settings, unsent Diagnostics form edits, and the profile draft are preserved. The **Spectrum enabled** selector remains synchronized. The switches are temporarily locked while the request is pending; on error they return to their previous state and a message appears in the panel. The change remains in the session; **Apply & save full profile** while stopped persists it to the INI profile. Pause keeps plot requests suspended even if Enable re-enables the producer. As with Apply analysis settings, an actual reconfiguration invalidates previous snapshots.
+The switches read the currently applied server parameters and change only `spectrum_enabled`: other applied settings, unsent Diagnostics form edits, and the profile draft are preserved. The **Spectrum enabled** selector remains synchronized. The switches are temporarily locked while the request is pending; on error they return to their previous state and a message appears in the panel. The change remains in the session; Saving the full profile while stopped persists it to the INI profile. Pause keeps plot requests suspended even if Enable re-enables the producer. As with Apply analysis settings, an actual reconfiguration invalidates previous snapshots.
 
 The **Scalogram 2D** and **Scalogram 3D** views have separate Enable and fullscreen
 controls and start collapsed. Both consume one complex Morlet CWT grid per capture

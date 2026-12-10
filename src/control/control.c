@@ -50,6 +50,8 @@ struct TNgControl {
     TNgConfig config;
     /** Startup configuration frozen for the active run. */
     TNgConfig runConfig;
+    /** Live analysis settings before workspace lane overrides. Protected by mutex. */
+    TNgAnalysisConfig liveAnalysis;
     /** Owned copied lifecycle snapshot protected by the controller mutex. */
     TNgControlStatus status;
     /** Owned current disk writer; lifetime protected by recorderMutex. */
@@ -794,9 +796,9 @@ static void FinishRun(TNgControl *c)
 }
 
 /** Workspace monitoring always observes the common ring. Preserve legacy tap configuration. */
-static TNgAnalysisConfig MonitoringConfig(const TNgConfig *config, int modular)
+static TNgAnalysisConfig MonitoringConfig(const TNgAnalysisConfig *config, int modular)
 {
-    TNgAnalysisConfig analysisConfig = config->analysis;
+    TNgAnalysisConfig analysisConfig = *config;
     if (modular) {
         /* Explicit workspace lane selection owns enablement. The INI flags still
          * control the legacy session and its per-client interest.
@@ -884,7 +886,7 @@ static void Manager(void *context)
             c->completedWritten = 0;
             TNgAnalysis *analysis = NULL;
             const TNgAnalysisConfig analysisConfig =
-                MonitoringConfig(&c->runConfig, c->status.modular);
+                MonitoringConfig(&c->liveAnalysis, c->status.modular);
             if (NgAnalysisCreate(c->runConfig.sampleRateHz, &analysisConfig, &analysis, &error) !=
                 NG_OK) {
                 NgMutexLock(&c->mutex);
@@ -1188,7 +1190,7 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
                     (stopped && command == NG_CMD_RECORD_START))) {
             int entering = !control->status.modular;
             if (entering && running) {
-                const TNgAnalysisConfig commonConfig = MonitoringConfig(&control->config, 1);
+                const TNgAnalysisConfig commonConfig = MonitoringConfig(&control->liveAnalysis, 1);
                 NgAtomicSet(&control->monitorTap, NG_MONITOR_DORMANT);
                 NgAnalysisSetLanes(control->analysis, 0);
                 NgAnalysisConfigure(control->analysis, &commonConfig, error);
@@ -1240,6 +1242,9 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
             return NG_OK;
         }
         control->runConfig = control->config;
+        control->liveAnalysis = control->runConfig.analysis;
+        snprintf(control->status.outputDirectory, sizeof(control->status.outputDirectory), "%s",
+                 control->runConfig.recordingDirectory);
         if (control->status.modular) {
             control->runConfig.recordOnly = 0;
             control->runConfig.recordingEnabled = command == NG_CMD_RECORD_START;
@@ -1306,6 +1311,10 @@ void NgControlReadLifecycle(TNgControl *control, TNgControlLifecycle *status)
     status->revision = control->status.revision;
     status->commandId = control->status.commandId;
     status->completedCommandId = control->status.completedCommandId;
+    status->replayPath[0] = '\0';
+    if (control->runConfig.frontend == NG_FRONTEND_FILE) {
+        memcpy(status->replayPath, control->runConfig.replayPath, sizeof(status->replayPath));
+    }
     memcpy(status->recordingName, control->status.recordingName, sizeof(status->recordingName));
     memcpy(status->outputDirectory, control->status.outputDirectory,
            sizeof(status->outputDirectory));
@@ -1424,6 +1433,16 @@ int NgControlClearNavigation(TNgControl *control, uint64_t expectedRevision, TNg
     return failed ? NgFail(error, "Unable to clear %s from the receiver profile", failed) : NG_OK;
 }
 
+/** @brief Copy the runtime analysis settings and profile revision under lock. */
+void NgControlAnalysisSettings(TNgControl *control, TNgAnalysisConfig *config, uint64_t *revision)
+{
+    NgMutexLock(&control->mutex);
+    *config =
+        control->status.state == NG_RUNNING ? control->liveAnalysis : control->config.analysis;
+    *revision = control->status.revision;
+    NgMutexUnlock(&control->mutex);
+}
+
 /**
  * @brief Validate and atomically persist a new stopped receiver profile.
  *
@@ -1525,9 +1544,11 @@ int NgControlAnalysisConfigure(TNgControl *control, const TNgAnalysisConfig *con
         NgMutexUnlock(&control->mutex);
         return NgFail(error, "Analysis change conflicts with transition or profile revision");
     }
-    uint32_t rateHz = control->status.state == NG_RUNNING && control->info.sampleRateHz != 0
-                          ? control->info.sampleRateHz
-                          : control->config.sampleRateHz;
+    uint32_t rateHz = control->config.sampleRateHz;
+    if (control->status.state == NG_RUNNING) {
+        rateHz = control->info.sampleRateHz != 0 ? control->info.sampleRateHz
+                                                 : control->runConfig.sampleRateHz;
+    }
     if (NgAnalysisValidateBand(config, rateHz, error) != NG_OK) {
         NgMutexUnlock(&control->mutex);
         return NG_ERROR;
@@ -1535,8 +1556,9 @@ int NgControlAnalysisConfigure(TNgControl *control, const TNgAnalysisConfig *con
     control->config.analysis = *config;
     ++control->status.revision;
     if (control->analysis != NULL) {
+        control->liveAnalysis = *config;
         const TNgAnalysisConfig analysisConfig =
-            MonitoringConfig(&control->config, control->status.modular);
+            MonitoringConfig(&control->liveAnalysis, control->status.modular);
         NgAnalysisConfigure(control->analysis, &analysisConfig, error);
         if (control->status.modular) {
             ApplyMonitorLanes(control);

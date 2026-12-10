@@ -132,6 +132,40 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
         'Rejected configuration must not change the saved profile or revision');
       assert.equal(fs.readFileSync(path.join(profile,'receiver.ini'),'utf8'),persisted);
     }
+    await page.locator('#showConfiguration').click();
+    await page.locator('[data-settings="navigation"]').click();
+    const startMode = page.locator('[name="navigation.start_mode"]');
+    await startMode.selectOption('warm');
+    const socketCount = await page.evaluate(() => {
+      window.testTelemetrySockets.at(-1).close();
+      return window.testTelemetrySockets.length;
+    });
+    await page.waitForFunction(count => window.testTelemetrySockets.length > count &&
+      document.getElementById('connection').textContent === 'Connected', socketCount);
+    assert.equal(await startMode.inputValue(), 'warm', 'Reconnecting preserves the unsaved mode');
+    await page.evaluate(() => {
+      const nativeFetch = window.fetch;
+      window.fetch = (url, options) => {
+        if (url !== '/api/v1/config' || options?.method !== 'POST') return nativeFetch(url, options);
+        window.fetch = nativeFetch;
+        return new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(options.signal.reason), {once:true});
+        });
+      };
+    });
+    await page.locator('#apply').click();
+    await page.waitForFunction(() => document.getElementById('configMessage').classList.contains('error') &&
+      !document.getElementById('apply').disabled);
+    assert.equal(await startMode.inputValue(), 'warm', 'A timed-out save preserves the draft');
+    for (const mode of ['warm', 'hot', 'cold']) {
+      await startMode.selectOption(mode);
+      await page.locator('#apply').click();
+      await page.waitForFunction(() => !document.getElementById('configBadge').classList.contains('dirty'));
+      cfg = await (await fetch(base + '/api/v1/config')).json();
+      assert(cfg.ini.includes('start_mode=' + mode));
+      assert(fs.readFileSync(path.join(profile, 'receiver.ini'), 'utf8').includes('start_mode=' + mode));
+      assert.equal(await startMode.inputValue(), mode);
+    }
     const pickerMany = path.join(root,'many captures'); fs.mkdirSync(pickerMany);
     for(let n=0;n<510;n++)fs.writeFileSync(path.join(pickerMany,`capture-${String(n).padStart(3,'0')}.cs8`),Buffer.from([128,127]));
     const listing = await (await post('replay-files/browse',{path:pickerMany})).json();
