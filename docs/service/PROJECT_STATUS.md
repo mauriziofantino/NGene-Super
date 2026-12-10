@@ -210,11 +210,11 @@ is **partial Classic PVT integration**: per-satellite carrier smoothing and GPS 
 Klobuchar corrections are present; full weighted/adaptive Kalman processing,
 Galileo/EGNOS ionosphere and integrity/outlier qualification remain pending.
 
-Live startup supports [Cold and Warm](STARTUP_ASSISTANCE.md). Warm starts
-a nonblocking IGS/BKG refresh and reuses fresh orbit, clock and ionosphere
-with measured transmit time on each PVT channel. Cold starts with radio data.
-A-GNSS is disabled. The web profile can clear all persisted startup assistance.
-Hardware TTFF is still unmeasured.
+Live startup offers [Cold, offline Warm and Assisted (A-GNSS)](STARTUP_ASSISTANCE.md).
+Assisted adds configurable RINEX, NTRIP/RTCM and SNTP providers to local reuse.
+The PVT still uses measured channel transmit time. The Windows build and
+loopback tests exercise provider ingestion. RF TTFF and real-time qualification,
+code-phase narrowing, and native Linux and macOS verification remain open.
 
 PLL power qualification and bounded loss/reacquisition now release failed slots;
 parsed broadcast data survives reacquisition, but fresh decoding must establish

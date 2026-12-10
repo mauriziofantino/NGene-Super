@@ -626,6 +626,86 @@ static int NeverCancel(void *context)
     return 0;
 }
 
+/** Compare native acquisition on identical deterministic samples with and without a Doppler prior. */
+static int AssistanceBenchmark(void)
+{
+    const unsigned prn = 7;
+    const unsigned sampleRate = 2400000;
+    const double injectedDoppler = 1234;
+    const double injectedPhase = 123.42;
+    const double twoPi = 6.283185307179586;
+    TNgAcquisitionConfig config;
+    TNgAcquisitionCapture capture = {0};
+    TNgAcquisitionResult baseline = {0};
+    TNgAcquisitionResult assisted = {0};
+    TNgError error = {{0}};
+    int8_t chips[1023];
+    uint32_t random = 521u;
+    void *workspace = NULL;
+    double elapsed[2] = {0};
+
+    capture.count = (size_t)sampleRate * 56u / 1000u;
+    capture.stream.sampleRateHz = sampleRate;
+    capture.origin.count = capture.count;
+    capture.origin.epoch = 3;
+    TNgComplex *samples = calloc(capture.count, sizeof(*samples));
+    CHECK(samples);
+    capture.samples = samples;
+    CHECK(NgGpsCaGenerate(prn, chips, &error) == NG_OK);
+    for (size_t sampleIndex = 0; sampleIndex < capture.count; ++sampleIndex) {
+        const double seconds = (double)sampleIndex / sampleRate;
+        const double codePhase =
+            fmod(injectedPhase + seconds * 1023000 * (1 + injectedDoppler / 1575420000), 1023);
+        const double carrier = twoPi * injectedDoppler * seconds + 0.71;
+        const double amplitude = 5 * chips[(size_t)codePhase];
+        samples[sampleIndex].i = (float)(amplitude * cos(carrier) + 28 * Noise(&random));
+        samples[sampleIndex].q = (float)(amplitude * sin(carrier) + 28 * Noise(&random));
+    }
+    NgAcquisitionDefaults(&config);
+    config.firstPrn = config.lastPrn = prn;
+    config.fftMode = NG_SEARCH_FFT_INTEGER_PRECISE;
+    CHECK(NgAcquisitionGpsWorkspace(&capture.stream, config.fftMode, &workspace, &error) == NG_OK);
+    const unsigned repetitions = 12;
+    for (unsigned repeat = 0; repeat < repetitions; ++repeat) {
+        for (unsigned runIndex = 0; runIndex < 2; ++runIndex) {
+            const unsigned useAssistance = (repeat + runIndex) % 2;
+            capture.origin.firstSample += capture.count;
+            capture.assistedDopplerHz = 1200;
+            capture.assistedHalfWidthHz = useAssistance ? 400 : 0;
+            TNgAcquisitionResult *result = useAssistance ? &assisted : &baseline;
+            const double start = NgMonotonicSeconds();
+            CHECK(ngGpsAcquisitionStrategy.search(workspace, &capture, prn, &config, NeverCancel,
+                                                  NULL, result, &error) == NG_OK);
+            elapsed[useAssistance] += NgMonotonicSeconds() - start;
+            CHECK(result->confirmed && result->successes == 3);
+            CHECK(fabs(result->dopplerHz - injectedDoppler) < 25);
+            CHECK(fabs(result->codePhaseChips - injectedPhase) < 0.6);
+        }
+        CHECK(baseline.dopplerHz == assisted.dopplerHz);
+        CHECK(baseline.codePhaseChips == assisted.codePhaseChips);
+        CHECK(baseline.peakRatio == assisted.peakRatio);
+    }
+    capture.origin.firstSample += capture.count;
+    capture.assistedDopplerHz = -4200;
+    capture.assistedHalfWidthHz = 400;
+    CHECK(ngGpsAcquisitionStrategy.search(workspace, &capture, prn, &config, NeverCancel, NULL,
+                                          &assisted, &error) == NG_OK);
+    CHECK(!assisted.confirmed);
+    capture.origin.firstSample += capture.count;
+    capture.assistedHalfWidthHz = 0;
+    CHECK(ngGpsAcquisitionStrategy.search(workspace, &capture, prn, &config, NeverCancel, NULL,
+                                          &assisted, &error) == NG_OK);
+    CHECK(assisted.confirmed && assisted.dopplerHz == baseline.dopplerHz);
+    double fullMs = 1000 * elapsed[0] / repetitions;
+    double assistedMs = 1000 * elapsed[1] / repetitions;
+    printf("GPS PCPS, %u paired trials: full %.3f ms, assisted %.3f ms; Doppler %.1f Hz, "
+           "code phase %.4f chips. Wrong center fell back to the full-grid fixture.\n",
+           repetitions, fullMs, assistedMs, baseline.dopplerHz, baseline.codePhaseChips);
+    NgAcquisitionGpsFree(workspace);
+    free(samples);
+    return 0;
+}
+
 /** Exercise the operational B1C search at the HackRF reference sample rate. */
 static int BeidouScenario(const char *replayPath)
 {
@@ -710,6 +790,9 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[1], "--verify-beidou") == 0) {
         return BeidouScenario(NULL);
+    }
+    if (argc == 2 && strcmp(argv[1], "--benchmark-assistance") == 0) {
+        return AssistanceBenchmark();
     }
     if (argc == 2 && strcmp(argv[1], "--benchmark") == 0) {
         return BenchmarkFft();

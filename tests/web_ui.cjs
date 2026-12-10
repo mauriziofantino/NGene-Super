@@ -157,9 +157,9 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.waitForFunction(() => document.getElementById('configMessage').classList.contains('error') &&
       !document.getElementById('apply').disabled);
     assert.equal(await startMode.inputValue(), 'warm', 'A timed-out save preserves the draft');
-    assert(await startMode.locator('option[value="agnss"]').isDisabled());
+    assert(await startMode.locator('option[value="assisted"]').isEnabled());
     assert.equal(await startMode.locator('option[value="hot"]').count(), 0);
-    for (const mode of ['warm', 'cold']) {
+    for (const mode of ['warm', 'assisted', 'cold']) {
       await startMode.selectOption(mode);
       await page.locator('#apply').click();
       await page.waitForFunction(() => !document.getElementById('configBadge').classList.contains('dirty'));
@@ -167,6 +167,19 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
       assert(cfg.ini.includes('start_mode=' + mode));
       assert(fs.readFileSync(path.join(profile, 'receiver.ini'), 'utf8').includes('start_mode=' + mode));
       assert.equal(await startMode.inputValue(), mode);
+    }
+    await page.locator("#assistanceSettings summary").click();
+    const providerEditor = page.locator("#assistanceProviders");
+    await page.waitForFunction(() => !document.getElementById("saveAssistanceProviders").disabled);
+    const providerConfig = {version:1, providers:[{name:"offline", protocol:"rinex", file:"orbit.rnx", enabled:false}]};
+    await providerEditor.fill(JSON.stringify(providerConfig));
+    await page.locator("#saveAssistanceProviders").click();
+    await page.waitForFunction(() => document.getElementById("assistanceNotice").textContent === "Provider configuration saved.");
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(profile,"assistance-providers.json"),"utf8")),providerConfig);
+    assert.equal((await post("navigation/providers",{version:1,providers:[{name:"bad",protocol:"ntrip",password:"inline"}]})).status,400);
+    if (process.argv.includes("--assistance-only")) {
+        console.log("PASS: receiver startup modes, provider persistence and credential validation.");
+        return;
     }
     const pickerMany = path.join(root,'many captures'); fs.mkdirSync(pickerMany);
     for(let n=0;n<510;n++)fs.writeFileSync(path.join(pickerMany,`capture-${String(n).padStart(3,'0')}.cs8`),Buffer.from([128,127]));

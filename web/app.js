@@ -318,7 +318,7 @@ function parseIni(text) {
     }
   }
   delete parsed['beidou_acquisition.enabled'];
-  if (parsed['navigation.start_mode'] === 'hot') parsed['navigation.start_mode'] = 'warm';
+  if (parsed['navigation.start_mode'] === 'hot') parsed['navigation.start_mode'] = 'assisted';
   delete parsed['navigation.assistance_position_m'];
   if (Object.hasOwn(parsed, 'tracking.egnos')) {
     parsed['receiver.egnos'] ??= parsed['tracking.egnos'];
@@ -764,6 +764,68 @@ async function applyConfig(validateOnly = false) {
   } catch (error) { profileRequestNotice = {message:error.message,error:true}; profileSummary(); notice(error.message, true); log(error.message, true); }
   finally { httpBusy = false; controls(); }
 }
+let assistanceLoaded = false;
+let assistanceStatusRequest = null;
+let assistanceConfigRequest = null;
+
+async function refreshAssistanceStatus() {
+  if (assistanceStatusRequest) return assistanceStatusRequest;
+  const statusList = $('assistanceStatus');
+  assistanceStatusRequest = (async () => {
+    try {
+      const result = await api('navigation/assistance');
+      statusList.replaceChildren();
+      function line(message) {
+        const item = document.createElement('li');
+        item.textContent = message;
+        statusList.append(item);
+      }
+      if (result.configuration_error) line(result.configuration_error);
+      if (!result.providers?.length) line('No active provider status.');
+      if (result.updated_unix_s && Date.now() / 1000 - result.updated_unix_s > 15)
+        line('Last saved provider status');
+      for (const provider of result.providers || []) {
+        const details = [provider.protocol, provider.state];
+        if (provider.mountpoint) details.push(provider.mountpoint);
+        if (provider.error) details.push(provider.error);
+        if (Number.isFinite(provider.latency_ms)) details.push(Math.round(provider.latency_ms) + ' ms');
+        if (provider.last_success_unix_s) details.push(new Date(provider.last_success_unix_s * 1000).toLocaleTimeString());
+        if (provider.time_reference) details.push('UTC ±' + provider.time_reference.uncertainty_s.toFixed(3) + ' s');
+        line(provider.name + ' · ' + details.join(' · '));
+      }
+      if (result.valid_orbits)
+        line(Object.entries(result.valid_orbits).map(([system, count]) => system + ' ' + count).join(' · ') + ' valid ephemerides');
+    } catch (error) {
+      statusList.textContent = error.message;
+    }
+  })().finally(() => { assistanceStatusRequest = null; });
+  return assistanceStatusRequest;
+}
+async function loadAssistanceProviders() {
+  if (assistanceLoaded || assistanceConfigRequest) return;
+  const button = $('saveAssistanceProviders');
+  assistanceConfigRequest = api('navigation/providers');
+  try {
+    $('assistanceProviders').value = JSON.stringify(await assistanceConfigRequest, null, 2);
+    assistanceLoaded = true;
+    button.disabled = false;
+  } catch (error) {
+    $('assistanceNotice').textContent = error.message;
+  } finally { assistanceConfigRequest = null; }
+}
+async function saveAssistanceProviders() {
+  const button = $('saveAssistanceProviders');
+  button.disabled = true;
+  try {
+    const providers = JSON.parse($('assistanceProviders').value);
+    await api('navigation/providers', providers);
+    $('assistanceNotice').textContent = 'Provider configuration saved.';
+    await refreshAssistanceStatus();
+  } catch (error) {
+    $('assistanceNotice').textContent = error.message;
+  } finally { button.disabled = false; }
+}
+
 async function clearNavigationData() {
   if (!editable() || profileConflict ||
       !window.confirm('Clear saved startup navigation data for this receiver profile?')) return;
@@ -1824,6 +1886,13 @@ $('waterfallRows').addEventListener('change',()=>{waterfallHistory.length=Math.m
 for(const id of ['dbMin','dbMax','colourMin','colourMax','waterfallRate','histScale','histMax'])$(id).addEventListener('change',()=>{if(['dbMin','dbMax','colourMin','colourMax'].includes(id))displayRangeTouched=true;drawAnalysis();});
 $('configForm').addEventListener('submit', event => event.preventDefault());
 $('clearNavigationData').addEventListener('click', clearNavigationData);
+$('assistanceSettings').addEventListener('toggle', () => {
+  if (!$('assistanceSettings').open) return;
+  loadAssistanceProviders();
+  refreshAssistanceStatus();
+});
+$('saveAssistanceProviders').addEventListener('click', saveAssistanceProviders);
+$('refreshAssistanceStatus').addEventListener('click', refreshAssistanceStatus);
 $('apply').addEventListener('click', () => applyConfig()); $('validate').addEventListener('click', () => applyConfig(true));
 async function startRx(module) {
   if (httpBusy || pendingCommand || !status) return;

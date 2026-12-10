@@ -1,6 +1,8 @@
 /** @file assistance.c @brief Persistent broadcast assistance and relative code-time alignment. */
 #include "tracking/assistance.h"
+#include "ngene/limits.h"
 #include "platform/files.h"
+#include "platform/platform.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -156,6 +158,30 @@ static int CompareGeneration(const TNgAssistRecord *candidate, const TNgAssistRe
     return orbitDifference > 0 || clockDifference > 0;
 }
 
+/** Merge an orbit and clock pair and an independently dated ionosphere model. */
+static int MergeRecord(TNgAssistRecord *current, const TNgAssistRecord *candidate, int local)
+{
+    const int generation = CompareGeneration(candidate, current);
+    if (generation > 0 ||
+        (local && generation == 0 && candidate->unixSeconds >= current->unixSeconds)) {
+        const TNgAssistRecord previous = *current;
+        *current = *candidate;
+        if (previous.ionoUnix > candidate->ionoUnix) {
+            current->broadcast.iono = previous.broadcast.iono;
+            current->broadcast.ionoReceived = previous.broadcast.ionoReceived;
+            current->ionoUnix = previous.ionoUnix;
+        }
+        return 1;
+    }
+    if (candidate->ionoUnix > current->ionoUnix) {
+        current->broadcast.iono = candidate->broadcast.iono;
+        current->broadcast.ionoReceived = candidate->broadcast.ionoReceived;
+        current->ionoUnix = candidate->ionoUnix;
+        return 1;
+    }
+    return 0;
+}
+
 /** Read one bounded text record. Imported data cannot write the receiver position. */
 static int Load(TNgAssistance *assistance, const char *path, int local)
 {
@@ -218,22 +244,7 @@ static int Load(TNgAssistance *assistance, const char *path, int local)
                 record.broadcast.iono.utcLeap = leap;
                 record.broadcast.ionoReceived = record.ionoUnix > 0;
                 TNgAssistRecord *current = &assistance->records[bank][prn - 1];
-                const int generation = CompareGeneration(&record, current);
-                if (generation > 0 ||
-                    (local && generation == 0 && record.unixSeconds >= current->unixSeconds)) {
-                    if (current->ionoUnix > record.ionoUnix) {
-                        record.broadcast.iono = current->broadcast.iono;
-                        record.broadcast.ionoReceived = current->broadcast.ionoReceived;
-                        record.ionoUnix = current->ionoUnix;
-                    }
-                    *current = record;
-                    changed = 1;
-                } else if (record.ionoUnix > current->ionoUnix) {
-                    current->broadcast.iono = record.broadcast.iono;
-                    current->broadcast.ionoReceived = record.broadcast.ionoReceived;
-                    current->ionoUnix = record.ionoUnix;
-                    changed = 1;
-                }
+                changed |= MergeRecord(current, &record, local);
             }
         }
     }
@@ -296,7 +307,23 @@ static const char *ImportScript(char path[1024])
     return NGENE_NAV_IMPORT_SOURCE;
 }
 
-void NgAssistanceStartWeb(TNgAssistance *assistance, const char *directory)
+/** Managed provider process and the latest immutable import for the receiver. */
+struct TNgAssistanceFeed {
+    TNgAssistRecord records[3][NG_SATELLITE_MAX_PRN]; /**< Snapshot under mutex. */
+    TNgAssistTime clock;  /**< Coarse host UTC correction guarded by mutex. */
+    TNgMutex mutex;       /**< Bounded handoff; receiver uses try-lock. */
+    TNgThread thread;     /**< Worker owning all process, file and parsing operations. */
+    TNgAtomicInt stop;    /**< Controller's asynchronous shutdown request. */
+    intptr_t process;     /**< Child handle, accessed exclusively by the worker. */
+    int ready;            /**< One newer snapshot is waiting for the receiver. */
+    char directory[384];  /**< Absolute receiver profile path. */
+    char importPath[384]; /**< Normalized import atomically replaced by the providers. */
+    char timePath[416];   /**< Provider UTC estimate atomically replaced alongside status. */
+    char configPath[416]; /**< Optional provider configuration; absent profiles stay offline. */
+};
+
+/** Launch the profile provider process without a shell or inherited handles. */
+static void SpawnFeed(TNgAssistanceFeed *feed)
 {
     char path[1024];
     const char *script = ImportScript(path);
@@ -317,26 +344,29 @@ void NgAssistanceStartWeb(TNgAssistance *assistance, const char *directory)
         return;
     }
     /* A trailing directory separator must not escape the closing argument quote. */
-    const int count = snprintf(command, sizeof(command),
-                               "python -I \"%s\" --bkg-live --profile \"%s/.\"", script, directory);
+    const int count =
+        snprintf(command, sizeof(command), "python -I -B \"%s\" --providers --profile \"%s/.\"",
+                 script, feed->directory);
     STARTUPINFOA startup = {0};
     PROCESS_INFORMATION process = {0};
     startup.cb = sizeof(startup);
     if (count > 0 && (size_t)count < sizeof(command) &&
-        CreateProcessA(python, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &startup,
+        CreateProcessA(python, command, NULL, NULL, FALSE,
+                       CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &startup,
                        &process)) {
         CloseHandle(process.hThread);
-        assistance->webProcess = (intptr_t)process.hProcess;
+        feed->process = (intptr_t)process.hProcess;
         return;
     }
 #else
     char *python = getenv("NGENE_NAV_PYTHON");
     char *const arguments[] = {python && *python ? python : "python3",
                                "-I",
+                               "-B",
                                (char *)script,
-                               "--bkg-live",
+                               "--providers",
                                "--profile",
-                               (char *)directory,
+                               feed->directory,
                                NULL};
     pid_t process;
 #if defined(__APPLE__)
@@ -345,60 +375,186 @@ void NgAssistanceStartWeb(TNgAssistance *assistance, const char *directory)
     char **environment = environ;
 #endif
     if (posix_spawnp(&process, arguments[0], NULL, NULL, arguments, environment) == 0) {
-        assistance->webProcess = (intptr_t)process;
+        feed->process = (intptr_t)process;
         return;
     }
 #endif
     fprintf(stderr, "NGene: unable to start navigation web refresh (Python 3 required)\n");
 }
 
-int NgAssistancePollWeb(TNgAssistance *assistance)
+/** Check for child exit without blocking and reap its process handle once. */
+static int FeedRunning(TNgAssistanceFeed *feed)
 {
-    if (!assistance->webProcess) {
+    if (!feed->process) {
         return 0;
     }
 #ifdef _WIN32
-    HANDLE process = (HANDLE)assistance->webProcess;
-    DWORD status = 1;
+    HANDLE process = (HANDLE)feed->process;
     if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
-        return 0;
+        return 1;
     }
-    const int success = GetExitCodeProcess(process, &status) && status == 0;
     CloseHandle(process);
 #else
     int status;
-    const pid_t result = waitpid((pid_t)assistance->webProcess, &status, WNOHANG);
+    const pid_t result = waitpid((pid_t)feed->process, &status, WNOHANG);
     if (!result || (result < 0 && errno == EINTR)) {
-        return 0;
+        return 1;
     }
-    const int success = result > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 #endif
-    assistance->webProcess = 0;
-    if (!success) {
-        fprintf(stderr, "NGene: navigation web refresh failed; retaining local data\n");
-        return 0;
-    }
-    return Load(assistance, assistance->importPath, 0);
+    feed->process = 0;
+    return 0;
 }
 
-void NgAssistanceStopWeb(TNgAssistance *assistance)
+/** End the importer after sample processing has finished. */
+static void ReapFeed(TNgAssistanceFeed *feed)
 {
-    if (!assistance->webProcess || NgAssistancePollWeb(assistance) || !assistance->webProcess) {
+    if (!FeedRunning(feed)) {
         return;
     }
 #ifdef _WIN32
-    HANDLE process = (HANDLE)assistance->webProcess;
+    HANDLE process = (HANDLE)feed->process;
     if (TerminateProcess(process, 1)) {
         WaitForSingleObject(process, INFINITE);
     }
     CloseHandle(process);
 #else
-    const pid_t process = (pid_t)assistance->webProcess;
+    const pid_t process = (pid_t)feed->process;
     kill(process, SIGKILL);
     while (waitpid(process, NULL, 0) < 0 && errno == EINTR) {
     }
 #endif
-    assistance->webProcess = 0;
+    feed->process = 0;
+}
+
+/** Read a versioned UTC offset snapshot. It carries no RF sample-time information. */
+static TNgAssistTime ReadTimeReference(const char *path)
+{
+    TNgAssistTime clock = {0};
+    FILE *input = fopen(path, "r");
+    if (input) {
+        char header[16];
+        char values[160];
+        char extra;
+        if (!fgets(header, sizeof(header), input) || strcmp(header, "NGTIME1\n") != 0 ||
+            !fgets(values, sizeof(values), input) ||
+            sscanf(values, "%lf %lf %lf %lf %c", &clock.measuredUnix, &clock.offsetSeconds,
+                   &clock.uncertaintySeconds, &clock.validSeconds, &extra) != 4 ||
+            !isfinite(clock.measuredUnix) || clock.measuredUnix <= 0 ||
+            !(fabs(clock.offsetSeconds) <= 300 && clock.uncertaintySeconds > 0 &&
+              clock.uncertaintySeconds <= 1 && clock.validSeconds > 0 &&
+              clock.validSeconds <= 300)) {
+            memset(&clock, 0, sizeof(clock));
+        }
+        fclose(input);
+    }
+    return clock;
+}
+
+/** Apply a current coarse UTC reference without changing sample-derived navigation time. */
+double NgAssistanceNow(const TNgAssistance *assistance, double hostUnix)
+{
+    const TNgAssistTime *clock = &assistance->clock;
+    const double age = hostUnix - clock->measuredUnix;
+    return age >= 0 && age < clock->validSeconds ? hostUnix + clock->offsetSeconds : hostUnix;
+}
+
+/** Keep all filesystem work, parsing and subprocess supervision off the receiver thread. */
+static void FeedWorker(void *context)
+{
+    TNgAssistanceFeed *feed = context;
+    TNgAssistance *snapshot = calloc(1, sizeof(*snapshot));
+    if (!snapshot) {
+        return;
+    }
+    double nextLaunch = 0;
+    double nextRead = 0;
+    NgThreadSchedulingPriority(-1);
+    while (!NgAtomicGet(&feed->stop)) {
+        const double now = NgMonotonicSeconds();
+        if (now >= nextLaunch) {
+            uint64_t configurationBytes;
+            if (!FeedRunning(feed) && NgRegularFile(feed->configPath, &configurationBytes) == 0) {
+                SpawnFeed(feed);
+            }
+            nextLaunch = now + 15.0;
+        }
+        if (now >= nextRead) {
+            memset(snapshot, 0, sizeof(*snapshot));
+            const TNgAssistTime clock = ReadTimeReference(feed->timePath);
+            const int imported = Load(snapshot, feed->importPath, 0);
+            NgMutexLock(&feed->mutex);
+            if (imported && memcmp(feed->records, snapshot->records, sizeof(feed->records))) {
+                memcpy(feed->records, snapshot->records, sizeof(feed->records));
+                feed->ready = 1;
+            }
+            feed->clock = clock;
+            NgMutexUnlock(&feed->mutex);
+            nextRead = now + 2.0;
+        }
+        NgSleepMs(100u);
+    }
+    ReapFeed(feed);
+    free(snapshot);
+}
+
+/** Start the worker before any sample callbacks can access the cache. */
+void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory)
+{
+    TNgAssistanceFeed *feed = calloc(1, sizeof(*feed));
+    if (!feed) {
+        return;
+    }
+    const int pathLength = snprintf(feed->directory, sizeof(feed->directory), "%s", directory);
+    if (pathLength < 0 || (size_t)pathLength >= sizeof(feed->directory) ||
+        NgMutexInit(&feed->mutex) != 0) {
+        free(feed);
+        return;
+    }
+    memcpy(feed->importPath, assistance->importPath, sizeof(feed->importPath));
+    snprintf(feed->timePath, sizeof(feed->timePath), "%s/assistance-time.txt", directory);
+    snprintf(feed->configPath, sizeof(feed->configPath), "%s/assistance-providers.json", directory);
+    NgAtomicSet(&feed->stop, 0);
+    if (NgThreadStart(&feed->thread, FeedWorker, feed) != 0) {
+        NgMutexDestroy(&feed->mutex);
+        free(feed);
+        return;
+    }
+    assistance->feed = feed;
+}
+
+/** Skip an import on contention and try again at the next navigation epoch. */
+int NgAssistancePollFeed(TNgAssistance *assistance)
+{
+    TNgAssistanceFeed *feed = assistance->feed;
+    if (!feed || !NgMutexTryLock(&feed->mutex)) {
+        return 0;
+    }
+    int changed = 0;
+    assistance->clock = feed->clock;
+    if (feed->ready) {
+        for (unsigned bank = 0; bank < 3; ++bank) {
+            for (unsigned prnIndex = 0; prnIndex < NG_SATELLITE_MAX_PRN; ++prnIndex) {
+                changed |= MergeRecord(&assistance->records[bank][prnIndex],
+                                       &feed->records[bank][prnIndex], 0);
+            }
+        }
+        feed->ready = 0;
+    }
+    NgMutexUnlock(&feed->mutex);
+    return changed;
+}
+
+/** Join the importer owner before releasing cache-related allocations. */
+void NgAssistanceStopFeed(TNgAssistance *assistance)
+{
+    TNgAssistanceFeed *feed = assistance->feed;
+    if (feed) {
+        NgAtomicSet(&feed->stop, 1);
+        NgThreadJoin(feed->thread);
+        NgMutexDestroy(&feed->mutex);
+        free(feed);
+        assistance->feed = NULL;
+    }
 }
 
 int NgAssistanceSave(const TNgAssistance *assistance)
@@ -456,6 +612,7 @@ void NgAssistanceUpdate(TNgAssistance *assistance, const TNgTrackingSnapshot cha
     }
     if (solution && solution->available) {
         assistance->positionUnix = now;
+        assistance->livePosition = 1;
         memcpy(assistance->position, solution->ecef, sizeof(assistance->position));
         assistance->dirty = 1;
     }
@@ -554,7 +711,8 @@ void NgAssistanceApplyIono(const TNgAssistance *assistance, TNgTrackingSnapshot 
 
 /** Compute geometric range and range rate in the receiver ECEF frame. */
 static int Geometry(const TNgBroadcast *broadcast, unsigned system, const double receiver[3],
-                    double transmitTow, double *range, double *rate, double *elevation)
+                    double transmitTow, double *range, double *rate, double *elevation,
+                    double *speed, double *geometricRange)
 {
     double satellite[3], velocity[3], clock, drift, difference[3];
     if (!NgPvtSatellite(broadcast, system, transmitTow, satellite, velocity, &clock, &drift)) {
@@ -570,25 +728,79 @@ static int Geometry(const TNgBroadcast *broadcast, unsigned system, const double
         NG_ASSIST_C * drift;
     *elevation =
         difference[0] * receiver[0] + difference[1] * receiver[1] + difference[2] * receiver[2];
+    *speed = hypot(hypot(velocity[0], velocity[1]), velocity[2]);
+    *geometricRange = *range;
     *range -= NG_ASSIST_C * clock;
     return isfinite(*range) && isfinite(*rate);
 }
 
-int NgAssistancePredict(const TNgAssistance *assistance, unsigned system, unsigned prn,
-                        TNgGpsSignal signal, double now, double *doppler, double *range)
+/** Convert the configured WGS84 coordinates to an independent ECEF position prior. */
+void NgAssistanceSetPosition(TNgAssistance *assistance, const TNgTrackingConfig *config)
 {
+    const double radiansPerDegree = 0.017453292519943295;
+    const double eccentricitySquared = 0.0066943799901413165;
+    const double latitude = config->assistanceLatitudeDeg * radiansPerDegree;
+    const double longitude = config->assistanceLongitudeDeg * radiansPerDegree;
+    const double latitudeSine = sin(latitude);
+    const double radius = 6378137.0 / sqrt(1 - eccentricitySquared * latitudeSine * latitudeSine);
+    const double height = config->assistanceHeightM;
+    const double horizontal = (radius + height) * cos(latitude);
+    assistance->manualPosition[0] = horizontal * cos(longitude);
+    assistance->manualPosition[1] = horizontal * sin(longitude);
+    assistance->manualPosition[2] = (radius * (1 - eccentricitySquared) + height) * latitudeSine;
+    assistance->manualRadiusMetres = config->assistancePositionRadiusM;
+}
+
+/**
+ * @brief Derive approach Doppler and a first-pass window from a bounded position prior.
+ * @details For nominal slant range R and position error radius e < R, the unit
+ * line of sight can change by at most min(2, 2e/(R-e)). Multiply by the satellite
+ * speed v and carrier/c to bound the position contribution in Hz. A fixed
+ * conservative 3 m/s² range-rate acceleration envelope covers elapsed UTC
+ * uncertainty for the supported L1/E1/B1C MEO/IGSO signals. The user bound covers
+ * unmodelled receiver velocity and oscillator frequency. Previous-session
+ * positions without an error radius are suitable for ranking only.
+ */
+int NgAssistancePredictWindow(const TNgAssistance *assistance, unsigned system, unsigned prn,
+                              TNgGpsSignal signal, double hostUnix, double unmodelledHz,
+                              double *doppler, double *range, double *halfWidth)
+{
+    *halfWidth = 0;
+    const double now = NgAssistanceNow(assistance, hostUnix);
     const TNgBroadcast *broadcast = NgAssistanceBroadcast(assistance, system, prn, signal, now);
-    if (!broadcast || signal != NG_GPS_L1_CA || !PositionValid(assistance, now)) {
+    const int manual = assistance->manualRadiusMetres > 0 && !assistance->livePosition;
+    if (!broadcast || signal != NG_GPS_L1_CA || (!manual && !PositionValid(assistance, now))) {
         return 0;
     }
     const TNgAssistRecord *record = &assistance->records[Bank(system, signal)][prn - 1];
-    double rate, elevation;
-    if (!Geometry(broadcast, system, assistance->position,
-                  Tow(record->nativeTow + now - record->unixSeconds), range, &rate, &elevation)) {
+    const double *receiver = manual ? assistance->manualPosition : assistance->position;
+    double rate, elevation, speed, geometricRange;
+    if (!Geometry(broadcast, system, receiver, Tow(record->nativeTow + now - record->unixSeconds),
+                  range, &rate, &elevation, &speed, &geometricRange)) {
         return 0;
     }
-    *doppler = -rate * 1575420000.0 / NG_ASSIST_C;
+    const double carrierOverLight = (double)NG_GNSS_L1_FREQUENCY_HZ / NG_ASSIST_C;
+    *doppler = -rate * carrierOverLight;
+    const double positionError = assistance->manualRadiusMetres;
+    if (manual && unmodelledHz > 0 && geometricRange > positionError) {
+        const double age = hostUnix - assistance->clock.measuredUnix;
+        const double timeError = 1.0 + (age >= 0 && age < assistance->clock.validSeconds
+                                            ? assistance->clock.uncertaintySeconds
+                                            : 0.0);
+        const double lineOfSightError =
+            fmin(2, 2 * positionError / (geometricRange - positionError));
+        *halfWidth = unmodelledHz + carrierOverLight * (speed * lineOfSightError + 3 * timeError);
+    }
     return elevation > 0;
+}
+
+/** Expose a prediction without computing an assisted first-attempt window. */
+int NgAssistancePredict(const TNgAssistance *assistance, unsigned system, unsigned prn,
+                        TNgGpsSignal signal, double now, double *doppler, double *range)
+{
+    double halfWidth;
+    return NgAssistancePredictWindow(assistance, system, prn, signal, now, 0, doppler, range,
+                                     &halfWidth);
 }
 
 int NgAssistanceApplyBroadcast(const TNgAssistance *assistance, TNgTrackingSnapshot channels[64],

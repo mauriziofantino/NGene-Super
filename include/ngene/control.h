@@ -272,6 +272,22 @@ void NgControlAnalysisSettings(TNgControl *control, TNgAnalysisConfig *config, u
 int NgControlConfigure(TNgControl *control, const TNgConfig *config, uint64_t expectedRevision,
                        TNgError *error);
 
+/** @brief Read one bounded assistance document from the active receiver profile.
+ * @param control Live controller with an immutable profile directory.
+ * @param providers Nonzero for provider configuration, zero for diagnostics.
+ * @param[out] content Buffer receiving a NUL-terminated JSON document on success.
+ * @param capacity Buffer size in bytes including the terminator.
+ * @return NG_OK, NG_END if the file is absent, or NG_ERROR on read/size failure.
+ */
+int NgControlReadAssistance(const TNgControl *control, int providers, char *content,
+                            size_t capacity);
+/** @brief Atomically save provider configuration in the active receiver profile.
+ * @param control Live controller. Calling web service serializes writers.
+ * @param content NUL-terminated validated JSON without credentials.
+ * @param error Optional I/O diagnostic.
+ * @return NG_OK on success or NG_ERROR if the old configuration could not be replaced.
+ */
+int NgControlWriteAssistance(const TNgControl *control, const char *content, TNgError *error);
 /** Clear the profile-local startup navigation files while the receiver is stopped. */
 int NgControlClearNavigation(TNgControl *control, uint64_t expectedRevision, TNgError *error);
 

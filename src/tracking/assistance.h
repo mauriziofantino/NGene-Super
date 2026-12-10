@@ -11,26 +11,55 @@ typedef struct {
     double ionoUnix;        /**< Reception/reference UTC of the broadcast ionosphere model. */
 } TNgAssistRecord;
 
+/** Coarse UTC reference derived independently of RF sample timing. */
+typedef struct {
+    double measuredUnix;       /**< Host Unix time at measurement. */
+    double offsetSeconds;      /**< Estimated UTC minus host clock in seconds. */
+    double uncertaintySeconds; /**< Provider uncertainty estimate in seconds. */
+    double validSeconds;       /**< Use interval following host measurement time. */
+} TNgAssistTime;
+
+/** Background provider worker, owned by a live receiver pool. */
+typedef struct TNgAssistanceFeed TNgAssistanceFeed;
+
 typedef struct {
     TNgAssistRecord records[5][NG_SATELLITE_MAX_PRN]; /**< GPS C/A, Galileo, BeiDou, L1C P/D. */
     double position[3];                               /**< Last live receiver ECEF fix in metres. */
     double positionUnix;                              /**< UTC Unix time of that fix. */
-    char importPath[384]; /**< Profile-local web/manual navigation input. */
-    char path[384];       /**< Profile-local cache destination; empty for replay. */
-    intptr_t webProcess;  /**< Owned child process for the one-shot live refresh. */
-    int dirty;            /**< A live observation changed the persisted state. */
+    double manualPosition[3];  /**< Optional configured WGS84 ECEF prior in metres. */
+    double manualRadiusMetres; /**< Three-dimensional error bound; zero means unknown. */
+    int livePosition;          /**< Position has been refreshed by the current receiver session. */
+    char importPath[384];      /**< Profile-local web/manual navigation input. */
+    char path[384];            /**< Profile-local cache destination; empty for replay. */
+    TNgAssistanceFeed *feed;   /**< Optional importer and bounded snapshot handoff. */
+    TNgAssistTime clock;       /**< Most recently published coarse UTC reference. */
+    int dirty;                 /**< A live observation changed the persisted state. */
 } TNgAssistance;
 
 /** Load the local cache and a separately imported navigation file from one profile. */
 void NgAssistanceOpen(TNgAssistance *assistance, const char *directory, int usePrevious);
 /** Merge persisted RF data at cold shutdown, preserving any fresher generations. */
 void NgAssistanceKeepDiskCache(TNgAssistance *assistance);
-/** Start an optional BKG refresh without blocking acquisition. */
-void NgAssistanceStartWeb(TNgAssistance *assistance, const char *directory);
-/** Reap a completed refresh and merge its updated import into the working cache. */
-int NgAssistancePollWeb(TNgAssistance *assistance);
-/** Stop and reap an unfinished refresh. */
-void NgAssistanceStopWeb(TNgAssistance *assistance);
+/** @brief Start the profile provider worker before live processing begins.
+ * @param assistance Receiver-owned cache, retained until the worker is stopped.
+ * @param directory Absolute directory containing the profile provider configuration.
+ */
+void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory);
+/** @brief Merge the newest validated import if immediately available without I/O or waiting.
+ * @param assistance Cache owned exclusively by the receiver thread.
+ * @return Nonzero if the snapshot adds records to the working cache.
+ */
+int NgAssistancePollFeed(TNgAssistance *assistance);
+/** @brief Stop and join the background worker and reap its importer process.
+ * @param assistance Receiver-owned cache after sample processing has stopped.
+ */
+void NgAssistanceStopFeed(TNgAssistance *assistance);
+/** @brief Select UTC for orbit age and coarse prediction from an independently checked clock.
+ * @param assistance Receiver cache with an optional coarse provider time reference.
+ * @param hostUnix Host time in Unix seconds.
+ * @return Estimated Unix UTC in seconds. This is not a time tag for samples.
+ */
+double NgAssistanceNow(const TNgAssistance *assistance, double hostUnix);
 /** Atomically replace the local cache after the receiver stops. */
 int NgAssistanceSave(const TNgAssistance *assistance);
 /** Update from live observations and/or a fix. Either input may be NULL. */
@@ -39,6 +68,26 @@ void NgAssistanceUpdate(TNgAssistance *assistance, const TNgTrackingSnapshot cha
 /** Return the compatible orbit/clock if both references are still within the reuse limit. */
 const TNgBroadcast *NgAssistanceBroadcast(const TNgAssistance *assistance, unsigned system,
                                           unsigned prn, TNgGpsSignal signal, double now);
+/** @brief Set the optional manual WGS84 position used by startup predictions.
+ * @param assistance Receiver cache before live processing.
+ * @param config Valid receiver profile; zero position radius disables the manual position.
+ */
+void NgAssistanceSetPosition(TNgAssistance *assistance, const TNgTrackingConfig *config);
+/** @brief Compute a coarse Doppler prediction and propagate a position error bound if available.
+ * @param assistance Receiver cache and current UTC reference.
+ * @param system Tracked constellation.
+ * @param prn Satellite identity within its constellation.
+ * @param signal Signal whose broadcast clock is eligible.
+ * @param hostUnix Current uncorrected host Unix seconds.
+ * @param unmodelledHz User bound for receiver speed and RF oscillator error; zero disables clipping.
+ * @param[out] doppler Predicted signed Doppler in Hz.
+ * @param[out] range Predicted range in metres.
+ * @param[out] halfWidth Propagated first-attempt bound in Hz; zero means full grid.
+ * @return Nonzero when an orbit predicts a satellite above the approximate horizon.
+ */
+int NgAssistancePredictWindow(const TNgAssistance *assistance, unsigned system, unsigned prn,
+                              TNgGpsSignal signal, double hostUnix, double unmodelledHz,
+                              double *doppler, double *range, double *halfWidth);
 /** Predict visibility and range-rate Doppler from the cached live ECEF position. */
 int NgAssistancePredict(const TNgAssistance *assistance, unsigned system, unsigned prn,
                         TNgGpsSignal signal, double now, double *doppler, double *range);

@@ -1,159 +1,203 @@
-# Partenza assistita del ricevitore EVO
+# Avvio assistito di NGene EVO
 
-## Configurazione
+| Modalità | Dati utilizzati |
+| --- | --- |
+| Cold | Parte via radio senza caricare la cache e senza connessioni ai provider. |
+| Warm | Parte offline usando l'ultima posizione e i dati broadcast ancora validi nel profilo. Se mancano dati utili, procede via radio. |
+| Assisted (A-GNSS) | Carica gli stessi dati locali di Warm, poi avvia in background i provider configurati. Rete assente, provider disconnessi e dati scaduti lasciano operativo il percorso via radio. |
 
-Nel profilo del ricevitore, sezione `[navigation]`, oppure nel pannello
-*PVT signal and corrections*:
+In **Navigation & PVT**, impostare **Receiver start** e salvare il profilo.
+I profili precedenti con `start_mode=hot` vengono migrati ad `assisted`.
+La modalità è disponibile anche da CLI nella sezione `[navigation]`.
+Il replay usa solo i dati della registrazione e non avvia il gestore.
 
-```ini
-[navigation]
-start_mode=warm
-assistance_doppler_hz=0
+## Provider
+
+Aprire **Navigation & PVT → A-GNSS providers** per leggere, modificare e salvare
+la configurazione JSON del profilo e leggere lo stato di ciascun provider. La
+stessa configurazione può essere scritta direttamente in
+`assistance-providers.json`, nella directory di `--output-dir`. Il processo
+rilegge il file durante una sessione Assisted. Il
+[profilo di esempio](../../config/assistance-providers.example.json) contiene
+solo provider disabilitati. Abilitare le sorgenti desiderate. I nomi sono
+univoci e il massimo è otto. Il gestore effettua un tentativo indipendente per
+sorgente, con timeout, aggiornamento periodico e backoff.
+
+| Protocol | Impostazioni |
+| --- | --- |
+| `rinex` | File locale o URL HTTP/HTTPS, intervallo, priorità a parità di epoca, autenticazione opzionale e CA personalizzata. L'importatore riconosce RINEX 3/4, gzip e Unix compress. Per `.Z` serve gzip o 7-Zip. |
+| `ntrip` | NTRIP v1/v2 su TCP, facoltativamente con TLS e CA personalizzata. Impostare il mountpoint oppure lasciare che il client selezioni da sourcetable usando `required_messages`. Configurare una finestra di ricezione e la politica di retry. |
+| `sntp` | Host, porta, timeout e intervallo. Una misura corrente con incertezza accettabile può correggere il riferimento UTC usato per la freschezza dei dati e la previsione. |
+
+I template di URL supportano `{year}`, `{doy}`, `{week}` (settimana GPS),
+`{hour}` (UTC), `{constellation}`, `{product}` e `{format}`. `auth` accetta
+`none`, `basic` o `bearer`. `credential_env` identifica la variabile di
+ambiente dell'eseguibile EVO che contiene il segreto. `ca_file` identifica
+il file della CA. Il nome utente `username` è richiesto per Basic.
+L'autenticazione in chiaro richiede `allow_cleartext_auth: true` per quel
+provider. Un provider può ricevere la posizione solo con `send_position: true`
+e coordinate manuali nel suo oggetto `gga_position`. Il PVT del ricevitore
+non alimenta la GGA. La diagnostica non include i segreti.
+
+Il gestore richiede Python 3.10+ sul PATH oppure `NGENE_NAV_PYTHON` con il
+percorso all'interprete. Per testare i provider del profilo senza accendere il
+ricevitore, eseguire `python scripts/import-gnss-navigation.py --profile captures --providers --once`.
+L'opzione `--at` è disponibile per gli import manuali su un'epoca storica.
+**Clean data** cancella cache, import e diagnostica della sessione con RX fermo.
+Il file di configurazione dei provider va modificato dalla stessa sezione.
+
+### Servizi verificati nella documentazione pubblica
+
+- **IGS/BKG** pubblica RINEX broadcast da una rete globale, con prodotto mobile
+  aggiornato ogni 15 minuti. Il caster `BCEP00BKG0` richiede registrazione. Il
+  prodotto giornaliero DLR distribuito da BKG può includere BeiDou B1C CNV1.
+  La disponibilità presso il provider conta più della periodicità teorica.
+  [BKG Real-Time](https://igs.bkg.bund.de/ntrip/about) ·
+  [Prodotti IGS MGEX](https://rts.igs.org/mgex/data-products/).
+- **NASA CDDIS** è un archivio scientifico. L'accesso a dati che richiedono
+  Earthdata Login dipende dalle credenziali e dal percorso scelto.
+  [CDDIS GNSS](https://www.earthdata.nasa.gov/s3fs-public/2022-01/CDDIS_FactSheet.pdf).
+- **GFZ** pubblica RINEX di osservazione e altri prodotti scientifici con accesso
+  libero. Un file di osservazione da solo non fornisce effemeridi broadcast.
+  [GNSS Observatory](https://gnss.gfz.de/data).
+- Per **SNTP** usare una fonte che consenta il polling configurato. Una stima
+  SNTP è distinta dalla marcatura temporale del front-end.
+  [NIST Internet Time Service](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/internet-time-service-its).
+
+## Implementazione e contratti
+
+```mermaid
+flowchart LR
+    RINEX["RINEX locale / HTTP(S)"] --> Manager["Gestore provider"]
+    NTRIP["NTRIP / RTCM"] --> Manager
+    SNTP["SNTP"] --> Manager
+    Manager --> Snapshot["Import e riferimento UTC"]
+    Snapshot --> Worker["Worker C di assistenza"]
+    Worker --> Scheduler["Scheduler di acquisizione"]
+    Worker --> Navigation["Cache broadcast del PVT"]
+    RF["Campioni I/Q"] --> Scheduler
+    RF --> Tracking["Tracking e TOW per canale"]
+    Tracking --> Navigation
+    Manager --> Diagnostics["Diagnostica del profilo"]
 ```
 
-| Modalità | Dati e operazioni |
+1. Il thread di avvio Assisted avvia un worker che supervisiona il processo
+   provider. Il processo scarica, decodifica e normalizza i dati. Una coda
+   di dimensione fissa e i limiti di messaggio e trasferimento circoscrivono
+   il lavoro di trasporto.
+2. Una sola pubblicazione atomica consolida i record di ciascun satellite in
+   `navigation-import.txt` (NGNAV1). Orbita e clock avanzano insieme. Il
+   confronto controlla le rispettive epoche e conserva la consistenza del
+   record broadcast. Il ricevitore preferisce i dati radio a parità di
+   generazione. L'età massima generale della cache è due ore.
+3. Il worker C legge gli snapshot. Il thread ricevitore usa un try-lock per
+   importare quelli pronti in memoria durante l'aggiornamento periodico del
+   PVT. In caso di contesa riprova al prossimo aggiornamento. Download,
+   parsing e I/O della cache restano fuori dal percorso dei campioni.
+4. La previsione riusa il modello di orbita broadcast e ordina i satelliti
+   previsti visibili per distanza. La posizione manuale WGS84 richiede un
+   raggio di incertezza maggiore di zero. Per Assisted, il limite Doppler
+   include l'errore geometrico del raggio e l'incertezza temporale oltre a
+   `assistance_doppler_hz`, che copre dinamica e oscillatore non modellati.
+   Senza un limite valido si usa la griglia completa. Dopo un tentativo
+   ristretto la ricerca successiva usa la griglia completa. Nessun satellite
+   è eliminato dall'ordine di ricerca.
+   La richiesta della mappa coarse mantiene la griglia completa per il PRN osservato.
+5. Il solver PVT può riusare i record importati quando ogni canale partecipante
+   ha il suo tempo di trasmissione misurato via radio. La stima UTC non risolve
+   le ambiguità dei periodi di codice dei campioni I/Q. Si può isolare il
+   contributo delle effemeridi o della priorità tramite
+   `assistance_radio_orbit_only` e `assistance_natural_order`. Impostando
+   il limite Doppler a zero si esamina l'intera griglia.
+
+Il filtro FFT valuta ancora tutti i ritardi circolari della riga Doppler. La
+riduzione della fase di codice richiede sia un limite sull'epoca fisica dei
+campioni sia una dimostrazione di beneficio sul calcolo. Non è attiva.
+
+### Formati e segnali
+
+| Ingresso | Stato | Uso |
+| --- | --- | --- |
+| RINEX 3 LNAV GPS, I/NAV Galileo | Importati | Orbit–clock, acquisizione e PVT con TOW RF. |
+| RINEX 4 LNAV GPS, I/NAV Galileo, CNV1 BeiDou | Importati | Orbit–clock e modelli iono compatibili. |
+| RTCM 1019 GPS e 1046 Galileo | Decodificati | Stesso modello broadcast e regole di validità del RINEX. |
+| RTCM 1005/1006 | Decodificati | Coordinate ARP e altezza opzionale della stazione. |
+| RTCM 1075/7, 1085/7, 1095/7, 1105/7, 1115/7, 1125/7, 1135/7 | Decodificati | Epoche native, ID satellite/segnale, range, fase, rate e C/N0 di stazione per diagnostica e futuro DGNSS. |
+| RTCM 1020, 1041, 1044, 1045 e 1042 | Fuori dal contratto corrente | GLONASS, NavIC e QZSS non hanno un consumatore nell'attuale pipeline A-GNSS. F/NAV non sostituisce I/NAV. L'orbita/clock 1042 legacy non sostituisce il clock CNV1 di BeiDou B1C. |
+
+[Specifiche RINEX IGS](https://igs.org/formats-and-standards/) ·
+[Standard RTCM](https://www.rtcm.org/rtcm-standards) ·
+[Linee guida IGS sui messaggi RTCM](https://files.igs.org/pub/resource/guidelines/Guidelines_for_IGS_Real_Time_Broadcasters_and_Stations.pdf).
+
+I messaggi di stazione conservano l'epoca nativa e il riferimento alla
+stazione. Usarli per assistenza Doppler richiede la compensazione della
+geometria relativa e degli oscillatori, più una comparazione con la previsione
+broadcast. Il Doppler di una stazione non entra direttamente negli osservabili
+del rover. Il futuro DGNSS può riusare il trasporto NTRIP e il decoder
+`gnss_assistance_rtcm.py`. L'interfaccia disponibile è il record Python per
+epoca nativa. Non vengono applicate correzioni differenziali al PVT.
+
+## Verifica e avanzamento
+
+La baseline è `6eb95f7` su Windows x64, da cui è stato creato il branch
+locale `feature/assisted-gnss`. I test deterministici `navigation_assistance` e
+`navigation_assistance_providers` coprono cache, epoche, orbite, CRC,
+messaggi RTCM frammentati, GGA opt-in e integrazione con server locali
+RINEX/HTTP, NTRIP v1/v2 e SNTP. I test su loopback e i test sintetici non
+attestano benefici sul TTFF o le prestazioni real-time con un front-end RF.
+
+La build Release x64 con MSVC 19.52 ha passato 33 CTest. Il test Edge headless
+mirato ha verificato il selettore Cold/Warm/Assisted, il salvataggio dei
+provider e il rifiuto delle credenziali inserite direttamente nel JSON.
+Il test browser completo ha rilevato cinque tentativi di bootstrap quando
+il servizio è irraggiungibile, rispetto all'unico tentativo atteso. Lo
+stesso risultato si riproduce sulla baseline isolata. La formattazione
+passa per i file C modificati. Il controllo completo segnala violazioni
+preesistenti nei file FFT e OSNMA.
+
+Il 10 dicembre 2026 il feed HTTPS mobile IGS/BKG ha fornito 32 effemeridi
+GPS e 26 Galileo. Il prodotto DLR dello stesso giorno ha restituito HTTP 404.
+Il gestore ha conservato i dati utilizzabili del feed mobile. Il caster
+registrato non è stato provato con credenziali reali.
+
+Nel precedente import storico BKG/DLR del 26 novembre, alla finestra delle
+16:40 UTC, il parser RINEX aveva caricato 32 record GPS, 24 Galileo e 30
+BeiDou CNV1. Il test dimostrava disponibilità di dati importabili per quella
+finestra. La prova del 10 dicembre ha verificato la configurazione
+multi-provider corrente.
+
+Il benchmark `ngene_acquisition_tests --benchmark-assistance` ha eseguito
+12 prove accoppiate su campioni GPS L1 C/A sintetici a 2,4 Msps. La griglia
+di ricerca ha visitato 16 righe autonome e 2 assistite, più la riga di
+stima del rumore in entrambe le configurazioni. Le medie del tempo a parete
+sono state 54,9 ms e 29,2 ms. La conferma ha prodotto lo stesso Doppler
+(1.246 Hz), la stessa fase (123,3794 chip) e la stessa decisione. Un centro
+volutamente errato ha richiesto il ritorno alla griglia completa. Questa
+misura riguarda una ricerca per PRN. Il TTFF e le scadenze real-time
+richiedono una campagna RF separata.
+
+Nel confronto Cold, la baseline 6eb95f7 e la nuova build Release x64
+hanno riletto gli stessi 180.000.000 campioni del RTL-SDR del 27 novembre,
+con lo stesso profilo. Entrambe hanno completato 75 s senza gap o perdite
+software, con 9 fix osservati e primo fix a 66,004 s. I satelliti ammessi
+e le stime di posizione sono variati. Rispetto al riferimento LNIKS, il
+3D RMS dei nove fix è stato 12,67 m sulla baseline e 15,82 m sulla nuova
+build. Una sola coppia di replay non qualifica la parità di accuratezza.
+È una verifica della modalità autonoma. Per il confronto A-GNSS serve
+uno snapshot di assistenza associato all'epoca di acquisizione.
+
+Il PVT stima già separatamente velocità e deriva comune da Doppler. Per
+usare quella deriva come correzione della frequenza del front-end servono
+una stima di affidabilità e una verifica di segno, latenza e dinamica sulle
+misure RF. È una dipendenza del futuro adattamento dell'offset.
+
+| Milestone | Stato |
 | --- | --- |
-| `cold` (default) | Ricerca completa e navigazione dal segnale. La sessione live parte senza leggere posizione, orbite, clock o ionosfera precedenti e senza accedere alla rete. Alla chiusura può salvare quanto ricevuto, preservando eventuali generazioni locali più recenti. |
-| `warm` | Usa l'ultima posizione e le orbite recenti per dare precedenza ai satelliti visibili, dal più vicino al più lontano. Può restringere il primo tentativo Doppler. Con TOW osservato su un canale, usa orbita e clock disponibili per calcolare lo pseudorange prima di decodificare le effemeridi in aria. |
+| M0–M3 | Baseline Windows, cache/gestore, import RINEX 3/4, NTRIP v1/v2 e RTCM 1019/1046. |
+| M4–M5 | UTC host/SNTP, posizione manuale o precedente, priorità e prima finestra Doppler con fallback. PPS con ancoraggio RF e stima adattiva dell'offset RF restano aperti. |
+| M6–M8 | Decodifica ARP/MSM e integrazione PVT con transmit time misurato. Da misurare il beneficio della stazione sul Doppler. Code phase e PVT con ambiguità risolte restano in attesa di un contratto di temporizzazione e validazione RF. |
+| M9–M10 | Configurazione e diagnostica nel profilo web e test automatici; servono benchmark A/B su RF/replay, caster reali con accesso e build native Linux e macOS. |
+| M11 | SUPL, LPP e RRLP restano estensioni. Valutare interoperabilità, identità richieste dai server e licenze prima della loro attivazione. |
 
-A-GNSS resta disabilitato. I profili con `start_mode=hot` vengono caricati
-come `warm`. La chiave precedente `assistance_position_m` viene letta per
-compatibilità e omessa al salvataggio.
-
-`assistance_doppler_hz` include l'incertezza dell'oscillatore, la componente
-radiale della velocità del ricevitore e l'errore della previsione. Con zero
-la griglia Doppler resta completa.
-
-## Algoritmo
-
-L'orbita e il clock broadcast producono posizione e velocità del satellite
-nel riferimento terrestre. La componente di velocità sulla linea di vista
-e il drift del clock danno la previsione Doppler, (f_D=-f_{L1}\dot\rho/c),
-per un ricevitore fermo alla posizione precedente. Il limite configurato
-copre movimento e offset di frequenza sconosciuti. Il tentativo assistito
-sceglie bin della griglia esistente, includendo il mezzo passo di griglia.
-Quando il tentativo fallisce, il giro successivo per quel PRN torna alla
-ricerca completa. Per ogni bin Doppler esaminato la PCPS valuta tutti i
-ritardi del periodo di codice. Il massimo misurato guida il raffinamento se
-supera la soglia coarse. Seguono il raffinamento Doppler, quello del codice e
-la conferma. [ESA Navipedia — GNSS Basic Observables](https://gssc.esa.int/navipedia/index.php/GNSS_Basic_Observables).
-
-Il PVT usa il tempo di trasmissione osservato via radio su ciascun canale,
-allineato al campione comune tramite il tracking. Per GPS L1 C/A il TOW
-può arrivare dal HOW di un singolo subframe valido. In Warm, le effemeridi e
-il clock validi in cache consentono di usare subito queste osservazioni.
-La posizione precedente serve alla priorità dei PRN e al Doppler di
-acquisizione. La telemetria `startup_assistance` vale 1 quando si applicano
-dati orbitali assistiti al tentativo che produce il fix.
-
-## Cache e correzioni
-
-`navigation-cache.txt` risiede nella directory del profilo
-(`--output-dir`, default `captures`). Alla chiusura del ricevitore live
-si sostituisce atomicamente il file dopo averlo scritto. Contiene l'ultima
-posizione calcolata dal PVT e i parametri broadcast
-decodificati per satellite e segnale. Per aggiornare un'orbita, né `toe`
-né `toc` possono regredire. Il riferimento UTC disambigua la settimana. Il
-confronto usa le epoche GNSS native, indipendentemente dal ritardo di elaborazione. A parità di
-generazione si preferisce la radio. Un avviso RF di salute valido per la
-generazione più recente impedisce il riuso e resta in cache tra le sessioni.
-Il PVT applica lo stesso confronto anche durante il passaggio dalla cache
-ai dati RF. Warm tenta il fix quando ci sono abbastanza osservazioni con TOW
-misurato e orbita e clock utilizzabili. Il replay usa i dati del segnale
-registrato.
-
-In **Navigation & PVT**, **Clean data** cancella l'ultima posizione, la cache
-broadcast, l'import web e i relativi file temporanei del profilo attivo.
-Il comando richiede RX fermo. Dopo la pulizia, selezionare `cold` per partire
-senza scaricare dati. Una successiva partenza warm può scaricarli di nuovo.
-
-Il riuso richiede età entro due ore per il riferimento salvato, toe e toc.
-Le due ore sono il limite adottato da EVO per la cache. La scadenza
-effettiva può dipendere da segnale, issue-of-data e salute.
-I coefficienti Klobuchar, NeQuick-G e BDGIM hanno un controllo di età
-separato e possono entrare già nel primo PVT da radio, cache o RINEX. Hopfield calcola la troposfera da geometria e quota anche nel
-primo fix. La quantità disponibile per l'iono dipende dai record ricevuti
-o importati. [ESA Navipedia — Tropospheric Delay](https://gssc.esa.int/navipedia/index.php/Tropospheric_Delay).
-
-## Download e importazione
-
-All'inizio di una sessione live warm EVO tenta un aggiornamento
-HTTPS in background. I record locali validi entrano subito nella ricerca e nel
-PVT. Il feed IGS/BKG pubblica una finestra mobile aggiornata ogni 15 minuti.
-La richiesta HTTP condizionale evita il trasferimento di un prodotto invariato
-quando l'import locale contiene ancora dati validi. L'import confronta le
-epoche del singolo satellite con i dati già presenti, conserva le generazioni
-più recenti e modifica il file solo quando cambia il contenuto utile.
-Un download fallito lascia disponibili i dati locali.
-[Servizio IGS/BKG in tempo reale](https://igs.bkg.bund.de/ntrip/).
-
-Il feed operativo BKG usa RINEX 3.05 e fornisce a EVO effemeridi GPS LNAV e
-Galileo E1-B I/NAV. L'importatore cerca anche il prodotto giornaliero
-BRD400DLR in RINEX 4, che può aggiungere BeiDou B1C CNV1 e modelli ionosferici
-con un'epoca dichiarata. La disponibilità dipende dalla data di pubblicazione
-e dal limite di due ore. BeiDou D1/D2 non fornisce il clock e le correzioni
-richiesti da B1C. Il feed RINEX 3 verificato non includeva coefficienti
-ionosferici.
-[Prodotto BRD400DLR](https://igs.org/mgex/mgex-product-descriptions/) ·
-[Specifiche RINEX 4.02](https://files.igs.org/pub/data/format/rinex_4.02.pdf).
-
-Il refresh richiede Python 3 sul PATH oppure il percorso all'interprete
-in `NGENE_NAV_PYTHON`. Per estrarre gli archivi Unix `.Z` usa `gzip` o 7-Zip.
-Si possono caricare i dati anche
-prima dell'avvio del ricevitore, nella stessa directory del profilo.
-
-```powershell
-python scripts/import-gnss-navigation.py --profile captures --bkg-live
-python scripts/import-gnss-navigation.py --profile captures --file navigation.rnx.gz
-python scripts/import-gnss-navigation.py --profile captures --url https://server/path/navigation.rnx.gz
-```
-
-`--bkg-day YYYY-MM-DD` seleziona l'archivio BRD400DLR di quella data.
-Per una prova storica specificare anche l'epoca UTC di utilizzo con `--at`. L'output
-è `navigation-import.txt`.
-## Verifica
-
-Sulla build Release Windows x64 sono passati sette CTest mirati a
-navigazione, PVT, acquisizione e ciclo di vita del ricevitore. Il PVT sintetico
-restituisce lo stesso fix con TOW osservato, effemeridi riutilizzate e Klobuchar
-da cache. Con un solo TOW osservato, gli altri canali non contribuiscono al fix.
-La prova HTTP verifica che i profili Hot vengano salvati come Warm e che
-A-GNSS sia disabilitato nello schema web e rifiutato dall'API. Il test di cache
-copre il mancato arretramento del clock, il riuso dei coefficienti da un altro
-PRN e la persistenza dello stato di salute. La prova HTTP verifica la
-cancellazione limitata ai file di assistenza e il rifiuto di revisioni
-obsolete. `clang-format --dry-run --Werror` passa sui sorgenti C modificati.
-Il controllo complessivo segnala violazioni preesistenti nei sorgenti FFT e
-OSNMA. Verifiche native Linux e macOS in sospeso.
-
-Il download del 10 dicembre 2026 ha importato record sani e recenti per 32
-satelliti GPS e 27 Galileo dal feed operativo IGS/BKG. La seconda richiesta
-ha conservato il file con lo stesso timestamp. La misura del TTFF su RF
-rimane aperta.
-
-Nella verifica precedente su Windows x64 erano passati 5 CTest mirati. Il test deterministico copre il salvataggio e la rilettura di
-configurazione, posizione, effemeridi e modello ionosferico, la scadenza, il confronto tra generazioni radio e RINEX,
-e la stima Doppler. La ricostruzione Hot era stata verificata solo su una fase sintetica, senza una misura RF di accuratezza o TTFF.
-Dal prodotto BKG/DLR del 26 novembre 2026, alle 16:40 UTC, l'import reale
-ha selezionato 32 record GPS LNAV, 24 Galileo I/NAV e 30 BeiDou CNV1.
-Un record BeiDou ha portato coefficienti ION entro il limite di età scelto.
-Il download non costituisce una prova di ricezione né di TTFF.
-L'eseguibile Windows è stato verificato dopo staging diretto delle DLL,
-poiché il comando post-build generato ha avuto un errore di quoting in cmd.
-Verifiche native Linux e macOS e misura cold/warm su RF ancora aperte.
-
-## Chiusura della fase A-GNSS · 10 dicembre 2026
-
-La revisione EVO esaminata è `b202582`. Cold e Warm sono operative. A-GNSS è una voce disabilitata. Il [report storico Cold/Warm/Hot](REPORT_AVVII_COLD_WARM_HOT.md) descrive l'esperimento intermedio a partire da `b2fbcf8`.
-
-| Decisione | Implementazione e motivazione |
-| --- | --- |
-| Separare provenienza e freschezza | Ingressi RF, cache di profilo e import normalizzato. Lo script gestisce file, URL HTTPS, prodotto mobile IGS/BKG e giornaliero DLR distribuito da BKG. Sono prodotti espliciti. La selezione confronta orbita e clock per satellite. Un registro generico di provider con discovery, priorità configurabili e failover resta da progettare. [Importatore](../../scripts/import-gnss-navigation.py) · [Cache](../../src/tracking/assistance.c). |
-| Conservare la semantica temporale | Il TOW è espresso nella scala nativa. Il riferimento UTC disambigua la settimana e il campione comune determina l'epoca di osservazione. L'import esplicita GPS–UTC e tratta separatamente BDT. Ogni canale contribuente richiede il proprio riferimento di trasmissione misurato. Per GPS può bastare un HOW valido. Orbita e clock rendono utilizzabile l'osservabile per il PVT. [PVT](../../src/navigation/pvt.c) · [Banco](../../src/tracking/bank.c). |
-| Circoscrivere la previsione | Posizione precedente plausibile e orbita recente servono a ordinare i PRN visibili per distanza. Il C/N0 effettivo resta da misurare. La banda Doppler deve coprire moto e oscillatore ignoti. Il software non stima una distribuzione dell'errore di posizione. Dopo un tentativo fallito può ripristinare la griglia completa. La PCPS valuta tutti i ritardi per riga. |
-| Archiviare Hot | Trasferire il TOW fra satelliti implicava scegliere un periodo intero di codice usando geometria stimata. Una fase sintetica verificava il calcolo sotto le sue ipotesi. Mancano evidenza di accuratezza della PVT, statistica degli errori di ambiguità e benchmark TTFF su RF. Il percorso e il filtro post-PCPS sono stati rimossi. Le due funzionalità future, inclusa Hot, attendono indicazioni del responsabile. |
-| Preservare il punto di integrazione differenziale | EGNOS L1 riceve messaggi SBAS e applica correzioni GPS utilizzabili all'epoca. Il solver dispone di un ingresso per esse. Base/rover generico, correzioni RTCM da rete e relativa gestione delle età richiederebbero contratti propri. EDAS/SISNeT è rinviato. [SBAS](../../include/ngene/sbas.h) · [Stato e prove EGNOS](PROJECT_STATUS.md). |
-
-RINEX 3/4 su HTTPS è il percorso di scambio verificato. Il nome NTRIP nel percorso del prodotto BKG non indica che Warm apra una sessione NTRIP. Per eventuali discussioni di interoperabilità, LPP riguarda lo scambio di informazioni di posizionamento e SUPL il servizio di localizzazione su user plane. La revisione esaminata non implementa questi due protocolli. Scelta dei provider e dei protocolli differenziali rimane aperta. [Specifiche RINEX IGS](https://igs.org/formats-and-standards/) · [3GPP TS 36.355, LPP](https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=2441).
-
-L'evidenza storica della sezione Verifica comprende sette CTest mirati su Windows, verifica API e import da prodotti reali. Restano da misurare separatamente righe Doppler visitate, tempo CPU di acquisizione, TTFF ed errore di posizione alle stesse epoche su acquisizioni ripetibili. La parità del fix sintetico Warm non quantifica un guadagno sul campo. Predizione basata sul solo almanacco e qualificazione nativa Linux/macOS restano aperte.
+Per i risultati dell'esperimento Hot precedente e il motivo per cui è stato
+ritirato, vedi [Cold/Warm/Hot, report storico](REPORT_AVVII_COLD_WARM_HOT.md).

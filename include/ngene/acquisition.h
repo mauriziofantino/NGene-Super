@@ -126,6 +126,17 @@ void NgAcquisitionAssistRanked(TNgAcquisition *acquisition, uint64_t visible,
                                const double dopplerHz[NG_SATELLITE_MAX_PRN],
                                const double rangeMetres[NG_SATELLITE_MAX_PRN],
                                double uncertaintyHz);
+/** @brief Publish first-pass Doppler windows with optional range-ranked order.
+ * @param acquisition Runner to update. NULL is accepted.
+ * @param visible Bit mask of predicted visible PRNs.
+ * @param dopplerHz First-pass centers by PRN in Hz.
+ * @param rangeMetres Predicted range by PRN if ranking is enabled, otherwise NULL.
+ * @param uncertaintyHz First-pass half-widths by PRN in Hz. Zero keeps the full grid.
+ */
+void NgAcquisitionAssistWindows(TNgAcquisition *acquisition, uint64_t visible,
+                                const double dopplerHz[NG_SATELLITE_MAX_PRN],
+                                const double rangeMetres[NG_SATELLITE_MAX_PRN],
+                                const double uncertaintyHz[NG_SATELLITE_MAX_PRN]);
 /** Set GPS PRN1..32, sinusoidal carrier and SIMD products; enabled by default. */
 void NgAcquisitionDefaults(TNgAcquisitionConfig *config);
 /** Select one display PRN with a short lease; zero removes interest. Never changes decisions. */

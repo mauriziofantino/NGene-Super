@@ -57,8 +57,9 @@ struct TNgAcquisition {
     unsigned preferredOrder[NG_SATELLITE_MAX_PRN]; /**< Range-ranked order for the next sweep. */
     unsigned prnOrder[NG_SATELLITE_MAX_PRN];       /**< Cursor-to-PRN mapping. */
     double assistedDoppler[NG_SATELLITE_MAX_PRN];  /**< Startup physical Doppler in Hz. */
-    double assistanceWidth;                        /**< Conservative Doppler half-width in Hz. */
-    uint64_t assistedPending; /**< At most one bounded search per predicted PRN. */
+    double assistanceWidth[NG_SATELLITE_MAX_PRN];  /**< First-attempt half-widths in Hz. */
+    uint64_t assistedAttempted; /**< PRNs already assigned a restricted first attempt. */
+    uint64_t assistedPending;   /**< At most one bounded search per predicted PRN. */
 
     unsigned nextCapturePrn; /**< Producer cursor for bounded B1C search batches. */
     unsigned quota;          /**< Free receiver slots, published under pool mutex. */
@@ -244,8 +245,9 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
         const uint64_t prnBit = UINT64_C(1) << (prn - 1);
         if (acquisition->assistedPending & prnBit) {
             job->capture.assistedDopplerHz = acquisition->assistedDoppler[prn - 1];
-            job->capture.assistedHalfWidthHz = acquisition->assistanceWidth;
+            job->capture.assistedHalfWidthHz = acquisition->assistanceWidth[prn - 1];
             acquisition->assistedPending &= ~prnBit;
+            acquisition->assistedAttempted |= prnBit;
         }
         job->capture.displayPrn =
             NgMonotonicSeconds() < acquisition->observedUntil ? acquisition->observedPrn : 0;
@@ -266,41 +268,67 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
     return 0;
 }
 
-void NgAcquisitionAssistRanked(TNgAcquisition *acquisition, uint64_t visible,
-                               const double dopplerHz[NG_SATELLITE_MAX_PRN],
-                               const double rangeMetres[NG_SATELLITE_MAX_PRN], double uncertaintyHz)
+/** Compute sorting outside the dispatch lock, then publish the bounded work and ordering. */
+static void ApplyAssistance(TNgAcquisition *acquisition, uint64_t visible, const double *dopplerHz,
+                            const double *rangeMetres, const double *uncertaintyHz,
+                            double commonWidth, int prioritize)
 {
     if (!acquisition) {
         return;
     }
-    NgMutexLock(&acquisition->mutex);
-    unsigned cursor = acquisition->config.firstPrn;
-    acquisition->assistedPending = 0;
-    acquisition->assistanceWidth = uncertaintyHz;
-    for (unsigned passIndex = 0; passIndex < 2; ++passIndex) {
-        for (unsigned prn = acquisition->config.firstPrn; prn <= acquisition->config.lastPrn;
-             ++prn) {
+    const unsigned first = acquisition->config.firstPrn;
+    const unsigned last = acquisition->config.lastPrn;
+    unsigned order[NG_SATELLITE_MAX_PRN];
+    unsigned cursor = first - 1;
+    unsigned groupCount = prioritize ? 2 : 1;
+    for (unsigned group = 0; group < groupCount; ++group) {
+        for (unsigned prn = first; prn <= last; ++prn) {
             const uint64_t bit = UINT64_C(1) << (prn - 1);
-            if (((visible & bit) != 0) != (passIndex == 0)) {
+            if (prioritize && (((visible & bit) != 0) != (group == 0))) {
                 continue;
             }
-            unsigned index = cursor++ - 1;
-            if (passIndex == 0 && rangeMetres) {
-                while (index >= acquisition->config.firstPrn &&
-                       rangeMetres[acquisition->preferredOrder[index - 1] - 1] >
-                           rangeMetres[prn - 1]) {
-                    acquisition->preferredOrder[index] = acquisition->preferredOrder[index - 1];
-                    --index;
-                }
+            unsigned index = cursor++;
+            while (group == 0 && rangeMetres && index >= first &&
+                   rangeMetres[order[index - 1] - 1] > rangeMetres[prn - 1]) {
+                order[index] = order[index - 1];
+                --index;
             }
-            acquisition->preferredOrder[index] = prn;
-            if (passIndex == 0 && dopplerHz && uncertaintyHz > 0 && isfinite(dopplerHz[prn - 1])) {
-                acquisition->assistedDoppler[prn - 1] = dopplerHz[prn - 1];
-                acquisition->assistedPending |= bit;
-            }
+            order[index] = prn;
+        }
+    }
+    NgMutexLock(&acquisition->mutex);
+    memcpy(acquisition->preferredOrder + first - 1, order + first - 1,
+           (last - first + 1) * sizeof(order[0]));
+    acquisition->assistedPending = 0;
+    for (unsigned prn = first; dopplerHz && prn <= last; ++prn) {
+        const uint64_t bit = UINT64_C(1) << (prn - 1);
+        const double halfWidth = uncertaintyHz ? uncertaintyHz[prn - 1] : commonWidth;
+        if ((visible & bit) && !(acquisition->assistedAttempted & bit) && halfWidth > 0 &&
+            isfinite(halfWidth) && isfinite(dopplerHz[prn - 1])) {
+            acquisition->assistedDoppler[prn - 1] = dopplerHz[prn - 1];
+            acquisition->assistanceWidth[prn - 1] = halfWidth;
+            acquisition->assistedPending |= bit;
         }
     }
     NgMutexUnlock(&acquisition->mutex);
+}
+
+/** Preserve the Warm startup interface with one configured bound. */
+void NgAcquisitionAssistRanked(TNgAcquisition *acquisition, uint64_t visible,
+                               const double dopplerHz[NG_SATELLITE_MAX_PRN],
+                               const double rangeMetres[NG_SATELLITE_MAX_PRN], double uncertaintyHz)
+{
+    ApplyAssistance(acquisition, visible, dopplerHz, rangeMetres, NULL, uncertaintyHz, 1);
+}
+
+/** Apply per-satellite Assisted windows with one restricted attempt per session. */
+void NgAcquisitionAssistWindows(TNgAcquisition *acquisition, uint64_t visible,
+                                const double dopplerHz[NG_SATELLITE_MAX_PRN],
+                                const double rangeMetres[NG_SATELLITE_MAX_PRN],
+                                const double uncertaintyHz[NG_SATELLITE_MAX_PRN])
+{
+    ApplyAssistance(acquisition, visible, dopplerHz, rangeMetres, uncertaintyHz, 0,
+                    rangeMetres != NULL);
 }
 
 void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,

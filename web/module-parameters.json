@@ -641,13 +641,13 @@
             {
               "key": "navigation.start_mode",
               "label": "Receiver start",
-              "hint": "Cold starts from radio data. Warm reuses recent navigation data with measured transmit times.",
+              "hint": "Cold uses radio data. Warm can reuse the local cache offline. Assisted also uses the configured A-GNSS providers.",
               "type": "select",
               "default": "cold",
               "options": [
                 {"value": "cold", "label": "Cold"},
-                {"value": "warm", "label": "Warm"},
-                {"value": "agnss", "label": "A-GNSS (unavailable)", "disabled": true}
+                {"value": "warm", "label": "Warm (offline)"},
+                {"value": "assisted", "label": "Assisted (A-GNSS)"}
               ]
             },
             {
@@ -658,6 +658,71 @@
               "min": 0,
               "max": 5000,
               "hint": "Include oscillator and receiver motion uncertainty. Zero keeps the full Doppler grid."
+            },
+            {
+              "key": "navigation.assistance_latitude_deg",
+              "label": "Approximate latitude (°)",
+              "type": "number",
+              "default": 0,
+              "min": -90,
+              "max": 90
+            },
+            {
+              "key": "navigation.assistance_longitude_deg",
+              "label": "Approximate longitude (°)",
+              "type": "number",
+              "default": 0,
+              "min": -180,
+              "max": 180
+            },
+            {
+              "key": "navigation.assistance_height_m",
+              "label": "Approximate ellipsoidal height (m)",
+              "type": "number",
+              "default": 0,
+              "min": -1500,
+              "max": 20000
+            },
+            {
+              "key": "navigation.assistance_position_radius_m",
+              "label": "Position uncertainty radius (m)",
+              "type": "number",
+              "default": 0,
+              "min": 0,
+              "max": 5000000,
+              "hint": "Zero ignores the configured position. Supply a radius that covers the possible receiver location."
+            },
+            {
+              "key": "navigation.assistance_radio_orbit_only",
+              "label": "PVT broadcast data",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "Allow cached and assisted broadcast data"
+                },
+                {
+                  "value": "true",
+                  "label": "Radio only"
+                }
+              ]
+            },
+            {
+              "key": "navigation.assistance_natural_order",
+              "label": "Acquisition order",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {
+                  "value": "false",
+                  "label": "Prioritize predicted satellites"
+                },
+                {
+                  "value": "true",
+                  "label": "Use standard PRN order"
+                }
+              ]
             },
             {
               "key": "navigation.gps_pvt_signal",

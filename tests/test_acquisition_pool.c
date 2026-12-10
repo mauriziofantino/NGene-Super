@@ -181,6 +181,7 @@ typedef struct {
     TNgConstellation system;
     unsigned *order;
     unsigned *count;
+    double *widths; /**< Optional per-claim output used by the assistance fallback fixture. */
     TNgAtomicInt block, entered, cancelled;
 } MockSubscription;
 
@@ -199,6 +200,9 @@ static int MockSearch(void *context, const TNgAcquisitionCapture *capture, unsig
         }
         NgAtomicSet(&mock->cancelled, 1);
         return NG_ERROR;
+    }
+    if (mock->widths) {
+        mock->widths[*mock->count] = capture->assistedHalfWidthHz;
     }
     if (mock->order) {
         mock->order[(*mock->count)++] = 100u * (unsigned)mock->system + prn;
@@ -244,6 +248,43 @@ static void WaitMock(TNgAcquisition *a, uint64_t searches)
     CHECK(0 && "mock acquisition timed out");
 }
 
+/** A newer feed must not re-arm a restricted attempt which already ran. */
+static void AssistanceFallback(void)
+{
+    TNgAcquisitionConfig config;
+    TNgStreamInfo stream = {0};
+    TNgError error = {{0}};
+    TNgChannel channel;
+    TNgAcquisition *acquisition = NULL;
+    unsigned order[4];
+    unsigned count = 0;
+    double widths[4];
+    MockSubscription mock = {
+        .system = NG_CONSTELLATION_GPS, .order = order, .count = &count, .widths = widths};
+    const double doppler[NG_SATELLITE_MAX_PRN] = {35, 560};
+    const double range[NG_SATELLITE_MAX_PRN] = {22000000, 21000000};
+    const double halfWidth[NG_SATELLITE_MAX_PRN] = {300, 450};
+
+    NgAcquisitionDefaults(&config);
+    config.firstPrn = 1;
+    config.lastPrn = 2;
+    stream.sampleRateHz = 2048000;
+    CHECK(NgAcquisitionCreateForConstellation(&config, &stream, mock.system, 1, &mockStrategy,
+                                              &mock, &acquisition, &channel, &error) == NG_OK);
+    NgAcquisitionAssistWindows(acquisition, 3, doppler, range, halfWidth);
+    FeedMock(&channel, 0);
+    WaitMock(acquisition, 2);
+    CHECK(order[0] == 102 && order[1] == 101);
+    CHECK(widths[0] == 450 && widths[1] == 300);
+    NgAcquisitionAssistWindows(acquisition, 3, doppler, NULL, halfWidth);
+    FeedMock(&channel, 2048);
+    WaitMock(acquisition, 4);
+    CHECK(order[2] == 101 && order[3] == 102);
+    CHECK(widths[2] == 0 && widths[3] == 0);
+    NgAcquisitionDestroy(acquisition);
+}
+
+/** Verify reservation and round-robin behaviour across linked constellations. */
 static void ThreeConstellations(void)
 {
     TNgAcquisitionConfig config;
@@ -366,6 +407,7 @@ int main(void)
               a->dopplerHz == b->dopplerHz && a->codePhaseChips == b->codePhaseChips &&
               a->peakRatio == b->peakRatio);
     }
+    AssistanceFallback();
     ThreeConstellations();
     BeidouPrnLimits();
     puts("native parallel pool preserves exact single-satellite results and pauses admission");

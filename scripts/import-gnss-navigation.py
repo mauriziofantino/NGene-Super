@@ -179,7 +179,7 @@ def convert(text, as_of, gps_utc):
         if len(marker) < 3 or not lines:
             continue
         category, satellite, message = marker[:3]
-        system = satellite[0]
+        system = satellite[:1]
         if system not in BANKS:
             continue
         try:
@@ -225,6 +225,11 @@ def contents(source, headers=None):
             if urlparse(stream.geturl()).scheme != "https":
                 raise ValueError("the import URL redirected away from HTTPS")
             data = stream.read(MAX_INPUT + 1)
+    return decode_contents(data)
+
+
+def decode_contents(data):
+    """Expand a bounded RINEX product and decode its ASCII representation."""
     if len(data) > MAX_INPUT:
         raise ValueError("navigation file exceeds the import limit")
     if data.startswith(b"\x1f\x9d"):
@@ -318,7 +323,11 @@ def read_import(path):
     if not path.is_file():
         return []
     with path.open(encoding="ascii") as stream:
-        return stream.read(MAX_INPUT).splitlines()[1:]
+        lines = stream.read(1024 * 1024 + 1)
+    if len(lines) > 1024 * 1024:
+        raise ValueError("normalized navigation import exceeds its size limit")
+    header, _, records = lines.partition("\n")
+    return records.splitlines() if header == "NGNAV1" else []
 
 
 def bkg_day(day):
@@ -336,9 +345,20 @@ def main():
     source.add_argument("--url", help="HTTPS RINEX 4 navigation file")
     source.add_argument("--bkg-live", action="store_true", help="refresh from the IGS/BKG live feed")
     source.add_argument("--bkg-day", type=date.fromisoformat, help="DLR daily archive date YYYY-MM-DD")
+    source.add_argument("--providers", action="store_true", help="run the live A-GNSS provider manager")
+    parser.add_argument("--once", action="store_true", help="run one cycle with --providers")
     parser.add_argument("--at", type=datetime.fromisoformat, help="UTC time of use; default now")
     parser.add_argument("--gps-utc", type=int, default=18, help="GPST minus UTC at the import epoch")
     args = parser.parse_args()
+    if args.once and not args.providers:
+        parser.error("--once requires --providers")
+    if args.providers:
+        # The C launcher selects isolated Python mode. Load only sibling EVO modules.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import gnss_assistance_providers
+        args.profile.mkdir(exist_ok=True)
+        gnss_assistance_providers.serve(args.profile, sys.modules[__name__], args.once)
+        return
     as_of = args.at or datetime.now(timezone.utc)
     if as_of.tzinfo is None or not 14 <= args.gps_utc <= 60:
         parser.error("--at requires a timezone and --gps-utc must be in [14, 60]")

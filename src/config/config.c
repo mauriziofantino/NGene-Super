@@ -266,9 +266,10 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     if (strcmp(key, "navigation.start_mode") == 0) {
         if (strcmp(value, "cold") == 0) {
             c->tracking.startMode = NG_START_COLD;
-        } else if (strcmp(value, "warm") == 0 || strcmp(value, "hot") == 0) {
-            /* Migrate old profiles to measured-time warm startup. */
+        } else if (strcmp(value, "warm") == 0) {
             c->tracking.startMode = NG_START_WARM;
+        } else if (strcmp(value, "assisted") == 0 || strcmp(value, "hot") == 0) {
+            c->tracking.startMode = NG_START_ASSISTED;
         } else {
             return NG_ERROR;
         }
@@ -276,6 +277,24 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     }
     if (strcmp(key, "navigation.assistance_doppler_hz") == 0) {
         return ParseReal(value, &c->tracking.assistanceDopplerHz);
+    }
+    if (strcmp(key, "navigation.assistance_latitude_deg") == 0) {
+        return ParseReal(value, &c->tracking.assistanceLatitudeDeg);
+    }
+    if (strcmp(key, "navigation.assistance_longitude_deg") == 0) {
+        return ParseReal(value, &c->tracking.assistanceLongitudeDeg);
+    }
+    if (strcmp(key, "navigation.assistance_height_m") == 0) {
+        return ParseReal(value, &c->tracking.assistanceHeightM);
+    }
+    if (strcmp(key, "navigation.assistance_position_radius_m") == 0) {
+        return ParseReal(value, &c->tracking.assistancePositionRadiusM);
+    }
+    if (strcmp(key, "navigation.assistance_radio_orbit_only") == 0) {
+        return ParseBool(value, &c->tracking.assistanceRadioOrbitOnly);
+    }
+    if (strcmp(key, "navigation.assistance_natural_order") == 0) {
+        return ParseBool(value, &c->tracking.assistanceNaturalOrder);
     }
     if (strcmp(key, "navigation.assistance_position_m") == 0) {
         /* Accept the retired key in existing profiles. */
@@ -737,9 +756,22 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
     if (config == NULL) {
         return NgFail(error, "Missing config");
     }
-    if (config->tracking.startMode < NG_START_COLD || config->tracking.startMode > NG_START_WARM ||
+    if (config->tracking.startMode < NG_START_COLD ||
+        config->tracking.startMode > NG_START_ASSISTED ||
         !(config->tracking.assistanceDopplerHz >= 0 &&
-          config->tracking.assistanceDopplerHz <= 5000)) {
+          config->tracking.assistanceDopplerHz <= 5000) ||
+        !(config->tracking.assistanceLatitudeDeg >= -90 &&
+          config->tracking.assistanceLatitudeDeg <= 90) ||
+        !(config->tracking.assistanceLongitudeDeg >= -180 &&
+          config->tracking.assistanceLongitudeDeg <= 180) ||
+        !(config->tracking.assistanceHeightM >= -1500 &&
+          config->tracking.assistanceHeightM <= 20000) ||
+        !(config->tracking.assistancePositionRadiusM >= 0 &&
+          config->tracking.assistancePositionRadiusM <= 5e6) ||
+        (config->tracking.assistanceRadioOrbitOnly != 0 &&
+         config->tracking.assistanceRadioOrbitOnly != 1) ||
+        (config->tracking.assistanceNaturalOrder != 0 &&
+         config->tracking.assistanceNaturalOrder != 1)) {
         return NgFail(error, "Invalid navigation startup mode or assistance uncertainty");
     }
     if (config->replaySpectrumInverted != 0 && config->replaySpectrumInverted != 1) {
@@ -984,9 +1016,19 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
     fprintf(output, "\n[navigation]\nbroadcast_ionosphere=%s\n",
             config->tracking.broadcastIonosphere ? "true" : "false");
     fprintf(output, "gps_pvt_signal=%s\n", config->tracking.preferGpsL1c ? "l1c" : "l1ca");
-    fprintf(output, "start_mode=%s\nassistance_doppler_hz=%.17g\n",
-            config->tracking.startMode == NG_START_WARM ? "warm" : "cold",
+    const char *startMode = config->tracking.startMode == NG_START_ASSISTED ? "assisted"
+                            : config->tracking.startMode == NG_START_WARM   ? "warm"
+                                                                            : "cold";
+    fprintf(output, "start_mode=%s\nassistance_doppler_hz=%.17g\n", startMode,
             config->tracking.assistanceDopplerHz);
+    fprintf(output,
+            "assistance_latitude_deg=%.17g\nassistance_longitude_deg=%.17g\n"
+            "assistance_height_m=%.17g\nassistance_position_radius_m=%.17g\n"
+            "assistance_radio_orbit_only=%s\nassistance_natural_order=%s\n",
+            config->tracking.assistanceLatitudeDeg, config->tracking.assistanceLongitudeDeg,
+            config->tracking.assistanceHeightM, config->tracking.assistancePositionRadiusM,
+            config->tracking.assistanceRadioOrbitOnly ? "true" : "false",
+            config->tracking.assistanceNaturalOrder ? "true" : "false");
     fprintf(output, "gps_mode=%s\n",
             config->acquisition.gpsMode == NG_GPS_PURE_L1C       ? "pure_l1c"
             : config->acquisition.gpsMode == NG_GPS_ASSISTED_L1C ? "l1c_assisted_ca"

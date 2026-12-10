@@ -2,9 +2,11 @@
 #include "tracking/assistance.h"
 #include "ngene/config.h"
 #include "platform/files.h"
+#include "platform/platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define CHECK(condition)                                                                           \
     do {                                                                                           \
@@ -27,6 +29,43 @@ static TNgBroadcast Orbit(unsigned prn, double anomaly)
     broadcast.eph.capitalOmegaDot = 7.2921151467e-5;
     broadcast.eph.meanAnomaly0 = anomaly;
     return broadcast;
+}
+
+/** Verify the off-thread file handoff without a configured Internet provider. */
+static int FeedSnapshot(void)
+{
+    static TNgTrackingSnapshot channels[64];
+    static TNgAssistance writer;
+    static TNgAssistance reader;
+    char directory[384];
+    CHECK(NgDirectoryPrepare("ngene-assistance-feed-test", directory, sizeof(directory)) == 0);
+    NgDirectoryRemoveFile(directory, "navigation-import.txt");
+    const double now = (double)time(NULL);
+    NgAssistanceOpen(&writer, directory, 0);
+    memcpy(writer.path, writer.importPath, sizeof(writer.path));
+    channels[0].active = channels[0].pll = 1;
+    channels[0].prn = 7;
+    channels[0].constellation = NG_CONSTELLATION_GPS;
+    channels[0].navigation.towValid = 1;
+    channels[0].navigation.transmitTimeSeconds = 100000;
+    channels[0].navigation.broadcast = Orbit(7, 0);
+    NgAssistanceUpdate(&writer, channels, NULL, now);
+    CHECK(NgAssistanceSave(&writer) == 0);
+    NgAssistanceOpen(&reader, directory, 0);
+    CHECK(!NgAssistanceBroadcast(&reader, NG_CONSTELLATION_GPS, 7, NG_GPS_L1_CA, now));
+    NgAssistanceStartFeed(&reader, directory);
+    int imported = 0;
+    for (unsigned attempt = 0; attempt < 400 && !imported; ++attempt) {
+        imported = NgAssistancePollFeed(&reader);
+        if (!imported) {
+            NgSleepMs(10);
+        }
+    }
+    NgAssistanceStopFeed(&reader);
+    NgDirectoryRemoveFile(directory, "navigation-import.txt");
+    CHECK(imported);
+    CHECK(NgAssistanceBroadcast(&reader, NG_CONSTELLATION_GPS, 7, NG_GPS_L1_CA, now));
+    return 0;
 }
 
 /** Exercise measured time, cached orbit and known primary phase without RF hardware. */
@@ -52,7 +91,7 @@ int main(void)
     CHECK(NgConfigRead(saved, &roundTrip, &error) == NG_OK);
     fclose(saved);
     remove(configPath);
-    CHECK(roundTrip.tracking.startMode == NG_START_WARM);
+    CHECK(roundTrip.tracking.startMode == NG_START_ASSISTED);
     CHECK(roundTrip.tracking.assistanceDopplerHz == 750);
     static TNgTrackingSnapshot channels[64];
     static TNgAssistance stored, loaded, cold, imported;
@@ -94,6 +133,25 @@ int main(void)
     CHECK(
         NgAssistancePredict(&loaded, NG_CONSTELLATION_GPS, 2, NG_GPS_L1_CA, now, &doppler, &range));
     CHECK(isfinite(doppler));
+    double halfWidth;
+    double largerWidth;
+    CHECK(NgAssistancePredictWindow(&loaded, NG_CONSTELLATION_GPS, 2, NG_GPS_L1_CA, now, 300,
+                                    &doppler, &range, &halfWidth));
+    CHECK(halfWidth == 0);
+    config.tracking.assistancePositionRadiusM = 100;
+    NgAssistanceSetPosition(&loaded, &config.tracking);
+    CHECK(NgAssistancePredictWindow(&loaded, NG_CONSTELLATION_GPS, 2, NG_GPS_L1_CA, now, 300,
+                                    &doppler, &range, &halfWidth));
+    CHECK(halfWidth > 300);
+    config.tracking.assistancePositionRadiusM = 10000;
+    NgAssistanceSetPosition(&loaded, &config.tracking);
+    CHECK(NgAssistancePredictWindow(&loaded, NG_CONSTELLATION_GPS, 2, NG_GPS_L1_CA, now, 300,
+                                    &doppler, &range, &largerWidth));
+    CHECK(largerWidth > halfWidth);
+    loaded.clock = (TNgAssistTime){now, 0.125, 0.01, 5};
+    CHECK(NgAssistanceNow(&loaded, now) == now + 0.125);
+    CHECK(NgAssistanceNow(&loaded, now + 5) == now + 5);
+    memset(&loaded.clock, 0, sizeof(loaded.clock));
     TNgPvtObservation observation;
     memset(&channels[1].navigation.broadcast, 0, sizeof(channels[1].navigation.broadcast));
     CHECK(NgPvtObserve(&channels[1], 7, sample, sampleRate, 100000.08, &observation) == NG_END);
@@ -167,6 +225,7 @@ int main(void)
     CHECK(channels[2].navigation.broadcast.iono.alphaGps[0] == 9.0e-9);
     NgDirectoryRemoveFile(absolute, "navigation-import.txt");
     NgDirectoryRemoveFile(absolute, "navigation-cache.txt");
+    CHECK(FeedSnapshot() == 0);
     puts(
         "navigation assistance cache, RF/web generations, age, orbit, phase and ionosphere passed");
     return 0;

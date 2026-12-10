@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "gps_utc_seconds": 18,
+  "providers": [
+    {
+      "name": "IGS/BKG rapid broadcast",
+      "enabled": false,
+      "protocol": "rinex",
+      "priority": 100,
+      "interval_seconds": 900,
+      "timeout_seconds": 12,
+      "url": "https://igs.bkg.bund.de/root_ftp/NTRIP/BRDC/brdc_last.rnx.Z"
+    },
+    {
+      "name": "DLR daily broadcast",
+      "enabled": false,
+      "protocol": "rinex",
+      "priority": 90,
+      "interval_seconds": 1800,
+      "timeout_seconds": 12,
+      "url": "https://igs.bkg.bund.de/root_ftp/IGS/BRDC/{year}/{doy}/BRD400DLR_S_{year}{doy}0000_01D_MN.rnx.gz"
+    },
+    {
+      "name": "IGS/BKG broadcast caster",
+      "enabled": false,
+      "protocol": "ntrip",
+      "version": 2,
+      "host": "products.igs-ip.net",
+      "port": 2101,
+      "mountpoint": "BCEP00BKG0",
+      "required_messages": [
+        1019,
+        1046
+      ],
+      "auth": "basic",
+      "username": "",
+      "credential_env": "NGENE_BKG_PASSWORD",
+      "tls": false,
+      "allow_cleartext_auth": false,
+      "send_position": false,
+      "interval_seconds": 30,
+      "stream_seconds": 12,
+      "timeout_seconds": 8,
+      "retry_max_seconds": 300
+    },
+    {
+      "name": "Local broadcast archive",
+      "enabled": false,
+      "protocol": "rinex",
+      "file": "navigation.rnx.gz",
+      "priority": 50,
+      "interval_seconds": 60
+    },
+    {
+      "name": "Local UTC server",
+      "enabled": false,
+      "protocol": "sntp",
+      "host": "localhost",
+      "port": 123,
+      "interval_seconds": 60,
+      "timeout_seconds": 2
+    }
+  ]
+}

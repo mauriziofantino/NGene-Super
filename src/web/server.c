@@ -1727,6 +1727,81 @@ static int WaterfallReply(TNgWebServer *server, struct mg_connection *connection
     return code;
 }
 
+/** Read the profile JSON on an HTTP worker; the sample path never opens these files. */
+static int AssistanceReply(TNgWebServer *server, struct mg_connection *connection, int providers)
+{
+    const size_t capacity = providers ? 65537u : 262145u;
+    char *content = malloc(capacity);
+    if (!content) {
+        return Failure(connection, 500, "Unable to allocate assistance response");
+    }
+    const int result = NgControlReadAssistance(server->control, providers, content, capacity);
+    cJSON *document = NULL;
+    if (result == NG_OK) {
+        NgMutexLock(&server->jsonMutex);
+        document = cJSON_ParseWithLengthOpts(content, strlen(content) + 1, NULL, 1);
+        NgMutexUnlock(&server->jsonMutex);
+    }
+    free(content);
+    if (result == NG_END) {
+        document = cJSON_CreateObject();
+        if (document) {
+            if (providers) {
+                cJSON_AddNumberToObject(document, "version", 1);
+            }
+            cJSON_AddArrayToObject(document, "providers");
+        }
+    }
+    if (!cJSON_IsObject(document)) {
+        cJSON_Delete(document);
+        return Failure(connection, 500, "Unable to read assistance document");
+    }
+    return JsonReply(connection, 200, document);
+}
+
+/** Reject unsupported document shape and inline credentials before persisting a web edit. */
+static int SaveAssistance(TNgWebServer *server, struct mg_connection *connection, cJSON *document)
+{
+    cJSON *version = cJSON_GetObjectItemCaseSensitive(document, "version");
+    cJSON *providers = cJSON_GetObjectItemCaseSensitive(document, "providers");
+    if (!cJSON_IsNumber(version) || version->valuedouble != 1 || !cJSON_IsArray(providers) ||
+        cJSON_GetArraySize(providers) > 8) {
+        return Failure(connection, 400, "Expected version 1 and at most eight providers");
+    }
+    cJSON *provider;
+    cJSON_ArrayForEach(provider, providers)
+    {
+        const cJSON *name = cJSON_GetObjectItemCaseSensitive(provider, "name");
+        const cJSON *protocol = cJSON_GetObjectItemCaseSensitive(provider, "protocol");
+        if (!cJSON_IsString(name) || !name->valuestring[0] || strlen(name->valuestring) > 64 ||
+            !cJSON_IsString(protocol) ||
+            (strcmp(protocol->valuestring, "rinex") != 0 &&
+             strcmp(protocol->valuestring, "ntrip") != 0 &&
+             strcmp(protocol->valuestring, "sntp") != 0) ||
+            cJSON_GetObjectItem(provider, "password") || cJSON_GetObjectItem(provider, "token")) {
+            return Failure(connection, 400,
+                           "Expected provider name, protocol and environment-based credentials");
+        }
+        for (cJSON *other = providers->child; other != provider; other = other->next) {
+            const cJSON *otherName = cJSON_GetObjectItemCaseSensitive(other, "name");
+            if (strcmp(otherName->valuestring, name->valuestring) == 0) {
+                return Failure(connection, 400, "Provider names must be unique");
+            }
+        }
+    }
+    char *content = cJSON_PrintUnformatted(document);
+    if (!content) {
+        return Failure(connection, 500, "Unable to serialize provider configuration");
+    }
+    TNgError error = {{0}};
+    NgMutexLock(&server->commandMutex);
+    const int result = NgControlWriteAssistance(server->control, content, &error);
+    NgMutexUnlock(&server->commandMutex);
+    cJSON_free(content);
+    return result == NG_OK ? JsonReply(connection, 200, cJSON_CreateObject())
+                           : Failure(connection, 500, error.message);
+}
+
 /**
  * @brief Route local REST/static-file requests to the receiver controller.
  *
@@ -1885,6 +1960,11 @@ static int Handle(struct mg_connection *connection, void *context)
         }
         if (strcmp(path, "/api/v1/analysis/config") == 0) {
             return AnalysisConfigReply(control, connection);
+        }
+        if (strcmp(path, "/api/v1/navigation/providers") == 0 ||
+            strcmp(path, "/api/v1/navigation/assistance") == 0) {
+            return AssistanceReply(server, connection,
+                                   strcmp(path, "/api/v1/navigation/providers") == 0);
         }
         if (strcmp(path, "/api/v1/config") == 0) {
             return ConfigReply(control, connection);
@@ -2214,6 +2294,8 @@ static int Handle(struct mg_connection *connection, void *context)
                 NgMutexUnlock(&server->commandMutex);
             }
         }
+    } else if (strcmp(path, "/api/v1/navigation/providers") == 0) {
+        code = SaveAssistance(server, connection, body);
     } else if (strcmp(path, "/api/v1/navigation/clear") == 0) {
         uint64_t revision;
         TNgError error = {{0}};

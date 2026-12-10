@@ -126,6 +126,18 @@
 <form id="configForm"><div id="fields"></div></form>
 
 <section id="navigationDataSettings" class="hidden" aria-label="Startup navigation data">
+  <details class="advanced" id="assistanceSettings">
+    <summary>A-GNSS providers</summary>
+    <p class="muted">Assisted reads these providers. Use environment variable names for passwords and tokens.</p>
+    <label for="assistanceProviders">Provider configuration (JSON)</label>
+    <textarea id="assistanceProviders" rows="9" spellcheck="false"></textarea>
+    <div class="profile-tools">
+      <button id="saveAssistanceProviders" type="button" disabled>Save providers</button>
+      <button id="refreshAssistanceStatus" type="button">Refresh status</button>
+    </div>
+    <p id="assistanceNotice" class="muted" role="status"></p>
+    <ul id="assistanceStatus" aria-label="Provider status"></ul>
+  </details>
   <button id="clearNavigationData" type="button" class="danger" disabled>Clean data</button>
   <p id="navigationDataNotice" class="muted" role="status">Clear saved position, ephemerides, clock and ionosphere data for this receiver profile while RX is stopped.</p>
 </section>

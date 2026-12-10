@@ -1416,6 +1416,7 @@ int NgControlClearNavigation(TNgControl *control, uint64_t expectedRevision, TNg
                       "Stop receiver before clearing navigation data; reload if revision changed");
     }
     const char *files[] = {"navigation-cache.txt", "navigation-import.txt",
+                           "assistance-status.json", "assistance-time.txt",
                            "navigation-cache.txt.tmp"};
     const char *failed = NULL;
     for (size_t fileIndex = 0; fileIndex < sizeof(files) / sizeof(files[0]); ++fileIndex) {
@@ -1431,6 +1432,66 @@ int NgControlClearNavigation(TNgControl *control, uint64_t expectedRevision, TNg
     }
     NgMutexUnlock(&control->mutex);
     return failed ? NgFail(error, "Unable to clear %s from the receiver profile", failed) : NG_OK;
+}
+
+/** Provider files belong to the receiver profile even when the capture folder changes. */
+int NgControlReadAssistance(const TNgControl *control, int providers, char *content,
+                            size_t capacity)
+{
+    char filename[512];
+    const int pathLength =
+        snprintf(filename, sizeof(filename), "%s/%s", control->profileDirectory,
+                 providers ? "assistance-providers.json" : "assistance-status.json");
+    if (pathLength < 0 || (size_t)pathLength >= sizeof(filename) || capacity < 2) {
+        return NG_ERROR;
+    }
+    uint64_t size;
+    if (NgRegularFile(filename, &size) != 0) {
+        return NgPathExists(filename) ? NG_ERROR : NG_END;
+    }
+    if (size >= capacity) {
+        return NG_ERROR;
+    }
+    FILE *input = fopen(filename, "rb");
+    if (!input) {
+        return NG_ERROR;
+    }
+    const size_t count = fread(content, 1, capacity, input);
+    const int invalid = ferror(input) || count >= capacity || memchr(content, '\0', count);
+    fclose(input);
+    if (invalid) {
+        return NG_ERROR;
+    }
+    content[count] = '\0';
+    return NG_OK;
+}
+
+/** Write and close the new generation before replacing the current provider configuration. */
+int NgControlWriteAssistance(const TNgControl *control, const char *content, TNgError *error)
+{
+    char destination[512];
+    char temporary[512];
+    const int destinationLength =
+        snprintf(destination, sizeof(destination), "%s/assistance-providers.json",
+                 control->profileDirectory);
+    const int temporaryLength = snprintf(temporary, sizeof(temporary),
+                                         "%s/.assistance-providers.tmp", control->profileDirectory);
+    if (destinationLength < 0 || (size_t)destinationLength >= sizeof(destination) ||
+        temporaryLength < 0 || (size_t)temporaryLength >= sizeof(temporary)) {
+        return NgFail(error, "Receiver profile path is too long");
+    }
+    FILE *output = NgFopenExclusive(temporary);
+    if (!output) {
+        return NgFail(error, "Unable to write provider configuration in receiver profile");
+    }
+    const size_t length = strlen(content);
+    const int written = fwrite(content, 1, length, output) == length;
+    const int closed = fclose(output) == 0;
+    if (!written || !closed || NgFileReplace(temporary, destination) != 0) {
+        NgDirectoryRemoveFile(control->profileDirectory, ".assistance-providers.tmp");
+        return NgFail(error, "Unable to install provider configuration");
+    }
+    return NG_OK;
 }
 
 /** @brief Copy the runtime analysis settings and profile revision under lock. */
