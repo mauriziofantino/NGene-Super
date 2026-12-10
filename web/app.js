@@ -65,7 +65,7 @@ let quitting = false, pendingTelemetry=null, renderPending=false;
 const profileErrors = new Map(), profileTouched = new Set(), analysisErrors = new Map(), analysisTouched = new Set();
 let profileValidationRequested = false, analysisValidationRequested = false, profileRequestNotice = null;
 let lastNotice = {error:false, owner:'receiver'};
-const analysisHelp = 'Runtime changes stay in this session. Save the full profile while stopped to persist them.';
+const analysisHelp = 'Runtime changes stay in this session. Save the full profile to persist them.';
 const profileParameterHelp = {
   "frontend.type": "Select the SDR or file that supplies the shared I/Q stream. Apply the profile while the source is stopped.",
   "frontend.sample_rate_hz": "Complex I/Q pairs per second. It determines sample timing and how many samples each processing interval contains.",
@@ -434,7 +434,6 @@ function selectSettings(topic) {
   $('sourcePresets').classList.toggle('hidden', topic !== 'source');
   $('calibrationStatus').classList.toggle('hidden', topic !== 'source');
   receiverConfiguration?.select(topic);
-  $('apply').disabled = !editable();
   $('profileSettings').classList.toggle('hidden', topic !== 'profile');
   updateSourceFields();
 }
@@ -599,7 +598,9 @@ function controls() {
   $('cancelCalibration').classList.toggle('hidden', !calibrationBusy);
   $('cancelCalibration').disabled = !connected() || !calibrationBusy || calibrationStopRequested;
   $('cancelCalibration').textContent = calibrationStopRequested ? 'Stopping…' : 'Stop calibration';
-  $('apply').disabled = !ready;
+  $('apply').disabled = !receiverDraftEditable();
+  const saveLabel = status?.state === 'running' ? 'Save profile for next run' : 'Apply & save full profile';
+  if ($('apply').textContent !== saveLabel) $('apply').textContent = saveLabel;
   $('loadIni').disabled = !receiverDraftEditable();
   $('exportIni').disabled = Object.keys(values).length === 0;
   $('applyAndStart').disabled = !ready;
@@ -612,7 +613,7 @@ function controls() {
   moduleForm?.update($('configForm'), values, receiverDraftEditable());
   const lock = $('configLockReason');
   const lockReason = status?.state === 'running'
-    ? (sharedTopics.has(selectedSettings) ? 'Stop streaming to change the shared RX profile.' : 'Edit Receiver settings for the next run. Save an INI copy anytime. Stop streaming to apply it on the receiver.')
+    ? (sharedTopics.has(selectedSettings) ? 'Stop streaming to change the shared RX profile.' : 'Edits saved here take effect the next time RX starts.')
     : '';
   if (lock.textContent !== lockReason) lock.textContent = lockReason;
   lock.hidden = !lockReason;
@@ -732,12 +733,25 @@ async function readConfig() {
   else if (data.revision !== revision) { notice('The server configuration changed. Export your draft, then reload this page before applying.', true); }
 }
 async function applyConfig(validateOnly = false) {
+  if (!validateOnly && !receiverDraftEditable()) return;
   if(!validateProfileFields())return;
   httpBusy = true; controls();
   try {
     const result = await api(validateOnly ? 'config/validate' : 'config', {revision, ini: toIni(values)});
-    if (!validateOnly) { resetAnalysis(); revision = result.revision; analysisConfigRevision=revision; analysisConfig=null; savedValues = parseIni(result.ini); values = {...savedValues}; clearProfileErrors(); buildForm(); if (!analysisDirty) buildAnalysisForm(); dirtyState(false); selectSettings(selectedSettings); syncPlotVisibility(); }
-    const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `Profile r${revision} saved on the receiver. Recording folder applied.`;
+    if (!validateOnly) {
+      if (status?.state !== 'running') resetAnalysis();
+      revision = result.revision;
+      analysisConfigRevision = revision;
+      savedValues = parseIni(result.ini);
+      values = {...savedValues};
+      clearProfileErrors();
+      buildForm();
+      if (!analysisDirty) buildAnalysisForm();
+      dirtyState(false);
+      selectSettings(selectedSettings);
+      syncPlotVisibility();
+    }
+    const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `Profile r${revision} saved on the receiver for the next RX run.`;
     profileRequestNotice = {message,error:false}; profileSummary(); notice(message); log(validateOnly ? 'Configuration validated.' : `Configuration r${revision} saved.`);
     return true;
   } catch (error) { profileRequestNotice = {message:error.message,error:true}; profileSummary(); notice(error.message, true); log(error.message, true); }
@@ -1227,7 +1241,7 @@ $('analysisForm').addEventListener('submit',async event=>{
     const result=await api('analysis/config',body);revision=result.revision;analysisConfigRevision=revision;
     for(const [name,value] of Object.entries(result.analysis)){savedValues[analysisProfileKey(name)]=String(value);values[analysisProfileKey(name)]=String(value);}
     analysisDirty=false;syncZoomControls();dirtyState(true);resetAnalysis(result.analysis);
-    setAnalysisNotice('Applied to this session. Use Apply & save in Receiver configuration while stopped to persist the full profile.');
+    setAnalysisNotice('Applied to this session. Save the full profile in Receiver configuration to persist it.');
     log('Analysis parameters applied without restarting the receiver.');requestStatus();
   } catch(error){setAnalysisNotice(error.message,true);log(error.message,true);}
   finally{httpBusy=false;controls();}
@@ -1793,7 +1807,7 @@ async function startRx(module) {
     return;
   }
   if (module === 'receiver' && status.state === 'running' && receiverDraftDirty()) {
-    notice('Stop streaming to apply the Receiver profile before starting.', true);
+    notice('Save the Receiver profile for the next RX run.', true);
     return;
   }
   if (status.state !== 'running') {

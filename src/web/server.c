@@ -654,12 +654,12 @@ static cJSON *AnalysisJson(const TNgAnalysisSnapshot *s, unsigned mask)
  */
 static int AnalysisConfigReply(TNgControl *control, struct mg_connection *connection)
 {
-    TNgConfig config;
+    TNgAnalysisConfig config;
     uint64_t revision;
     cJSON *o = cJSON_CreateObject();
-    NgControlConfig(control, &config, &revision);
+    NgControlAnalysisSettings(control, &config, &revision);
     Counter(o, "revision", revision);
-    cJSON_AddItemToObject(o, "analysis", AnalysisConfigJson(&config.analysis));
+    cJSON_AddItemToObject(o, "analysis", AnalysisConfigJson(&config));
     return JsonReply(connection, 200, o);
 }
 
@@ -1212,7 +1212,7 @@ static int ConfigReply(TNgControl *control, struct mg_connection *connection)
     object = cJSON_CreateObject();
     String(object, "ini", ini);
     Counter(object, "revision", revision);
-    String(object, "mutability", "stopped");
+    String(object, "mutability", "next-run");
     return JsonReply(connection, 200, object);
 }
 
@@ -1360,8 +1360,6 @@ static int FileInUse(TNgWebServer *server, const char *full, int includeReaders)
     size_t index;
     for (index = 0; index < 1; ++index) {
         TNgControlLifecycle status;
-        TNgConfig config = {0};
-        uint64_t revision;
         char directory[512];
         char candidate[512];
         const char *name = full;
@@ -1384,9 +1382,8 @@ static int FileInUse(TNgWebServer *server, const char *full, int includeReaders)
             }
         }
         if (includeReaders != 0 && status.state != NG_STOPPED && status.state != NG_FAILED) {
-            NgControlConfig(controllers[index], &config, &revision);
-            if (config.frontend == NG_FRONTEND_FILE &&
-                NgFileAbsolute(config.replayPath, candidate, sizeof(candidate)) == 0 &&
+            if (status.replayPath[0] != '\0' &&
+                NgFileAbsolute(status.replayPath, candidate, sizeof(candidate)) == 0 &&
                 NgPathEqual(full, candidate) != 0) {
                 return 1;
             }

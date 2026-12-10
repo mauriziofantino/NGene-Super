@@ -370,7 +370,7 @@ histogram_update_hz=12
     });
     const originalChannels = await channels.inputValue();
     await channels.fill(String(Number(originalChannels) + 1));
-    assert(await page.locator('#apply').isDisabled());
+    assert(await page.locator('#apply').isEnabled());
     assert(await page.locator('#start').isDisabled());
     assert.match((await get('config')).ini, new RegExp('channels=' + originalChannels + '\\b'));
     await channels.fill(originalChannels);
@@ -382,7 +382,7 @@ histogram_update_hz=12
     const startMode = page.locator('[name="navigation.start_mode"]');
     const originalMode = await startMode.inputValue();
     await startMode.selectOption(originalMode === 'hot' ? 'warm' : 'hot');
-    assert(await page.locator('#apply').isDisabled());
+    assert(await page.locator('#apply').isEnabled());
     assert((await get('config')).ini.includes('start_mode=' + originalMode));
     const downloadPromise = page.waitForEvent('download');
     await page.locator('#exportIni').click();
@@ -397,7 +397,16 @@ histogram_update_hz=12
     await (await chooserPromise).setFiles(downloadedPath);
     await until(async () => await startMode.inputValue() === draftMode, 'Reload downloaded INI during streaming');
     assert((await get('config')).ini.includes('start_mode=' + originalMode));
+    await page.locator('#apply').click();
+    await until(async () => (await get('config')).ini.includes('start_mode=' + draftMode), 'Save navigation changes during streaming');
+    await until(() => page.locator('#configBadge').textContent().then(label => /^r/.test(label)), 'Saved profile badge');
+    const afterSave = await status();
+    assert.equal(afterSave.run_id, both.run_id);
+    assert.equal(afterSave.active_revision, both.active_revision);
+    assert(afterSave.receiver_active);
     await startMode.selectOption(originalMode);
+    await page.locator('#apply').click();
+    await until(async () => (await get('config')).ini.includes('start_mode=' + originalMode), 'Restore navigation settings during streaming');
     if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'receiver-configuration-running.png'), fullPage:true});
     await measure('GNSS and monitoring');
     await lifecycle('recording/start');

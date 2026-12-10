@@ -218,6 +218,8 @@ typedef struct {
     uint64_t completedCommandId;   /**< Most recently completed command. */
     char recordingName[160];       /**< Active capture basename. */
     char outputDirectory[320];     /**< Receiver-side capture directory. */
+    /** Active file input path, empty for an SDR. */
+    char replayPath[512];
 } TNgControlLifecycle;
 
 /**
@@ -250,13 +252,15 @@ void NgControlGalileoSearchSpace(TNgControl *control, unsigned prn,
  * @param revision Receives current profile revision.
  */
 void NgControlConfig(TNgControl *control, TNgConfig *config, uint64_t *revision);
+/** @brief Copy the runtime analysis settings and profile revision under lock. */
+void NgControlAnalysisSettings(TNgControl *control, TNgAnalysisConfig *config, uint64_t *revision);
 /**
- * @brief Validate and atomically persist a new stopped receiver profile.
+ * @brief Validate and atomically persist the profile for the next input run.
  *
  * @details
- * Requires receiver stopped/error with no conflicting command and matching revision. Prepares
+ * Requires a stable lifecycle state, no conflicting command and a matching revision. Prepares
  * capture directory, writes a temporary INI and atomically replaces the profile before
- * publishing config. May perform filesystem I/O.
+ * publishing config. An active run retains its startup configuration. May perform filesystem I/O.
  *
  * @param control Live controller.
  * @param config Complete settings to copy and persist.

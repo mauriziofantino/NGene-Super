@@ -133,7 +133,15 @@ int main(void)
     CHECK(NgControlRequest(c, NG_CMD_START, revision - 1, &id, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);
     WaitState(c, NG_RUNNING, NG_REC_OFF, &s);
-    CHECK(NgControlConfigure(c, &cfg, revision, &error) == NG_ERROR);
+    const uint64_t activeRevision = revision;
+    saved.runSeconds = 12;
+    CHECK(NgControlConfigure(c, &saved, revision, &error) == NG_OK);
+    CHECK(NgConfigLoad(path, &saved, &error) == NG_OK && saved.runSeconds == 12);
+    NgControlConfig(c, &saved, &revision);
+    NgControlSnapshot(c, &s);
+    CHECK(saved.runSeconds == 12 && revision == activeRevision + 1);
+    CHECK(s.state == NG_RUNNING && s.activeRevision == activeRevision);
+    CHECK(NgControlConfigure(c, &cfg, activeRevision, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_RECORD_START, revision, &id, &error) == NG_OK);
     WaitState(c, NG_RUNNING, NG_REC_ACTIVE, &s);

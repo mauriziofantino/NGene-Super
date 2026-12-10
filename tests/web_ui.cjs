@@ -179,7 +179,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.equal((await post('receiver/start',{revision:cfg.revision},'invalid')).status,403);
     assert.equal((await fetch(`${base}/api/v1/status`,{headers:{Origin:'http://other.example'}})).status,403);
     await moduleCommand('modules/monitoring/3'); await state('running');
-    assert.equal((await post('config',{revision:cfg.revision,ini:cfg.ini})).status,409);
+    assert.equal((await post('config',{revision:cfg.revision,ini:cfg.ini})).status,200);
     assert(await page.locator('[name="recording.directory"]').isDisabled());
     await page.locator('#showObservation').click();
     await page.locator('#recordStart').click(); await recording('recording');

@@ -116,7 +116,7 @@ Doppler spans and steps remain in Hz. The GUI converts these values to integer H
 for INI profiles and API requests, preserving 1 Hz resolution. Signal reference
 `0` follows the hardware tuning; bandwidth `0` retains automatic filter selection.
 
-Frontend, buffer, duration, recording base filename, and recording directory settings can be changed only in the `stopped` or `error` state, using the current revision. INI import/export supports reusable profiles. Validate checks syntax and bounds; Apply & save normalizes the path and writes the profile. Actual capture-file permissions are checked when the recorder opens; Validate does not certify disk space or USB availability.
+The API saves the next-run profile in a stable lifecycle state using the current revision. A running source, GNSS receiver and recorder retain their startup settings. The GUI locks the shared source controls during reception. INI import/export supports reusable profiles. Validate checks syntax and bounds; Apply & save normalizes the path and writes the profile. Actual capture-file permissions are checked when the recorder opens; Validate does not certify disk space or USB availability.
 
 The Folder on receiver computer field accepts a filesystem path on the NGene process's computer, rather than the browser's filesystem. The final directory is created if its parent exists. A receiver-side folder browser is available for replay selection; the recording destination retains its directory field. Relative paths resolve against the process working directory. Recording session displays the actual absolute path.
 
@@ -129,7 +129,7 @@ Prefix: `/api/v1`. Responses are JSON; 64-bit counters and revisions are **decim
 | Method and path | Content / effect |
 |---|---|
 | GET `/bootstrap` | Version, OS/architecture, compiled frontend availability, single-source capability, FFT backend, server-session token, and `beidou_b1c_operational` |
-| GET `/config` | `{revision, ini, mutability:"stopped"}` |
+| GET `/config` | `{revision, ini, mutability:"next-run"}` |
 | POST `/config/validate` | `{revision:"…", ini:"…"}`; checks syntax and bounds without applying |
 | POST `/config` | Same body; checks revision/state, saves, and returns the normalized configuration |
 | GET `/status` | State, commands, counters, directory, recording information, diagnostic snapshots, acquisition results, tracking and PVT |
@@ -219,7 +219,7 @@ PSD and histograms have separate rates and pre/post sources, integer 0..99% over
 
 **Enable** in the **Signal spectrum** and **Spectrogram / waterfall** headings controls the two plots independently and the runtime enable state of their shared FFT. Turning on the first plot sets `spectrum_enabled=true`, even if the initial profile set it to Off; turning off the last sets it to false. Turning off one while the other remains on changes only that plot's visibility. Disabled content collapses: canvas, axes and related commands do not remain as a frozen image. Headings and switches remain accessible so the plots can be re-enabled. A disabled waterfall neither accumulates history nor prepares images or meshes. With both disabled, the browser does not request PSD and runtime configuration disables the FFT producer; reception and histograms remain independently enabled. These changes have the same scope as Diagnostics configuration and are shared with other connected browsers.
 
-The switches read the currently applied server parameters and change only `spectrum_enabled`: other applied settings, unsent Diagnostics form edits, and the profile draft are preserved. The **Spectrum enabled** selector remains synchronized. The switches are temporarily locked while the request is pending; on error they return to their previous state and a message appears in the panel. The change remains in the session; **Apply & save full profile** while stopped persists it to the INI profile. Pause keeps plot requests suspended even if Enable re-enables the producer. As with Apply analysis settings, an actual reconfiguration invalidates previous snapshots.
+The switches read the currently applied server parameters and change only `spectrum_enabled`: other applied settings, unsent Diagnostics form edits, and the profile draft are preserved. The **Spectrum enabled** selector remains synchronized. The switches are temporarily locked while the request is pending; on error they return to their previous state and a message appears in the panel. The change remains in the session; Saving the full profile persists it to the INI profile. Pause keeps plot requests suspended even if Enable re-enables the producer. As with Apply analysis settings, an actual reconfiguration invalidates previous snapshots.
 
 The **Scalogram 2D** and **Scalogram 3D** views have separate Enable and fullscreen
 controls and start collapsed. Both consume one complex Morlet CWT grid per capture
