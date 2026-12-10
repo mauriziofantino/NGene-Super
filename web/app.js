@@ -127,7 +127,7 @@ const interfaceParameterHelp = {
   "computeSpectrum": "Run the shared FFT and spectral power calculation for spectrum and waterfall views.",
   "computeHistogram": "Accumulate I/Q amplitudes and compute their statistics independently of the FFT.",
   "computeWavelet": "Compute a complex Morlet transform for both scalogram views. This adds a separate worker calculation.",
-  "importIni": "Load a saved INI into the editable draft. Apply the profile to use it.",
+  "loadIni": "Load a saved INI into the editable draft. Apply the profile to use it.",
   "iniEditor": "Edit receiver-side INI keys directly. Use edited INI to load the text as a draft.",
   "pickerDirectory": "Directory on the receiver computer to browse for sample files.",
   "pickerFilter": "Filter the current directory listing by filename."
@@ -434,11 +434,10 @@ function selectSettings(topic) {
   $('sourcePresets').classList.toggle('hidden', topic !== 'source');
   $('calibrationStatus').classList.toggle('hidden', topic !== 'source');
   receiverConfiguration?.select(topic);
-  $('apply').disabled = !editable() || referenceSettingsOnly();
+  $('apply').disabled = !editable();
   $('profileSettings').classList.toggle('hidden', topic !== 'profile');
   updateSourceFields();
 }
-function referenceSettingsOnly() { return ['acquisition', 'tracking', 'navigation'].includes(selectedSettings) && ![...(moduleForm?.groups.values() || [])].some(g => g.topic === selectedSettings); }
 function validateProfileFields() {
   refreshProfileErrors(true);
   const invalid = [...$('configForm').elements].find(input => profileErrors.has(input.name));
@@ -595,12 +594,14 @@ function controls() {
   for (const field of $('configForm').elements) {
     if (field.name && !moduleForm?.definitions.has(field.name)) field.disabled = !ready;
   }
-  for (const id of ['browseReplay', 'filePreset', 'hackrfPreset', 'rtlPreset', 'bladePreset', 'sigePreset', 'deviceLimits', 'importIni', 'useIni', 'iniEditor', 'apply']) $(id).disabled = !ready;
+  for (const id of ['browseReplay', 'filePreset', 'hackrfPreset', 'rtlPreset', 'bladePreset', 'sigePreset', 'deviceLimits', 'useIni', 'iniEditor']) $(id).disabled = !ready;
   $('calibrateGains').disabled = !ready || ['file','sige'].includes(values['frontend.type']) || !capabilities?.[values['frontend.type']];
   $('cancelCalibration').classList.toggle('hidden', !calibrationBusy);
   $('cancelCalibration').disabled = !connected() || !calibrationBusy || calibrationStopRequested;
   $('cancelCalibration').textContent = calibrationStopRequested ? 'Stopping…' : 'Stop calibration';
-  $('apply').disabled = !ready || referenceSettingsOnly();
+  $('apply').disabled = !ready;
+  $('loadIni').disabled = !receiverDraftEditable();
+  $('exportIni').disabled = Object.keys(values).length === 0;
   $('applyAndStart').disabled = !ready;
   if (capabilities && !capabilities.hackrf) $('hackrfPreset').disabled = true;
   $('rtlPreset').disabled = !ready || !capabilities?.rtlsdr;
@@ -611,7 +612,7 @@ function controls() {
   moduleForm?.update($('configForm'), values, receiverDraftEditable());
   const lock = $('configLockReason');
   const lockReason = status?.state === 'running'
-    ? (sharedTopics.has(selectedSettings) ? 'Stop streaming to change the shared RX profile.' : 'Edit Receiver settings for the next run. Stop streaming to apply and save the draft.')
+    ? (sharedTopics.has(selectedSettings) ? 'Stop streaming to change the shared RX profile.' : 'Edit Receiver settings for the next run. Save an INI copy anytime. Stop streaming to apply it on the receiver.')
     : '';
   if (lock.textContent !== lockReason) lock.textContent = lockReason;
   lock.hidden = !lockReason;
@@ -1854,8 +1855,22 @@ $('recordStart').addEventListener('click', () => command('recording/start')); $(
 $('reloadFiles').addEventListener('click', refreshFiles); $('clearLog').addEventListener('click', () => $('events').replaceChildren());
 $('pausePlot').addEventListener('click', () => { paused = !paused; if(paused)waterfallScroll.pause(performance.now());else waterfallScroll.resume(performance.now());$('pausePlot').textContent = paused ? 'Resume plots' : 'Pause plots'; if (!paused && status)renderAnalysis(status.analysis,status.revision);if(!paused)animateWaterfallScroll();requestStatus(); });
 $('useIni').addEventListener('click', () => { try { values = parseIni($('iniEditor').value); buildForm(); dirtyState(true); } catch (error) { notice(error.message, true); } });
-$('importIni').addEventListener('change', async event => { try { const file = event.target.files[0]; if (!file) return; if (file.size > 12000) throw new Error('INI file exceeds 12 kB.'); values = parseIni(await file.text()); buildForm(); dirtyState(true); notice('INI imported into draft. Validate and apply before starting.'); } catch (error) { notice(error.message, true); } finally { event.target.value = ''; } });
-$('exportIni').addEventListener('click', () => { const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'})), link = document.createElement('a'); link.href = url; link.download = 'receiver.ini'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
+$('loadIni').addEventListener('click', () => $('importIni').click());
+$('importIni').addEventListener('change', async event => {
+  try {
+    const file = event.target.files[0];
+    if (!file || !receiverDraftEditable()) return;
+    if (file.size > 12000) throw new Error('INI file exceeds 12 kB.');
+    const ini = await file.text();
+    if (!receiverDraftEditable()) throw new Error('Wait for the profile operation to finish, then load the INI again.');
+    values = parseIni(ini);
+    buildForm();
+    dirtyState(true);
+    notice('INI loaded into draft. Apply it on the receiver before starting.');
+  } catch (error) { notice(error.message, true); }
+  finally { event.target.value = ''; }
+});
+$('exportIni').addEventListener('click', () => { const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'})), link = document.createElement('a'); link.href = url; link.download = 'receiver-' + new Date().toISOString().replaceAll(':', '-') + '.ini'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
 $('rtlPreset').addEventListener('click', () => {
   deviceCaps = null;
   Object.assign(values, {'frontend.type':'rtlsdr','frontend.stream_format':'auto','frontend.sample_rate_hz':'2400000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'2400','hackrf.bandwidth_hz':'0','rtlsdr.auto_gain':'true','rtlsdr.gain_tenths_db':'0','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'});

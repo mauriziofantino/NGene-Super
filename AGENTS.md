@@ -64,3 +64,13 @@ checking the current status and code.
 - Review the roadmap and status together whenever work completes a roadmap item or
   changes its order. Record unverified work as unverified, and do not imply a release
   commitment or hardware result that the project has not established.
+
+## Esecuzione e verifica delle richieste
+
+- All'inizio del lavoro, rileggi due volte il prompt prima di procedere.
+- Se hai dubbi su cosa viene richiesto, chiedi chiarimenti all'inizio, prima di
+  svolgere il lavoro che dipende dalla risposta.
+- Esegui quanto richiesto e verifica il risultato prima di dichiararlo completato.
+- Prima della risposta finale, rileggi la richiesta e le istruzioni applicabili.
+  Controlla se hai effettivamente svolto ogni parte richiesta. Se manca qualcosa,
+  completala oppure indica il blocco concreto e le verifiche ancora da fare.

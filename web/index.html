@@ -110,11 +110,11 @@
 <div id="gnssSettings" class="hidden"></div>
 <form id="configForm"><div id="fields"></div></form>
 
-<section id="profileSettings" class="hidden" aria-label="Profile tools"><p class="muted">Import, export or inspect the complete INI profile. Changes are validated before saving on the receiver.</p><div class="profile-tools"><label class="file-button">Import INI<input id="importIni" type="file" accept=".ini,.conf,text/plain"></label><button id="exportIni">Export INI</button><button id="validate">Validate</button></div>
+<section id="profileSettings" class="hidden" aria-label="Profile tools"><p class="muted">Validate or inspect the complete INI profile.</p><div class="profile-tools"><button id="validate">Validate</button></div>
 <details class="advanced"><summary>Advanced INI editor</summary><textarea id="iniEditor" spellcheck="false" aria-label="Configuration INI"></textarea><button id="useIni">Use edited INI</button><p class="muted">All changes still require validation and Apply &amp; save.</p></details>
 </section>
 </div>
-<div class="configuration-footer"><div><p id="configMessage" class="muted">Waiting for configuration…</p><p id="configLockReason" class="muted" hidden></p></div><div class="workspace-actions"><button id="apply" class="primary">Apply &amp; save full profile</button><button id="applyAndStart" type="button" hidden>Apply &amp; start</button></div></div>
+<div class="configuration-footer"><div><p id="configMessage" class="muted">Waiting for configuration…</p><p id="configLockReason" class="muted" hidden></p></div><div class="workspace-actions"><button id="loadIni" type="button" disabled>Load INI</button><input id="importIni" type="file" accept=".ini,.conf,text/plain" hidden><button id="exportIni" type="button" disabled>Save INI</button><button id="apply" class="primary">Apply &amp; save full profile</button><button id="applyAndStart" type="button" hidden>Apply &amp; start</button></div></div>
 </section></div>
 <div id="sourceView" class="hidden" data-workspace-view="source" role="region" aria-label="Shared RX settings"></div>
 <div id="observationView" class="hidden" data-workspace-view="rf" role="region" aria-labelledby="rfWorkspaceTitle">
