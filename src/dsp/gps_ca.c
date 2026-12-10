@@ -114,3 +114,27 @@ void NgEgnosCode(unsigned slot, int8_t chips[NG_GPS_CA_LENGTH])
                        : 1;
     }
 }
+
+void NgGpsCaAccumulate(const int8_t chips[NG_GPS_CA_LENGTH], TNgGpsCaNco *code,
+                       const TNgNcoTable *table, TNgCarrierNco *carrier, double symbolAmplitude,
+                       double *restrict sumI, double *restrict sumQ, size_t count)
+{
+    enum { NG_SYNTHESIS_BATCH = 64 };
+
+    while (count != 0) {
+        double componentI[NG_SYNTHESIS_BATCH], componentQ[NG_SYNTHESIS_BATCH];
+        const size_t batch = count < NG_SYNTHESIS_BATCH ? count : NG_SYNTHESIS_BATCH;
+        for (size_t sampleIndex = 0; sampleIndex < batch; ++sampleIndex) {
+            const double chip = NgGpsCaNext(chips, code) * symbolAmplitude;
+            NgNcoRotateF64(table, carrier, chip, 0.0, &componentI[sampleIndex],
+                           &componentQ[sampleIndex]);
+        }
+        for (size_t sampleIndex = 0; sampleIndex < batch; ++sampleIndex) {
+            sumI[sampleIndex] += componentI[sampleIndex];
+            sumQ[sampleIndex] += componentQ[sampleIndex];
+        }
+        sumI += batch;
+        sumQ += batch;
+        count -= batch;
+    }
+}

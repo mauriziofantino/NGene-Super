@@ -7,6 +7,10 @@ they do not establish the current feature set or platform acceptance status.
 
 ## Technical reference
 
+- [Digital GNSS generator feasibility, architecture and component inventory](GENERATORE_GNSS.md).
+- [Digital demo validation, acceptance criteria and milestones](GENERATORE_GNSS_VALIDAZIONE.md).
+- [Receiver startup assistance and A-GNSS phase closure](STARTUP_ASSISTANCE.md).
+
 - [Current project status and implementation principles](PROJECT_STATUS.md).
 - [Architecture and module boundaries](ARCHITECTURE.md).
 - [Coding conventions](CODING_STANDARD.md).

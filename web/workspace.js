@@ -1,3 +1,4 @@
+import {createGeneratorRoute} from './generator-route.js';
 /* Receiver workspace: navigation and presentation of controller snapshots only. */
 import {createAcquisitionSearchSpace} from './acquisition-search-space.js';
 import {createPvtMap} from './pvt-map.js';
@@ -282,6 +283,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
   let acquisitionSnapshot = {};
   const availabilityNotices = [...document.querySelectorAll('[data-beidou-availability]')];
   satelliteSearchSpace = createAcquisitionSearchSpace(document.querySelector('[data-channel-search-space]'));
+  const generatorMap = createGeneratorRoute(document.querySelector('[data-generator-route]'));
   const pvtMap = createPvtMap(document.querySelector('[data-pvt-map]'));
   document.querySelector('[data-channel-search-space] select').setAttribute('aria-label','Channel search space satellite');
   const text = (key, value) => {
@@ -311,6 +313,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     satelliteSearchSpace?.setVisible(acquisitionSnapshot.connected && view === 'tracking' && /^#tracking[/][0-9]+$/.test(location.hash));
     onViewChange(view);
     pvtMap.setVisible(view === 'pvt');
+    generatorMap.setVisible(view === 'generator');
     if(view!=='tracking')onChannelInterest(0);
     if (focus) {
       const panel = document.getElementById(ROUTES[view].id), title = panel?.querySelector('h1,h2');
@@ -401,6 +404,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     onChannelInterest(observed?Number(observed[1]):0);
     const pvt=display?.pvt, pvtState=document.querySelector('[data-pvt-state]');
     pvtMap.setVisible(selected === 'pvt');
+    generatorMap.setVisible(selected === 'generator');
     pvtMap.update(live?.pvt, live?.run_id, live?.state === 'running');
     renderSkyplot(pvt);
     pvtState.textContent=pvt?.available?'Broadcast least-squares solution':'No solution available';

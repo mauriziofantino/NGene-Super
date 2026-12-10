@@ -80,7 +80,22 @@
     <p class="badge" data-module-state="generator">Unavailable in this build</p>
     <button type="button" aria-disabled="true" data-module-action="generator">Activate</button>
     <h2>TX configuration</h2>
-    <p>Synthetic generation and TX output are unavailable in this build.</p>
+    <p>Configure a static position or a route. Digital sample generation is pending.</p>
+    <div data-generator-route>
+      <form class="caf-controls">
+        <label>Latitude (°) <input name="latitude" type="number" step="any" min="-90" max="90" value="45" required></label>
+        <label>Longitude (°) <input name="longitude" type="number" step="any" min="-180" max="180" value="9" required></label>
+        <label>Ellipsoidal height (m) <input name="altitude" type="number" step="any" value="0" required></label>
+        <label>Speed (m/s) <input name="speed" type="number" step="any" min="0.01" value="10" required></label>
+        <button name="save" type="submit">Add waypoint</button>
+        <button name="remove" type="button" disabled>Remove selected waypoint</button>
+        <label>Import GeoJSON <input name="importRoute" type="file" accept=".geojson,.json"></label>
+        <button name="exportRoute" type="button" disabled>Export GeoJSON</button>
+      </form>
+      <div data-route-map></div>
+      <ol aria-label="Waypoints"></ol>
+      <p data-route-summary role="status"></p>
+    </div>
   </section>
 </div>
 <div id="trackingView" class="hidden" data-workspace-view="tracking" role="region" aria-label="Channel"></div>

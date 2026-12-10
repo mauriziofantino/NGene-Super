@@ -1772,6 +1772,11 @@ static int Handle(struct mg_connection *connection, void *context)
             mg_write(connection, ngWorkspaceJs, ngWorkspaceJsLength);
             return 200;
         }
+        if (strcmp(path, "/generator-route.js") == 0) {
+            Headers(connection, 200, "text/javascript; charset=utf-8", ngGeneratorRouteJsLength);
+            mg_write(connection, ngGeneratorRouteJs, ngGeneratorRouteJsLength);
+            return 200;
+        }
         if (strcmp(path, "/pvt-map.js") == 0) {
             Headers(connection, 200, "text/javascript; charset=utf-8", ngPvtMapJsLength);
             mg_write(connection, ngPvtMapJs, ngPvtMapJsLength);

@@ -141,3 +141,19 @@ Il download non costituisce una prova di ricezione né di TTFF.
 L'eseguibile Windows è stato verificato dopo staging diretto delle DLL,
 poiché il comando post-build generato ha avuto un errore di quoting in cmd.
 Verifiche native Linux e macOS e misura cold/warm su RF ancora aperte.
+
+## Chiusura della fase A-GNSS · 10 dicembre 2026
+
+La revisione EVO esaminata è `b202582`. Cold e Warm sono operative. A-GNSS è una voce disabilitata. Il [report storico Cold/Warm/Hot](REPORT_AVVII_COLD_WARM_HOT.md) descrive l'esperimento intermedio a partire da `b2fbcf8`.
+
+| Decisione | Implementazione e motivazione |
+| --- | --- |
+| Separare provenienza e freschezza | Ingressi RF, cache di profilo e import normalizzato. Lo script gestisce file, URL HTTPS, prodotto mobile IGS/BKG e giornaliero DLR distribuito da BKG. Sono prodotti espliciti. La selezione confronta orbita e clock per satellite. Un registro generico di provider con discovery, priorità configurabili e failover resta da progettare. [Importatore](../../scripts/import-gnss-navigation.py) · [Cache](../../src/tracking/assistance.c). |
+| Conservare la semantica temporale | Il TOW è espresso nella scala nativa. Il riferimento UTC disambigua la settimana e il campione comune determina l'epoca di osservazione. L'import esplicita GPS–UTC e tratta separatamente BDT. Ogni canale contribuente richiede il proprio riferimento di trasmissione misurato. Per GPS può bastare un HOW valido. Orbita e clock rendono utilizzabile l'osservabile per il PVT. [PVT](../../src/navigation/pvt.c) · [Banco](../../src/tracking/bank.c). |
+| Circoscrivere la previsione | Posizione precedente plausibile e orbita recente servono a ordinare i PRN visibili per distanza. Il C/N0 effettivo resta da misurare. La banda Doppler deve coprire moto e oscillatore ignoti. Il software non stima una distribuzione dell'errore di posizione. Dopo un tentativo fallito può ripristinare la griglia completa. La PCPS valuta tutti i ritardi per riga. |
+| Archiviare Hot | Trasferire il TOW fra satelliti implicava scegliere un periodo intero di codice usando geometria stimata. Una fase sintetica verificava il calcolo sotto le sue ipotesi. Mancano evidenza di accuratezza della PVT, statistica degli errori di ambiguità e benchmark TTFF su RF. Il percorso e il filtro post-PCPS sono stati rimossi. Le due funzionalità future, inclusa Hot, attendono indicazioni del responsabile. |
+| Preservare il punto di integrazione differenziale | EGNOS L1 riceve messaggi SBAS e applica correzioni GPS utilizzabili all'epoca. Il solver dispone di un ingresso per esse. Base/rover generico, correzioni RTCM da rete e relativa gestione delle età richiederebbero contratti propri. EDAS/SISNeT è rinviato. [SBAS](../../include/ngene/sbas.h) · [Stato e prove EGNOS](PROJECT_STATUS.md). |
+
+RINEX 3/4 su HTTPS è il percorso di scambio verificato. Il nome NTRIP nel percorso del prodotto BKG non indica che Warm apra una sessione NTRIP. Per eventuali discussioni di interoperabilità, LPP riguarda lo scambio di informazioni di posizionamento e SUPL il servizio di localizzazione su user plane. La revisione esaminata non implementa questi due protocolli. Scelta dei provider e dei protocolli differenziali rimane aperta. [Specifiche RINEX IGS](https://igs.org/formats-and-standards/) · [3GPP TS 36.355, LPP](https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=2441).
+
+L'evidenza storica della sezione Verifica comprende sette CTest mirati su Windows, verifica API e import da prodotti reali. Restano da misurare separatamente righe Doppler visitate, tempo CPU di acquisizione, TTFF ed errore di posizione alle stesse epoche su acquisizioni ripetibili. La parità del fix sintetico Warm non quantifica un guadagno sul campo. Predizione basata sul solo almanacco e qualificazione nativa Linux/macOS restano aperte.

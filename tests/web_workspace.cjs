@@ -278,6 +278,17 @@ histogram_update_hz=20
     await select('tracking');
     await page.goBack(); await shown('setup');
     await page.goForward(); await shown('tracking');
+    await page.goto(`${base}/#generator`);
+    await shown('generator');
+    const route = page.locator('[data-generator-route]');
+    await route.getByRole('button', {name:'Add waypoint'}).click();
+    await route.locator('[name="longitude"]').fill('9.01');
+    await route.getByRole('button', {name:'Add waypoint'}).click();
+    assert.equal(await route.locator('li').count(), 2);
+    assert.match(await route.getByRole('status').textContent(), /2 waypoints.* km.* s/);
+    await route.locator('li button').first().click();
+    await route.getByRole('button', {name:'Remove selected waypoint'}).click();
+    assert.equal(await route.locator('li').count(), 1);
     await page.goto(`${base}/#navigation`); await connected(); await shown('navigation');
     await page.reload(); await connected(); await shown('navigation');
     // Keyboard activation exercises the actual sidebar, without relaxing the page CSP.

@@ -2,6 +2,10 @@
 
 NGene is the basis of the project. Every future GNSS module will begin with analysis of the corresponding original code, documenting reuse, adaptation, and replacement in the [migration map](LEGACY_MIGRATION.md).
 
+## Proposal for review
+
+The [digital signal generator study](GENERATORE_GNSS.md) proposes a separate EVO process and a software-only first demo. Its [milestones and validation plan](GENERATORE_GNSS_VALIDAZIONE.md) await architectural approval.
+
 ## Accepted requirements
 
 C11 for NGene; Windows/Linux/macOS; Intel/AMD and ARM targets; frontends through native libraries. HackRF first, then bladeRF, Pluto, and RTL-SDR. No SoapySDR and no C++ engine.

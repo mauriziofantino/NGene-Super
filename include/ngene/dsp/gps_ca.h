@@ -1,7 +1,7 @@
 /** @file gps_ca.h @brief GPS L1 C/A replicas and persistent code phase. */
 #ifndef NGENE_DSP_GPS_CA_H
 #define NGENE_DSP_GPS_CA_H
-#include "ngene/types.h"
+#include "ngene/dsp/nco.h"
 #define NG_GPS_CA_LENGTH 1023u
 #define NG_GPS_CA_RATE_HZ 1023000.0
 
@@ -25,4 +25,11 @@ int NgGpsCaNext(const int8_t chips[NG_GPS_CA_LENGTH], TNgGpsCaNco *nco);
 /** Generate sampled chips, preserving fractional code phase across calls. */
 void NgGpsCaSample(const int8_t chips[NG_GPS_CA_LENGTH], TNgGpsCaNco *nco, int8_t *output,
                    size_t count);
+/** Add a C/A component to disjoint I and Q arrays in sample order.
+ * The caller supplies the signed symbol amplitude and both persistent phases.
+ * Split the input at symbol changes. Carrier rotation follows NgNcoRotateF64.
+ */
+void NgGpsCaAccumulate(const int8_t chips[NG_GPS_CA_LENGTH], TNgGpsCaNco *code,
+                       const TNgNcoTable *table, TNgCarrierNco *carrier, double symbolAmplitude,
+                       double *restrict sumI, double *restrict sumQ, size_t count);
 #endif

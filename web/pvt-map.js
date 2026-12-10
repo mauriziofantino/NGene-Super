@@ -3,7 +3,7 @@ export function mercator(latitude, longitude, zoom) {
   const scale=256*2**zoom,lat=Math.max(-85.05112878,Math.min(85.05112878,latitude))*Math.PI/180;
   return [(longitude+180)/360*scale,(1-Math.asinh(Math.tan(lat))/Math.PI)/2*scale];
 }
-export function createPvtMap(root) {
+export function createPvtMap(root, onWaypoint) {
   root.innerHTML='<div class="pvt-map-controls"><button type="button" data-map-in aria-label="Zoom map in">+</button><button type="button" data-map-out aria-label="Zoom map out">−</button><button type="button" data-map-follow aria-pressed="true">Follow receiver</button><span data-map-status>No position solution available</span></div><div class="pvt-map-frame"><canvas tabindex="0" aria-label="Receiver position map. Arrow keys pan, plus and minus zoom."></canvas><a class="pvt-map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a></div><p class="muted">Online street map · drag to pan, scroll to zoom. The track contains receiver solutions. Map tiles require internet access.</p>';
   const canvas=root.querySelector('canvas'),ctx=canvas.getContext('2d'),label=root.querySelector('[data-map-status]');
   const followButton=root.querySelector('[data-map-follow]'),tiles=new Map();
@@ -50,11 +50,35 @@ export function createPvtMap(root) {
       previous=p;
     }
     ctx.lineWidth=2;ctx.strokeStyle='#e96b38';ctx.stroke();
+    if (onWaypoint && history.length === 0) {
+      label.textContent = 'Select the first waypoint';
+      return;
+    }
     const v=point(position);ctx.beginPath();ctx.arc(...v,8,0,Math.PI*2);
     ctx.fillStyle=current?'#0878da':'#8494a0';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();
     label.textContent=`${current?'Position':'Last position'}: ${position.latitude_deg.toFixed(7)}°, ${position.longitude_deg.toFixed(7)}° · zoom ${zoom}${tileError?' · Map background unavailable':''}`;
     canvas.dataset.latitude=String(position.latitude_deg);canvas.dataset.longitude=String(position.longitude_deg);
     canvas.dataset.points=String(history.length);
+  }
+  if (onWaypoint) {
+    canvas.setAttribute('aria-label', 'Scenario map. Click to add or update a waypoint.');
+    followButton.textContent = 'Center on waypoint';
+    root.lastElementChild.textContent = 'Click to place a waypoint. Drag to pan and scroll to zoom.';
+    canvas.addEventListener('pointerdown', event => {
+      canvas.dataset.startX = event.clientX;
+      canvas.dataset.startY = event.clientY;
+    });
+    canvas.addEventListener('pointerup', event => {
+      if (!center || Math.hypot(event.clientX - Number(canvas.dataset.startX),
+          event.clientY - Number(canvas.dataset.startY)) > 4) return;
+      const box = canvas.getBoundingClientRect();
+      const [x, y] = mercator(...center, zoom);
+      const scale = 256 * 2 ** zoom;
+      const targetX = x + event.clientX - box.left - box.width / 2;
+      const targetY = Math.max(0, Math.min(scale, y + event.clientY - box.top - box.height / 2));
+      onWaypoint(Math.atan(Math.sinh(Math.PI * (1 - 2 * targetY / scale))) * 180 / Math.PI,
+        ((targetX / scale * 360 % 360 + 360) % 360) - 180);
+    });
   }
   let segment=0,wasAvailable=false;
   root.querySelector('[data-map-in]').onclick=()=>changeZoom(1);
@@ -79,6 +103,15 @@ export function createPvtMap(root) {
   new ResizeObserver(schedule).observe(canvas);
   return {
     setVisible(value){visible=value;schedule();},
+    setRoute(points, selected) {
+      history = points.map(([latitude_deg, longitude_deg]) => ({latitude_deg, longitude_deg}));
+      position = history[selected] ?? history.at(-1) ?? {latitude_deg: 45, longitude_deg: 9};
+      if (!center || following || selected >= 0) {
+        center = [position.latitude_deg, position.longitude_deg];
+      }
+      current = history.length > 0;
+      schedule();
+    },
     update(solution,runId,running) {
       if(run!==runId){run=runId;position=center=null;history=[];lastKey='';segment=0;wasAvailable=false;label.textContent='No position solution available';for(const key of ['latitude','longitude','points'])delete canvas.dataset[key];}
       const valid=!!solution?.available&&Number.isFinite(solution.latitude_deg)&&Math.abs(solution.latitude_deg)<=90&&Number.isFinite(solution.longitude_deg)&&Math.abs(solution.longitude_deg)<=180;
