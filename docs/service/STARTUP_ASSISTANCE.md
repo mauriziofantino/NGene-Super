@@ -3,8 +3,8 @@
 | Modalità | Dati utilizzati |
 | --- | --- |
 | Cold | Parte via radio senza caricare la cache e senza connessioni ai provider. |
-| Warm | Parte offline usando l'ultima posizione e i dati broadcast ancora validi nel profilo. Se mancano dati utili, procede via radio. |
-| Assisted (A-GNSS) | Carica gli stessi dati locali di Warm, poi avvia in background i provider configurati. Rete assente, provider disconnessi e dati scaduti lasciano operativo il percorso via radio. |
+| Warm | Riusa l'ultima posizione e i dati broadcast validi nel profilo. Quando la rete è disponibile, aggiorna RINEX in background. Senza dati utili, procede via radio. |
+| Assisted (A-GNSS) | Usa la stessa cache e gli stessi download RINEX di Warm. Attiva anche i provider NTRIP e SNTP abilitati. Se un provider non risponde, usa i dati validi disponibili e continua la ricezione via radio. |
 
 In **Navigation & PVT**, impostare **Receiver start** e salvare il profilo.
 I profili precedenti con `start_mode=hot` vengono migrati ad `assisted`.
@@ -13,19 +13,20 @@ Il replay usa solo i dati della registrazione e non avvia il gestore.
 
 ## Provider
 
-Aprire **Navigation & PVT → A-GNSS providers** per leggere, modificare e salvare
+Aprire **Navigation & PVT → Navigation data servers** per leggere, modificare e salvare
 la configurazione JSON del profilo e leggere lo stato di ciascun provider. La
 stessa configurazione può essere scritta direttamente in
 `assistance-providers.json`, nella directory di `--output-dir`. Il processo
-rilegge il file durante una sessione Assisted. Il
-[profilo di esempio](../../config/assistance-providers.example.json) contiene
-solo provider disabilitati. Abilitare le sorgenti desiderate. I nomi sono
-univoci e il massimo è otto. Il gestore effettua un tentativo indipendente per
-sorgente, con timeout, aggiornamento periodico e backoff.
+rilegge il file durante una sessione Warm o Assisted. Con un profilo senza
+configurazione specifica, la sola fonte attiva è il [feed RINEX pubblico IGS/BKG](https://igs.bkg.bund.de/ntrip/about),
+prodotto mobile `brdc_last.rnx.Z` via HTTPS. Gli esempi DLR, NTRIP, archivio
+locale e SNTP restano disabilitati. Una lista di provider vuota consente di
+usare la cache senza contattare server. I nomi sono univoci e il massimo è
+otto. Il gestore aggiorna le sorgenti con timeout e backoff.
 
 | Protocol | Impostazioni |
 | --- | --- |
-| `rinex` | File locale o URL HTTP/HTTPS, intervallo, priorità a parità di epoca, autenticazione opzionale e CA personalizzata. L'importatore riconosce RINEX 3/4, gzip e Unix compress. Per `.Z` serve gzip o 7-Zip. |
+| `rinex` | File locale o URL HTTP/HTTPS, intervallo, priorità a parità di epoca, autenticazione opzionale e CA personalizzata. L'importatore riconosce RINEX 3/4, gzip e Unix compress. Per `.Z` serve gzip o 7-Zip. Su Windows viene rilevato anche gzip di Git for Windows. |
 | `ntrip` | NTRIP v1/v2 su TCP, facoltativamente con TLS e CA personalizzata. Impostare il mountpoint oppure lasciare che il client selezioni da sourcetable usando `required_messages`. Configurare una finestra di ricezione e la politica di retry. |
 | `sntp` | Host, porta, timeout e intervallo. Una misura corrente con incertezza accettabile può correggere il riferimento UTC usato per la freschezza dei dati e la previsione. |
 
@@ -81,15 +82,19 @@ flowchart LR
     Manager --> Diagnostics["Diagnostica del profilo"]
 ```
 
-1. Il thread di avvio Assisted avvia un worker che supervisiona il processo
-   provider. Il processo scarica, decodifica e normalizza i dati. Una coda
+1. Warm e Assisted avviano un unico worker per la ricezione corrente. Il
+   gestore scarica, decodifica e normalizza i dati. Una coda
    di dimensione fissa e i limiti di messaggio e trasferimento circoscrivono
    il lavoro di trasporto.
 2. Una sola pubblicazione atomica consolida i record di ciascun satellite in
    `navigation-import.txt` (NGNAV1). Orbita e clock avanzano insieme. Il
    confronto controlla le rispettive epoche e conserva la consistenza del
-   record broadcast. Il ricevitore preferisce i dati radio a parità di
-   generazione. L'età massima generale della cache è due ore.
+   record broadcast. La stessa cache serve acquisizione e PVT, quindi il
+   PVT non esegue un download separato. Gli URL RINEX equivalenti nel profilo
+   condividono un solo scaricamento. I validatori HTTP sono conservati tra le
+   sessioni. Con record ancora validi si aspetta la prossima scadenza, poi si
+   usa una richiesta condizionale. Il ricevitore preferisce i dati radio a
+   parità di generazione. L’età massima generale della cache è due ore.
 3. Il worker C legge gli snapshot. Il thread ricevitore usa un try-lock per
    importare quelli pronti in memoria durante l'aggiornamento periodico del
    PVT. In caso di contesa riprova al prossimo aggiornamento. Download,
@@ -138,6 +143,12 @@ del rover. Il futuro DGNSS può riusare il trasporto NTRIP e il decoder
 epoca nativa. Non vengono applicate correzioni differenziali al PVT.
 
 ## Verifica e avanzamento
+
+La verifica del feed pubblico ha importato 58 effemeridi in modalità Warm.
+Una seconda esecuzione in Assisted sullo stesso profilo ha riportato il
+riuso dei dati locali senza un secondo download. Il test locale copre anche
+due voci con lo stesso URL, la risposta HTTP 304 e lo scaricamento completo
+dopo la rimozione dell’import locale.
 
 La baseline è `6eb95f7` su Windows x64, da cui è stato creato il branch
 locale `feature/assisted-gnss`. I test deterministici `navigation_assistance` e

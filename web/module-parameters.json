@@ -641,12 +641,12 @@
             {
               "key": "navigation.start_mode",
               "label": "Receiver start",
-              "hint": "Cold uses radio data. Warm can reuse the local cache offline. Assisted also uses the configured A-GNSS providers.",
+              "hint": "Cold starts from radio data. Warm and Assisted reuse saved navigation data and can refresh RINEX when online. Assisted can also use NTRIP and SNTP.",
               "type": "select",
               "default": "cold",
               "options": [
                 {"value": "cold", "label": "Cold"},
-                {"value": "warm", "label": "Warm (offline)"},
+                {"value": "warm", "label": "Warm"},
                 {"value": "assisted", "label": "Assisted (A-GNSS)"}
               ]
             },
@@ -661,6 +661,7 @@
             },
             {
               "key": "navigation.assistance_latitude_deg",
+              "hint": "WGS84 latitude in decimal degrees, positive north.",
               "label": "Approximate latitude (°)",
               "type": "number",
               "default": 0,
@@ -669,6 +670,7 @@
             },
             {
               "key": "navigation.assistance_longitude_deg",
+              "hint": "WGS84 longitude in decimal degrees, positive east.",
               "label": "Approximate longitude (°)",
               "type": "number",
               "default": 0,
@@ -677,6 +679,7 @@
             },
             {
               "key": "navigation.assistance_height_m",
+              "hint": "Height above the WGS84 ellipsoid at the approximate receiver position.",
               "label": "Approximate ellipsoidal height (m)",
               "type": "number",
               "default": 0,
@@ -694,6 +697,7 @@
             },
             {
               "key": "navigation.assistance_radio_orbit_only",
+              "hint": "Allow the PVT solution to reuse recent broadcast records with measured transmit time, or limit it to records decoded in the current run.",
               "label": "PVT broadcast data",
               "type": "select",
               "default": "false",
@@ -710,6 +714,7 @@
             },
             {
               "key": "navigation.assistance_natural_order",
+              "hint": "Use predicted visibility to schedule likely satellites first, or visit PRNs in their standard order.",
               "label": "Acquisition order",
               "type": "select",
               "default": "false",

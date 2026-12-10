@@ -483,7 +483,7 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
 static const TNgChannelOps bankOps = {
     Process, (1u << NG_FORMAT_CI8) | (1u << NG_FORMAT_CI16) | (1u << NG_FORMAT_SC16_Q11), NULL, 0};
 
-/** Warm and Assisted load local aid; only Assisted starts external providers. */
+/** Warm and Assisted share local navigation and the same provider manager. */
 void NgTrackingBankAssistance(TNgTrackingBank *bank, const char *profileDirectory)
 {
     if (!bank || !bank->ownsPool || !profileDirectory || !*profileDirectory) {
@@ -495,9 +495,7 @@ void NgTrackingBankAssistance(TNgTrackingBank *bank, const char *profileDirector
     if (usePrevious) {
         NgAssistanceSetPosition(&pool->assistance, &pool->config);
         ApplyAcquisitionAssistance(pool, (double)time(NULL));
-    }
-    if (pool->config.startMode == NG_START_ASSISTED) {
-        NgAssistanceStartFeed(&pool->assistance, profileDirectory);
+        NgAssistanceStartFeed(&pool->assistance, profileDirectory, pool->config.startMode);
     }
 }
 

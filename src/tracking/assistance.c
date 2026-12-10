@@ -319,7 +319,7 @@ struct TNgAssistanceFeed {
     char directory[384];  /**< Absolute receiver profile path. */
     char importPath[384]; /**< Normalized import atomically replaced by the providers. */
     char timePath[416];   /**< Provider UTC estimate atomically replaced alongside status. */
-    char configPath[416]; /**< Optional provider configuration; absent profiles stay offline. */
+    TNgStartMode mode;    /**< Provider selection for this receiver run. */
 };
 
 /** Launch the profile provider process without a shell or inherited handles. */
@@ -345,8 +345,8 @@ static void SpawnFeed(TNgAssistanceFeed *feed)
     }
     /* A trailing directory separator must not escape the closing argument quote. */
     const int count =
-        snprintf(command, sizeof(command), "python -I -B \"%s\" --providers --profile \"%s/.\"",
-                 script, feed->directory);
+        snprintf(command, sizeof(command), "python -I -B \"%s\" --providers --profile \"%s/.\"%s",
+                 script, feed->directory, feed->mode == NG_START_WARM ? " --navigation-only" : "");
     STARTUPINFOA startup = {0};
     PROCESS_INFORMATION process = {0};
     startup.cb = sizeof(startup);
@@ -367,6 +367,7 @@ static void SpawnFeed(TNgAssistanceFeed *feed)
                                "--providers",
                                "--profile",
                                feed->directory,
+                               feed->mode == NG_START_WARM ? "--navigation-only" : NULL,
                                NULL};
     pid_t process;
 #if defined(__APPLE__)
@@ -472,8 +473,7 @@ static void FeedWorker(void *context)
     while (!NgAtomicGet(&feed->stop)) {
         const double now = NgMonotonicSeconds();
         if (now >= nextLaunch) {
-            uint64_t configurationBytes;
-            if (!FeedRunning(feed) && NgRegularFile(feed->configPath, &configurationBytes) == 0) {
+            if (feed->mode != NG_START_COLD && !FeedRunning(feed)) {
                 SpawnFeed(feed);
             }
             nextLaunch = now + 15.0;
@@ -498,7 +498,7 @@ static void FeedWorker(void *context)
 }
 
 /** Start the worker before any sample callbacks can access the cache. */
-void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory)
+void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNgStartMode mode)
 {
     TNgAssistanceFeed *feed = calloc(1, sizeof(*feed));
     if (!feed) {
@@ -512,7 +512,7 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory)
     }
     memcpy(feed->importPath, assistance->importPath, sizeof(feed->importPath));
     snprintf(feed->timePath, sizeof(feed->timePath), "%s/assistance-time.txt", directory);
-    snprintf(feed->configPath, sizeof(feed->configPath), "%s/assistance-providers.json", directory);
+    feed->mode = mode;
     NgAtomicSet(&feed->stop, 0);
     if (NgThreadStart(&feed->thread, FeedWorker, feed) != 0) {
         NgMutexDestroy(&feed->mutex);

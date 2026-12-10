@@ -20,9 +20,9 @@ NGene EVO is a portable C11 GNSS receiver foundation with native HackRF, RTL-SDR
 bladeRF RX0, and fixed-profile SiGe inputs; file replay; shared-stream recording;
 browser diagnostics; and modular DSP and channel interfaces.
 
-The web Receiver supports editing and exporting the loaded RX and GNSS profile during
-streaming and after a terminal shutdown. The same browser tab can reconnect to a restarted
-service and apply its draft when RX is idle. Channel diagnostics
+The web Receiver supports editing, exporting and saving the loaded RX and GNSS profile
+while streaming. The active stream keeps its settings until the next start. After a terminal
+shutdown the same browser tab can export its draft, reconnect and save. Channel diagnostics
 show the acquisition seed for the active tracking assignment. The Zoom FFT
 validation covers synthetic and recorded SiGe I/Q on Windows. Live USB and
 native Linux and macOS verification remain open.
@@ -210,8 +210,9 @@ is **partial Classic PVT integration**: per-satellite carrier smoothing and GPS 
 Klobuchar corrections are present; full weighted/adaptive Kalman processing,
 Galileo/EGNOS ionosphere and integrity/outlier qualification remain pending.
 
-Live startup offers [Cold, offline Warm and Assisted (A-GNSS)](STARTUP_ASSISTANCE.md).
-Assisted adds configurable RINEX, NTRIP/RTCM and SNTP providers to local reuse.
+Live startup offers [Cold, Warm and Assisted (A-GNSS)](STARTUP_ASSISTANCE.md).
+Warm and Assisted share local navigation data and automatic RINEX refresh.
+Assisted can also use configured NTRIP/RTCM and SNTP providers.
 The PVT still uses measured channel transmit time. The Windows build and
 loopback tests exercise provider ingestion. RF TTFF and real-time qualification,
 code-phase narrowing, and native Linux and macOS verification remain open.

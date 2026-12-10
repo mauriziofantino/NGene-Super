@@ -604,7 +604,8 @@ if(NGENE_WITH_HACKRF OR NGENE_WITH_RTLSDR OR NGENE_WITH_BLADERF)
 endif()
 install(TARGETS ngene RUNTIME DESTINATION bin)
 install(FILES scripts/import-gnss-navigation.py scripts/gnss_assistance_providers.py
-    scripts/gnss_assistance_ntrip.py scripts/gnss_assistance_rtcm.py DESTINATION bin)
+    scripts/gnss_assistance_ntrip.py scripts/gnss_assistance_rtcm.py
+    scripts/assistance-providers.default.json DESTINATION bin)
 install(FILES config/assistance-providers.example.json DESTINATION share/ngene/config)
 install(FILES third_party/civetweb/LICENSE.md DESTINATION share/ngene/licenses RENAME CivetWeb-LICENSE.md)
 install(FILES third_party/cjson/LICENSE DESTINATION share/ngene/licenses RENAME cJSON-LICENSE)

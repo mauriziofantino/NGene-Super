@@ -135,6 +135,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.locator('#showConfiguration').click();
     await page.locator('[data-settings="navigation"]').click();
     const startMode = page.locator('[name="navigation.start_mode"]');
+    assert.equal(await startMode.locator('option[value="warm"]').textContent(), "Warm");
     await startMode.selectOption('warm');
     const socketCount = await page.evaluate(() => {
       window.testTelemetrySockets.at(-1).close();
@@ -171,16 +172,16 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.locator("#assistanceSettings summary").click();
     const providerEditor = page.locator("#assistanceProviders");
     await page.waitForFunction(() => !document.getElementById("saveAssistanceProviders").disabled);
+    const defaults = JSON.parse(await providerEditor.inputValue());
+    const activeDefaults = defaults.providers.filter(provider => provider.enabled);
+    assert.equal(activeDefaults.length, 1);
+    assert.match(activeDefaults[0].url, /^https:\/\/igs\.bkg\.bund\.de\//);
     const providerConfig = {version:1, providers:[{name:"offline", protocol:"rinex", file:"orbit.rnx", enabled:false}]};
     await providerEditor.fill(JSON.stringify(providerConfig));
     await page.locator("#saveAssistanceProviders").click();
     await page.waitForFunction(() => document.getElementById("assistanceNotice").textContent === "Provider configuration saved.");
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(profile,"assistance-providers.json"),"utf8")),providerConfig);
     assert.equal((await post("navigation/providers",{version:1,providers:[{name:"bad",protocol:"ntrip",password:"inline"}]})).status,400);
-    if (process.argv.includes("--assistance-only")) {
-        console.log("PASS: receiver startup modes, provider persistence and credential validation.");
-        return;
-    }
     const pickerMany = path.join(root,'many captures'); fs.mkdirSync(pickerMany);
     for(let n=0;n<510;n++)fs.writeFileSync(path.join(pickerMany,`capture-${String(n).padStart(3,'0')}.cs8`),Buffer.from([128,127]));
     const listing = await (await post('replay-files/browse',{path:pickerMany})).json();
@@ -194,8 +195,22 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.equal((await post('receiver/start',{revision:cfg.revision},'invalid')).status,403);
     assert.equal((await fetch(`${base}/api/v1/status`,{headers:{Origin:'http://other.example'}})).status,403);
     await moduleCommand('modules/monitoring/3'); await state('running');
-    assert.equal((await post('config',{revision:cfg.revision,ini:cfg.ini})).status,409);
+    await page.locator('[data-settings="navigation"]').click();
+    await startMode.selectOption('warm');
+    const beforeSave = await (await fetch(base + '/api/v1/status')).json();
+    await page.locator('#apply').click();
+    await page.waitForFunction(() => !document.getElementById('configBadge').classList.contains('dirty'));
+    cfg = await (await fetch(base + '/api/v1/config')).json();
+    assert.match(cfg.ini, /^start_mode=warm$/m);
+    assert.match(fs.readFileSync(path.join(profile, 'receiver.ini'), 'utf8'), /^start_mode=warm$/m);
+    const afterSave = await (await fetch(base + '/api/v1/status')).json();
+    assert.equal(afterSave.state, 'running');
+    assert.equal(afterSave.run_id, beforeSave.run_id);
     assert(await page.locator('[name="recording.directory"]').isEnabled());
+    if (process.argv.includes('--assistance-only')) {
+      console.log('PASS: startup modes, provider defaults, and profile save during streaming.');
+      return;
+    }
     await page.locator('#showObservation').click();
     await page.locator('#recordStart').click(); await recording('recording');
     await page.waitForFunction(() => Number(document.getElementById('sessionSamples').textContent.replaceAll(',','')) >= 5000);

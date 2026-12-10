@@ -1743,12 +1743,14 @@ static int AssistanceReply(TNgWebServer *server, struct mg_connection *connectio
         NgMutexUnlock(&server->jsonMutex);
     }
     free(content);
-    if (result == NG_END) {
+    if (result == NG_END && providers) {
+        NgMutexLock(&server->jsonMutex);
+        document = cJSON_ParseWithLength((const char *)ngDefaultAssistanceProvidersJson,
+                                         ngDefaultAssistanceProvidersJsonLength);
+        NgMutexUnlock(&server->jsonMutex);
+    } else if (result == NG_END) {
         document = cJSON_CreateObject();
         if (document) {
-            if (providers) {
-                cJSON_AddNumberToObject(document, "version", 1);
-            }
             cJSON_AddArrayToObject(document, "providers");
         }
     }

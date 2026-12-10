@@ -93,6 +93,19 @@ class RINEX(BaseHTTPRequestHandler):
         self.wfile.write(response)
 
 
+class ConditionalRINEX(RINEX):
+    requests = []
+
+    def do_GET(self):
+        validator = self.headers.get("If-None-Match")
+        self.requests.append(validator)
+        if validator == '"fixture"':
+            self.send_response(304)
+            self.end_headers()
+        else:
+            super().do_GET()
+
+
 class RecoveringRINEX(RINEX):
     ready = Event()
 
@@ -226,6 +239,51 @@ class AssistanceProviders(unittest.TestCase):
             self.assertEqual((profile / "navigation-import.txt").read_bytes(), imported)
             restored = json.loads((profile / providers.STATUS_FILE).read_text(encoding="ascii"))
             self.assertEqual(restored["orbit_sources"], status["orbit_sources"])
+
+    def test_default_provider_and_shared_navigation_download(self):
+        with tempfile.TemporaryDirectory() as work:
+            profile = Path(work)
+            defaults = providers.configuration(profile)
+            default, = defaults.values()
+            self.assertEqual(default["protocol"], "rinex")
+            self.assertTrue(default["url"].startswith("https://igs.bkg.bund.de/"))
+            self.assertEqual(defaults, providers.configuration(profile, navigation_only=True))
+
+            ConditionalRINEX.requests.clear()
+            port = self.server(ThreadingHTTPServer, ConditionalRINEX)
+            url = f"http://127.0.0.1:{port}/orbit.rnx.gz"
+            config = {"version": 1, "providers": [
+                {"name": "navigation", "protocol": "rinex", "url": url, "priority": 110},
+                {"name": "assisted alias", "protocol": "rinex", "url": url, "priority": 100},
+                {"name": "time", "protocol": "sntp", "host": "127.0.0.1", "port": 123},
+            ]}
+            (profile / providers.CONFIG_FILE).write_text(json.dumps(config), encoding="ascii")
+            self.assertEqual(set(providers.configuration(profile)), {"navigation", "time"})
+            self.assertEqual(set(providers.configuration(profile, navigation_only=True)), {"navigation"})
+            providers.serve(profile, IMPORTER, once=True, navigation_only=True)
+            self.assertEqual(ConditionalRINEX.requests, [None])
+
+            # A new manager in Assisted shares Warm's persistent download and ephemerides.
+            config["providers"].pop()
+            (profile / providers.CONFIG_FILE).write_text(json.dumps(config), encoding="ascii")
+            providers.serve(profile, IMPORTER, once=True)
+            self.assertEqual(ConditionalRINEX.requests, [None])
+            status = json.loads((profile / providers.STATUS_FILE).read_text(encoding="ascii"))
+            self.assertTrue(status["providers"][0]["cache_reused"])
+            self.assertEqual(status["valid_orbits"]["GPS"], 1)
+
+            path = profile / providers.HTTP_CACHE_FILE
+            validators = json.loads(path.read_text(encoding="ascii"))
+            for entry in validators.values():
+                entry["checked"] -= 3600
+            path.write_text(json.dumps(validators), encoding="ascii")
+            providers.serve(profile, IMPORTER, once=True)
+            self.assertEqual(ConditionalRINEX.requests, [None, '"fixture"'])
+
+            # Validators cannot stand in for ephemerides if the local import disappears.
+            (profile / "navigation-import.txt").unlink()
+            providers.serve(profile, IMPORTER, once=True)
+            self.assertEqual(ConditionalRINEX.requests, [None, '"fixture"', None])
 
     def test_running_manager_recovers_after_provider_reconnects(self):
         RecoveringRINEX.ready.clear()

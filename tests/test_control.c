@@ -152,10 +152,22 @@ int main(void)
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);
     WaitState(c, NG_RUNNING, NG_REC_OFF, &s);
     CHECK(NgControlClearNavigation(c, revision, &error) == NG_ERROR);
-    CHECK(NgControlConfigure(c, &cfg, revision, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_RECORD_START, revision, &id, &error) == NG_OK);
     WaitState(c, NG_RUNNING, NG_REC_ACTIVE, &s);
+    /* Save a future receiver profile while capture keeps using its run configuration. */
+    saved = cfg;
+    saved.tracking.startMode = NG_START_ASSISTED;
+    saved.analysis.histogramEnabled = !cfg.analysis.histogramEnabled;
+    CHECK(NgControlConfigure(c, &saved, revision, &error) == NG_OK);
+    CHECK(NgControlConfigure(c, &cfg, revision, &error) == NG_ERROR);
+    NgControlConfig(c, &saved, &revision);
+    CHECK(saved.tracking.startMode == NG_START_ASSISTED);
+    CHECK(NgConfigLoad(path, &saved, &error) == NG_OK);
+    CHECK(saved.tracking.startMode == NG_START_ASSISTED);
+    NgControlSnapshot(c, &s);
+    CHECK(s.state == NG_RUNNING && s.recordingState == NG_REC_ACTIVE);
+    CHECK(s.analysis.config.histogramEnabled == cfg.analysis.histogramEnabled);
     for (k = 0; k < 300; ++k) {
         NgControlSnapshot(c, &s);
         if (s.recording.samples >= 3000) {

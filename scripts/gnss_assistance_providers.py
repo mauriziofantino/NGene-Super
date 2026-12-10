@@ -23,6 +23,7 @@ import gnss_assistance_ntrip as ntrip
 MAX_PROVIDERS = 8
 CONFIG_FILE = "assistance-providers.json"
 STATUS_FILE = "assistance-status.json"
+HTTP_CACHE_FILE = "assistance-http-cache.json"
 TIME_FILE = "assistance-time.txt"
 GPS_EPOCH = datetime(1980, 1, 6, tzinfo=timezone.utc)
 NTP_UNIX_DELTA = 2208988800
@@ -32,10 +33,10 @@ class ProviderError(Exception):
     """Diagnostic without credentials or untrusted response text."""
 
 
-def bounded_json(path):
+def bounded_json(path, limit=65536):
     with path.open("rb") as stream:
-        raw = stream.read(65537)
-    if len(raw) > 65536:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError("provider configuration exceeds its size limit")
     return json.loads(raw)
 
@@ -76,11 +77,11 @@ def flag(item, key, default=False):
     return value
 
 
-def configuration(profile):
+def configuration(profile, navigation_only=False):
     try:
         config = bounded_json(profile / CONFIG_FILE)
     except FileNotFoundError:
-        return {}
+        config = bounded_json(Path(__file__).with_name("assistance-providers.default.json"))
     if not isinstance(config, dict) or type(config.get("version")) is not int or config["version"] != 1:
         raise ValueError("unsupported provider configuration version")
     gps_utc = number(config, "gps_utc_seconds", 18, 14, 60)
@@ -104,6 +105,8 @@ def configuration(profile):
         protocol = text(provider, "protocol", maximum=16)
         if protocol not in ("rinex", "ntrip", "sntp"):
             raise ValueError("unsupported provider protocol")
+        if navigation_only and protocol != "rinex":
+            continue
         provider["priority"] = number(provider, "priority", 100, 0, 100000)
         provider["timeout_seconds"] = number(provider, "timeout_seconds", 8, 0.1, 60)
         provider["interval_seconds"] = number(provider, "interval_seconds",
@@ -137,7 +140,15 @@ def configuration(profile):
                 raise ValueError("required_messages must contain RTCM message numbers")
             provider["required_messages"] = required
         providers[name] = provider
-    return providers
+    selected, sources = {}, set()
+    for name, provider in sorted(providers.items(), key=lambda entry: -entry[1]["priority"]):
+        if provider["protocol"] == "rinex":
+            source = rinex_key(provider)
+            if source in sources:
+                continue
+            sources.add(source)
+        selected[name] = provider
+    return selected
 
 
 def profile_file(profile, filename):
@@ -211,6 +222,43 @@ def download(response, maximum, timeout):
     raise ProviderError("download exceeded its size or time limit")
 
 
+def rinex_key(provider):
+    """Identify a RINEX source independently of its display name and purpose."""
+    fields = ("url", "file", "auth", "username", "credential_env", "ca_file",
+              "allow_cleartext_auth", "constellation", "product", "format", "gps_utc_seconds")
+    defaults = {"auth": "none", "constellation": "M", "format": "rnx",
+                "allow_cleartext_auth": False}
+    identity = tuple(provider.get(field, defaults.get(field, "")) for field in fields)
+    return sha256(json.dumps(identity, ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def read_http_cache(profile):
+    try:
+        cache = bounded_json(profile / HTTP_CACHE_FILE, 131072)
+        if isinstance(cache, dict):
+            return {key: entry for key, entry in cache.items()
+                    if re.fullmatch(r"[a-f0-9]{64}", key) and isinstance(entry, dict)}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def cached_rinex_available(profile, importer, state, endpoint, instant):
+    if state.get("endpoint") != endpoint:
+        return False
+    expiry = state.get("expires")
+    hashes = state.get("orbits")
+    if (type(expiry) not in (int, float) or not instant.timestamp() < expiry or
+            not isinstance(hashes, list) or not 1 <= len(hashes) <= 256):
+        return False
+    try:
+        received = importer.read_import(profile / "navigation-import.txt")
+    except (OSError, ValueError):
+        return False
+    fresh = importer.merge_import([], received, instant)
+    return any(record_digest(identity(line)) in hashes for line in fresh if line.startswith("E "))
+
+
 def rinex(profile, provider, instant, importer, state):
     if text(provider, "file"):
         body = importer.contents(profile_file(profile, provider["file"]))
@@ -219,30 +267,47 @@ def rinex(profile, provider, instant, importer, state):
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
         raise ProviderError("RINEX URL must be HTTP(S) without embedded credentials")
+    endpoint = sha256(url.encode()).hexdigest()
+    cached = cached_rinex_available(profile, importer, state, endpoint, instant)
+    wall = time.time()
+    checked = state.get("checked")
+    if cached and type(checked) in (int, float) and 0 <= wall - checked < provider["interval_seconds"]:
+        remaining = min(provider["interval_seconds"] - (wall - checked),
+                        state["expires"] - instant.timestamp())
+        return [], {"unchanged": True, "cache_reused": True,
+                    "last_success_unix_s": checked, "refresh_after_seconds": max(0.1, remaining)}
+
     request = Request(url, headers={"Accept-Encoding": "identity", "User-Agent": "NGene-EVO"})
     auth = authorization(provider, parsed.scheme == "https")
     if auth:
         request.add_unredirected_header("Authorization", auth)
-    if state.get("url") == url and state.get("cached_until", 0) > instant.timestamp():
-        if state.get("etag"):
-            request.add_header("If-None-Match", state["etag"])
-        if state.get("modified"):
-            request.add_header("If-Modified-Since", state["modified"])
+    if cached:
+        for field, header in (("etag", "If-None-Match"), ("modified", "If-Modified-Since")):
+            value = state.get(field)
+            if isinstance(value, str) and re.fullmatch(r"[\x20-\x7e]{1,512}", value):
+                request.add_header(header, value)
     timeout = provider["timeout_seconds"]
     opener = build_opener(SafeRedirect(), HTTPSHandler(context=tls_context(profile, provider)))
     try:
         with opener.open(request, timeout=timeout) as response:
             data = download(response, importer.MAX_INPUT, timeout)
-            state.update(url=url, etag=response.headers.get("ETag"),
-                         modified=response.headers.get("Last-Modified"))
+            etag = response.headers.get("ETag", "")[:512]
+            modified = response.headers.get("Last-Modified", "")[:512]
     except HTTPError as error:
-        if error.code == 304:
-            return [], {"unchanged": True}
+        if error.code == 304 and cached:
+            state["checked"] = wall
+            remaining = state["expires"] - instant.timestamp()
+            return [], {"unchanged": True, "refresh_after_seconds": max(0.1, remaining)}
         raise ProviderError(f"HTTP {error.code}") from error
     body = importer.decode_contents(data)
     lines = list(importer.convert(body, instant, provider["gps_utc_seconds"]))
-    expirations = [float(line.split()[3]) + provider["max_age_seconds"] for line in lines]
-    state["cached_until"] = min(expirations, default=0)
+    expirations = [float(line.split()[3]) + provider["max_age_seconds"]
+                   for line in lines if line.startswith("E ")]
+    if expirations:
+        state.clear()
+        state.update(endpoint=endpoint, etag=etag, modified=modified, checked=wall,
+                     expires=max(expirations), orbits=[record_digest(identity(line))
+                                                      for line in lines if line.startswith("E ")])
     return lines, {}
 
 
@@ -374,7 +439,10 @@ def publish(profile, importer, available, statuses, provenance, config_error, cl
     """Keep the freshest coherent orbit/clock and preserve source identity for equal tuples."""
     instant = datetime.now(timezone.utc) + timedelta(seconds=clock[1] if clock else 0)
     destination = profile / "navigation-import.txt"
-    previous = importer.read_import(destination)
+    try:
+        previous = importer.read_import(destination)
+    except ValueError:
+        previous = []
     incoming, candidates = [], {}
     for provider, lines in sorted(available.values(), key=lambda entry: (-entry[0]["priority"],
                                                                          entry[0]["name"])):
@@ -439,10 +507,12 @@ def select_clock(statuses, configurations):
     return min(candidates, key=lambda clock: (clock[2], -clock[0]), default=None)
 
 
-def serve(profile, importer, once=False):
+def serve(profile, importer, once=False, navigation_only=False):
     """Run one bounded future per provider with backoff and atomic cache updates."""
     statuses, configurations, futures, results, schedules = {}, {}, {}, {}, {}
     provenance = restore_provenance(profile, importer)
+    http_cache = read_http_cache(profile)
+    cache_dirty = False
     next_config = next_publish = 0.0
     config_error = None
     with ThreadPoolExecutor(max_workers=MAX_PROVIDERS) as executor:
@@ -451,7 +521,7 @@ def serve(profile, importer, once=False):
             changed = False
             if now >= next_config:
                 try:
-                    configurations = configuration(profile)
+                    configurations = configuration(profile, navigation_only)
                     config_error = None
                 except (OSError, ValueError, UnicodeError) as error:
                     configurations = {}
@@ -481,8 +551,14 @@ def serve(profile, importer, once=False):
                             status[key] = statuses[name][key]
                 else:
                     schedule["failures"] = 0
-                    delay = submitted["interval_seconds"]
-                    status["last_success_unix_s"] = completed
+                    delay = min(submitted["interval_seconds"],
+                                status.pop("refresh_after_seconds", submitted["interval_seconds"]))
+                    status.setdefault("last_success_unix_s", completed)
+                    if submitted["protocol"] == "rinex" and schedule["cache"]:
+                        key = rinex_key(submitted)
+                        if http_cache.get(key) != schedule["cache"]:
+                            http_cache[key] = dict(schedule["cache"])
+                            cache_dirty = True
                     if lines:
                         results[name] = (submitted, lines)
                 schedule["due"] = now + delay
@@ -496,8 +572,10 @@ def serve(profile, importer, once=False):
                     continue
                 schedule = schedules.get(name)
                 if not schedule or schedule["configuration"] != provider:
+                    cache = (dict(http_cache.get(rinex_key(provider), {}))
+                             if provider["protocol"] == "rinex" else {})
                     schedule = {"due": 0, "configuration": provider, "failures": 0,
-                                "cache": {}, "attempted": False}
+                                "cache": cache, "attempted": False}
                     schedules[name] = schedule
                     statuses[name] = {"name": name, "protocol": provider["protocol"], "state": "waiting"}
                     results.pop(name, None)
@@ -510,6 +588,12 @@ def serve(profile, importer, once=False):
             if changed or now >= next_publish or (once and not futures):
                 try:
                     provenance = publish(profile, importer, results, statuses, provenance, config_error, clock)
+                    if cache_dirty:
+                        active_keys = {rinex_key(provider) for provider in configurations.values()
+                                       if provider["protocol"] == "rinex"}
+                        http_cache = {key: value for key, value in http_cache.items() if key in active_keys}
+                        atomic_text(profile, HTTP_CACHE_FILE, json.dumps(http_cache, ensure_ascii=True) + "\n")
+                        cache_dirty = False
                 except (OSError, UnicodeError, ValueError):
                     # An interrupted external import or temporary sharing lock can be retried.
                     if once:

@@ -246,6 +246,12 @@ def uncompress(data):
     """Expand the public BKG Unix-compress product with gzip or 7-Zip."""
     gzip_executable = shutil.which("gzip")
     seven_zip = shutil.which("7z")
+    if os.name == "nt" and not gzip_executable:
+        git = shutil.which("git")
+        if git:
+            candidate = Path(git).resolve().parent.parent / "usr/bin/gzip.exe"
+            if candidate.is_file():
+                gzip_executable = str(candidate)
     if os.name == "nt" and not seven_zip:
         candidate = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "7-Zip/7z.exe"
         if candidate.is_file():
@@ -347,17 +353,19 @@ def main():
     source.add_argument("--bkg-day", type=date.fromisoformat, help="DLR daily archive date YYYY-MM-DD")
     source.add_argument("--providers", action="store_true", help="run the live A-GNSS provider manager")
     parser.add_argument("--once", action="store_true", help="run one cycle with --providers")
+    parser.add_argument("--navigation-only", action="store_true", help="use only RINEX providers")
     parser.add_argument("--at", type=datetime.fromisoformat, help="UTC time of use; default now")
     parser.add_argument("--gps-utc", type=int, default=18, help="GPST minus UTC at the import epoch")
     args = parser.parse_args()
-    if args.once and not args.providers:
-        parser.error("--once requires --providers")
+    if (args.once or args.navigation_only) and not args.providers:
+        parser.error("--once and --navigation-only require --providers")
     if args.providers:
         # The C launcher selects isolated Python mode. Load only sibling EVO modules.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import gnss_assistance_providers
         args.profile.mkdir(exist_ok=True)
-        gnss_assistance_providers.serve(args.profile, sys.modules[__name__], args.once)
+        gnss_assistance_providers.serve(args.profile, sys.modules[__name__], args.once,
+                                        args.navigation_only)
         return
     as_of = args.at or datetime.now(timezone.utc)
     if as_of.tzinfo is None or not 14 <= args.gps_utc <= 60:

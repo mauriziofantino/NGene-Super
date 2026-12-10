@@ -1415,9 +1415,9 @@ int NgControlClearNavigation(TNgControl *control, uint64_t expectedRevision, TNg
         return NgFail(error,
                       "Stop receiver before clearing navigation data; reload if revision changed");
     }
-    const char *files[] = {"navigation-cache.txt", "navigation-import.txt",
-                           "assistance-status.json", "assistance-time.txt",
-                           "navigation-cache.txt.tmp"};
+    const char *files[] = {"navigation-cache.txt",       "navigation-import.txt",
+                           "assistance-status.json",     "assistance-time.txt",
+                           "assistance-http-cache.json", "navigation-cache.txt.tmp"};
     const char *failed = NULL;
     for (size_t fileIndex = 0; fileIndex < sizeof(files) / sizeof(files[0]); ++fileIndex) {
         if (NgDirectoryRemoveFile(control->profileDirectory, files[fileIndex]) < 0 && !failed) {
@@ -1505,12 +1505,12 @@ void NgControlAnalysisSettings(TNgControl *control, TNgAnalysisConfig *config, u
 }
 
 /**
- * @brief Validate and atomically persist a new stopped receiver profile.
+ * @brief Validate and atomically persist the profile for the next receiver run.
  *
  * @details
- * Requires receiver stopped/error with no conflicting command and matching expectedRevision.
- * Prepares capture directory, writes a temporary INI and atomically replaces the profile before
- * publishing config. May perform filesystem I/O.
+ * Accepts a stable running, stopped or failed receiver at the expected revision. Prepares the
+ * capture directory and atomically replaces the persistent INI. An active run keeps its own
+ * frontend, recording directory and analysis settings.
  *
  * Parameter control: Live controller.
  * Parameter config: Complete settings to copy and persist.
@@ -1531,12 +1531,14 @@ int NgControlConfigure(TNgControl *control, const TNgConfig *config, uint64_t ex
         return NG_ERROR;
     }
     NgMutexLock(&control->mutex);
-    if (control->busy != 0 ||
-        (control->status.state != NG_STOPPED && control->status.state != NG_FAILED) ||
-        expectedRevision != control->status.revision) {
+    if (expectedRevision != control->status.revision) {
         NgMutexUnlock(&control->mutex);
-        return NgFail(error,
-                      "Stop receiver before applying configuration; reload if revision changed");
+        return NgFail(error, "Receiver profile changed; reload before saving");
+    }
+    if (control->busy != 0 || control->status.state == NG_STARTING ||
+        control->status.state == NG_STOPPING) {
+        NgMutexUnlock(&control->mutex);
+        return NgFail(error, "Wait for the current receiver command before saving");
     }
     if (NgDirectoryPrepare(
             config->recordingDirectory[0] ? config->recordingDirectory : control->profileDirectory,
@@ -1564,10 +1566,12 @@ int NgControlConfigure(TNgControl *control, const TNgConfig *config, uint64_t ex
     }
     if (result == NG_OK) {
         control->config = normalized;
-        memset(&control->status.analysis, 0, sizeof(control->status.analysis));
-        control->status.analysis.config = normalized.analysis;
-        snprintf(control->status.outputDirectory, sizeof(control->status.outputDirectory), "%s",
-                 normalized.recordingDirectory);
+        if (control->status.state != NG_RUNNING) {
+            memset(&control->status.analysis, 0, sizeof(control->status.analysis));
+            control->status.analysis.config = normalized.analysis;
+            snprintf(control->status.outputDirectory, sizeof(control->status.outputDirectory), "%s",
+                     normalized.recordingDirectory);
+        }
         ++control->status.revision;
         snprintf(control->status.message, sizeof(control->status.message),
                  "Configuration saved; applies on next Start");
@@ -1583,8 +1587,7 @@ int NgControlConfigure(TNgControl *control, const TNgConfig *config, uint64_t ex
  *
  * @details
  * Uses expectedRevision checking and rejects start/stop transitions. Copies settings into
- * controller/worker and invalidates older analysis results. Persist the full profile
- * separately while stopped.
+ * controller/worker and invalidates older analysis results. Persist the full profile separately.
  *
  * Parameter control: Live controller.
  * Parameter config: New diagnostic settings.

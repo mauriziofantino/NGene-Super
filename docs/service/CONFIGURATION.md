@@ -80,7 +80,9 @@ queue_blocks=128
 segment_samples=16000000
 ```
 
-All profile parameters can be edited while stopped. `recording.enabled` requests automatic
+The profile can be edited and saved during stable streaming. **Save for next start**
+persists the draft without changing the active input, decoder, analysis or recording session.
+`recording.enabled` requests automatic
 recording on the next Start; recording buttons act on the current run without rewriting
 that parameter. Plot refresh rate and pause are browser runtime choices and do not change
 the sample stream.
@@ -96,8 +98,8 @@ it has been examined/removed. Atomic replacement is not a power-loss durability 
 the common signed stream after transport conversion; the redundant UI selector is removed.
 The `[analysis]` section
 and its limits are described in [ANALYSIS.md](ANALYSIS.md). These settings can be applied at
-runtime through the dedicated API; **Apply & save** persists the complete profile only while
-stopped. Earlier versions provided an independent replay controller alongside the primary
+runtime through the dedicated API. A full profile save schedules its settings for the next start.
+Earlier versions provided an independent replay controller alongside the primary
 controller; this has been removed from the current service. The default replay profile is
 `config/replay.ini`; see [replay contracts](REPLAY.md).
 

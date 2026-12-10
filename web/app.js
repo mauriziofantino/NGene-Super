@@ -282,6 +282,10 @@ function clearProfileErrors() {
   profileErrors.clear(); profileTouched.clear(); profileValidationRequested = false; profileRequestNotice = null;
 }
 function connected() { return !quitting && socket?.readyState === WebSocket.OPEN; }
+function canSaveProfile() {
+  return connected() && ['stopped', 'running', 'error'].includes(status?.state) &&
+    !httpBusy && !pendingCommand && !calibrationBusy && !profileConflict;
+}
 function receiverDraftDirty() {
   return [...(moduleForm?.definitions.keys() || [])].some(key => values[key] !== savedValues[key]);
 }
@@ -605,8 +609,9 @@ function controls() {
   $('cancelCalibration').classList.toggle('hidden', !calibrationBusy);
   $('cancelCalibration').disabled = !connected() || !calibrationBusy || calibrationStopRequested;
   $('cancelCalibration').textContent = calibrationStopRequested ? 'Stopping…' : 'Stop calibration';
-  $('apply').hidden = quitting || !token || !status || ['running', 'starting', 'stopping'].includes(status.state);
-  $('apply').disabled = !canEdit || Boolean(pendingCommand) || calibrationBusy || profileConflict;
+  $('apply').hidden = quitting || !token || !status;
+  $('apply').disabled = !canEdit || !canSaveProfile();
+  $('apply').textContent = running ? 'Save for next start' : 'Apply & save on receiver';
   $('applyAndStart').disabled = !ready;
   updateSourceFields();
   moduleForm?.update($('configForm'), values, canEdit);
@@ -614,7 +619,7 @@ function controls() {
   const lockReason = profileConflict
     ? 'The receiver profile changed. Save your draft as INI, then reload to review the current profile.'
     : quitting ? 'Edit and save an INI here. Restart NGene and select Reconnect to save on the receiver.'
-    : status?.state === 'running' ? 'Save an INI anytime. Stop streaming to apply the draft on the receiver.'
+    : status?.state === 'running' ? 'Save the profile now. The active stream uses its current settings until the next start.'
     : '';
   if (lock.textContent !== lockReason) lock.textContent = lockReason;
   lock.hidden = !lockReason;
@@ -740,12 +745,12 @@ async function readConfig(force = false) {
   }
 }
 async function applyConfig(validateOnly = false) {
-  if (httpBusy || quitting || (!validateOnly && profileConflict) || !validateProfileFields()) return;
+  if (httpBusy || quitting || (!validateOnly && !canSaveProfile()) || !validateProfileFields()) return;
   httpBusy = true; controls();
   try {
     const result = await api(validateOnly ? 'config/validate' : 'config', {revision, ini: toIni(values)});
     if (!validateOnly) {
-      resetAnalysis();
+      if (status?.state !== 'running') resetAnalysis();
       revision = result.revision;
       analysisConfigRevision = revision;
       analysisConfig = null;
@@ -787,6 +792,7 @@ async function refreshAssistanceStatus() {
       for (const provider of result.providers || []) {
         const details = [provider.protocol, provider.state];
         if (provider.mountpoint) details.push(provider.mountpoint);
+        if (provider.cache_reused) details.push("reused cached download");
         if (provider.error) details.push(provider.error);
         if (Number.isFinite(provider.latency_ms)) details.push(Math.round(provider.latency_ms) + ' ms');
         if (provider.last_success_unix_s) details.push(new Date(provider.last_success_unix_s * 1000).toLocaleTimeString());

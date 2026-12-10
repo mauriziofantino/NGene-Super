@@ -370,7 +370,7 @@ histogram_update_hz=12
     });
     const originalChannels = await channels.inputValue();
     await channels.fill(String(Number(originalChannels) + 1));
-    assert(await page.locator('#apply').isHidden());
+    assert(await page.locator('#apply').isEnabled());
     assert(await page.locator('#exportIni').isEnabled());
     assert(await page.locator('#start').isDisabled());
     assert.match((await get('config')).ini, new RegExp('channels=' + originalChannels + '\\b'));
@@ -389,8 +389,12 @@ histogram_update_hz=12
     const exported = await downloadReady;
     assert(fs.readFileSync(await exported.path(), 'utf8').includes('start_mode=' + draftMode));
     assert((await get('config')).ini.includes('start_mode=' + originalMode));
+    await page.locator('#apply').click();
+    await until(async () => (await get('config')).ini.includes('start_mode=' + draftMode), 'save active receiver profile');
     assert.equal((await status()).run_id, both.run_id);
     await startMode.selectOption(originalMode);
+    await page.locator('#apply').click();
+    await until(async () => (await get('config')).ini.includes('start_mode=' + originalMode), 'restore saved receiver mode');
     if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'receiver-configuration-running.png'), fullPage:true});
     await measure('GNSS and monitoring');
     await lifecycle('recording/start');

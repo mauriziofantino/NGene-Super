@@ -53,7 +53,7 @@ static int FeedSnapshot(void)
     CHECK(NgAssistanceSave(&writer) == 0);
     NgAssistanceOpen(&reader, directory, 0);
     CHECK(!NgAssistanceBroadcast(&reader, NG_CONSTELLATION_GPS, 7, NG_GPS_L1_CA, now));
-    NgAssistanceStartFeed(&reader, directory);
+    NgAssistanceStartFeed(&reader, directory, NG_START_COLD);
     int imported = 0;
     for (unsigned attempt = 0; attempt < 400 && !imported; ++attempt) {
         imported = NgAssistancePollFeed(&reader);

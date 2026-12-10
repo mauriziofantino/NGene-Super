@@ -136,8 +136,7 @@ int NgControlCreate(const TNgConfig *config, const char *outputDirectory, TNgCon
  *
  * @details
  * Uses revision checking and rejects start/stop transitions. Copies settings into
- * controller/worker and invalidates older analysis results. Persist the full profile
- * separately while stopped.
+ * controller/worker and invalidates older analysis results. Persist the full profile separately.
  *
  * @param control Live controller.
  * @param config New diagnostic settings.
@@ -255,12 +254,11 @@ void NgControlConfig(TNgControl *control, TNgConfig *config, uint64_t *revision)
 /** @brief Copy the runtime analysis settings and profile revision under lock. */
 void NgControlAnalysisSettings(TNgControl *control, TNgAnalysisConfig *config, uint64_t *revision);
 /**
- * @brief Validate and atomically persist a new stopped receiver profile.
+ * @brief Validate and atomically persist the profile for the next receiver run.
  *
  * @details
- * Requires receiver stopped/error with no conflicting command and matching revision. Prepares
- * capture directory, writes a temporary INI and atomically replaces the profile before
- * publishing config. May perform filesystem I/O.
+ * Accepted during stable streaming with no conflicting command and a matching revision.
+ * A running receiver keeps its active settings. May perform filesystem I/O.
  *
  * @param control Live controller.
  * @param config Complete settings to copy and persist.
