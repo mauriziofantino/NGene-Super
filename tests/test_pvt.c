@@ -1,6 +1,7 @@
 /** @file test_pvt.c @brief Broadcast analytic derivatives and common-epoch LS regression. */
 #include "ngene/pvt.h"
 #include "navigation/ionosphere.h"
+#include "tracking/assistance.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -193,6 +194,28 @@ static void Fixture(unsigned mask, int rollover)
         }
         NgPvtCompute(channels, 7, 2400000, 2400000, &corrected);
         CHECK(corrected.available && fabs(corrected.clockGps - solution.clockGps) > 0.1);
+        if (mask == 1) {
+            static TNgTrackingSnapshot aided[64];
+            TNgAssistance assistance = {0};
+            strcpy(assistance.path, "in-memory-test");
+            const double now = 1760000000;
+            NgAssistanceUpdate(&assistance, channels, &corrected, now);
+            memcpy(aided, channels, sizeof(aided));
+            for (unsigned slotIndex = 0; slotIndex < 10; ++slotIndex) {
+                memset(&aided[slotIndex].navigation.broadcast, 0,
+                       sizeof(aided[slotIndex].navigation.broadcast));
+            }
+            TNgPvtSnapshot early;
+            NgPvtCompute(aided, 7, 2400000, 2400000, &early);
+            CHECK(!early.available);
+            CHECK(NgAssistanceApplyBroadcast(&assistance, aided, 7, now));
+            NgAssistanceApplyIono(&assistance, aided, now);
+            NgPvtCompute(aided, 7, 2400000, 2400000, &early);
+            CHECK(early.available && early.satellites == corrected.satellites);
+            CHECK(early.ionosphereCorrected[0] == corrected.ionosphereCorrected[0]);
+            CHECK(early.ionosphereCorrected[0] > 0);
+            CHECK(memcmp(early.ecef, corrected.ecef, sizeof(early.ecef)) == 0);
+        }
         for (k = 0; k < 10; ++k) {
             channels[k].navigation.broadcast.ionoReceived = 0;
         }

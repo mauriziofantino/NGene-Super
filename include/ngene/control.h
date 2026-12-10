@@ -267,6 +267,10 @@ void NgControlConfig(TNgControl *control, TNgConfig *config, uint64_t *revision)
  */
 int NgControlConfigure(TNgControl *control, const TNgConfig *config, uint64_t expectedRevision,
                        TNgError *error);
+
+/** Clear the profile-local startup navigation files while the receiver is stopped. */
+int NgControlClearNavigation(TNgControl *control, uint64_t expectedRevision, TNgError *error);
+
 /**
  * @brief Delete one confirmed closed capture file in the selected receiver directory.
  *

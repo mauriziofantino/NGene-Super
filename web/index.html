@@ -110,6 +110,10 @@
 <div id="gnssSettings" class="hidden"></div>
 <form id="configForm"><div id="fields"></div></form>
 
+<section id="navigationDataSettings" class="hidden" aria-label="Startup navigation data">
+  <button id="clearNavigationData" type="button" class="danger" disabled>Clean data</button>
+  <p id="navigationDataNotice" class="muted" role="status">Clear saved position, ephemerides, clock and ionosphere data for this receiver profile while RX is stopped.</p>
+</section>
 <section id="profileSettings" class="hidden" aria-label="Profile tools"><p class="muted">Import, export or inspect the complete INI profile. Changes are validated before saving on the receiver.</p><div class="profile-tools"><button id="validate">Validate</button></div>
 <details class="advanced"><summary>Advanced INI editor</summary><textarea id="iniEditor" spellcheck="false" aria-label="Configuration INI"></textarea><button id="useIni">Use edited INI</button><p class="muted">All changes still require validation and Apply &amp; save.</p></details>
 </section>

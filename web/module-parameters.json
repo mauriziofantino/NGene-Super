@@ -641,7 +641,7 @@
             {
               "key": "navigation.start_mode",
               "label": "Receiver start",
-              "hint": "Select how the receiver uses startup assistance.",
+              "hint": "Cold starts from radio data. Warm uses recent assistance and live transmit times. Hot can transfer live time between satellites when last-fix uncertainty is configured.",
               "type": "select",
               "default": "cold",
               "options": [
@@ -666,7 +666,7 @@
               "default": 0,
               "min": 0,
               "max": 10000,
-              "hint": "Include possible receiver displacement. Zero requires each satellite's own live time."
+              "hint": "Hot start only. Include possible receiver displacement. Zero requires each satellite's own live time."
             },
             {
               "key": "navigation.gps_pvt_signal",
@@ -737,7 +737,7 @@
         {
           "title": "GPS acquisition",
           "topic": "acquisition",
-          "note": "GPS L1 C/A: coarse ±5 kHz / 667 Hz, eight 1-ms periods, Doppler refinement 10 Hz, native-sample code refinement, confirmation 3 of 4. Tracking has separate operational settings.",
+          "note": "GPS L1 C/A: coarse Â±5 kHz / 667 Hz, eight 1-ms periods, Doppler refinement 10 Hz, native-sample code refinement, confirmation 3 of 4. Tracking has separate operational settings.",
           "fields": [
             {
               "key": "acquisition.first_prn",
@@ -811,7 +811,7 @@
                   "label": "SIMD sign XOR"
                 }
               ],
-              "hint": "XOR reverses the sign for ±1 code chips and preserves ADC amplitudes."
+              "hint": "XOR reverses the sign for Â±1 code chips and preserves ADC amplitudes."
             },
             {
               "key": "dsp.gps_fft",
@@ -945,7 +945,7 @@
                   "label": "SIMD sign XOR"
                 }
               ],
-              "hint": "XOR reverses the sign for ±1 code chips and preserves ADC amplitudes."
+              "hint": "XOR reverses the sign for Â±1 code chips and preserves ADC amplitudes."
             },
             {
               "key": "dsp.galileo_fft",
@@ -1053,7 +1053,7 @@
                   "label": "SIMD sign XOR"
                 }
               ],
-              "hint": "XOR reverses the sign for ±1 code chips and preserves ADC amplitudes."
+              "hint": "XOR reverses the sign for Â±1 code chips and preserves ADC amplitudes."
             }
           ]
         }
@@ -1179,7 +1179,7 @@
             "label": "Doppler search half-width",
             "value": "5000",
             "unit": "Hz",
-            "hint": "Search from −this value to +this value around the expected signal.",
+            "hint": "Search from âˆ’this value to +this value around the expected signal.",
             "options": null
           },
           {
@@ -1241,7 +1241,7 @@
             "label": "Doppler search half-width",
             "value": "4000",
             "unit": "Hz",
-            "hint": "Search from −this value to +this value around the expected signal.",
+            "hint": "Search from âˆ’this value to +this value around the expected signal.",
             "options": null
           },
           {

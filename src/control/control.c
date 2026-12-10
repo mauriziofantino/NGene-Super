@@ -1377,6 +1377,53 @@ void NgControlConfig(TNgControl *control, TNgConfig *config, uint64_t *revision)
     NgMutexUnlock(&control->mutex);
 }
 
+typedef struct {
+    const char *directory;
+    int failed;
+} TNgNavigationCleanup;
+
+/** Remove an interrupted import's temporary file in the same profile. */
+static void ClearImportTemporary(void *context, const char *name, uint64_t bytes)
+{
+    TNgNavigationCleanup *cleanup = context;
+    const char prefix[] = ".navigation-import-";
+    const size_t length = strlen(name);
+    (void)bytes;
+    if (length > sizeof(prefix) + 3 && strncmp(name, prefix, sizeof(prefix) - 1) == 0 &&
+        strcmp(name + length - 4, ".tmp") == 0 &&
+        NgDirectoryRemoveFile(cleanup->directory, name) < 0) {
+        cleanup->failed = 1;
+    }
+}
+
+int NgControlClearNavigation(TNgControl *control, uint64_t expectedRevision, TNgError *error)
+{
+    NgMutexLock(&control->mutex);
+    if (control->busy != 0 ||
+        (control->status.state != NG_STOPPED && control->status.state != NG_FAILED) ||
+        expectedRevision != control->status.revision) {
+        NgMutexUnlock(&control->mutex);
+        return NgFail(error,
+                      "Stop receiver before clearing navigation data; reload if revision changed");
+    }
+    const char *files[] = {"navigation-cache.txt", "navigation-import.txt",
+                           "navigation-cache.txt.tmp"};
+    const char *failed = NULL;
+    for (size_t fileIndex = 0; fileIndex < sizeof(files) / sizeof(files[0]); ++fileIndex) {
+        if (NgDirectoryRemoveFile(control->profileDirectory, files[fileIndex]) < 0 && !failed) {
+            failed = files[fileIndex];
+        }
+    }
+    TNgNavigationCleanup cleanup = {control->profileDirectory, 0};
+    if ((NgDirectoryFiles(cleanup.directory, ClearImportTemporary, &cleanup) != 0 ||
+         cleanup.failed) &&
+        !failed) {
+        failed = "temporary navigation imports";
+    }
+    NgMutexUnlock(&control->mutex);
+    return failed ? NgFail(error, "Unable to clear %s from the receiver profile", failed) : NG_OK;
+}
+
 /**
  * @brief Validate and atomically persist a new stopped receiver profile.
  *

@@ -4,7 +4,23 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <errno.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#else
+extern char **environ;
+#endif
+#endif
 
 /** Local-reuse cap for both toe and toc, in seconds; broadcast solver checks still apply. */
 #define NG_ASSIST_AGE 7200.0
@@ -83,7 +99,8 @@ static int Fresh(const TNgAssistRecord *record, double now)
 {
     const double elapsed = now - record->unixSeconds;
     const double nativeTow = record->nativeTow + elapsed;
-    return record->broadcast.ephemeridesReceived && elapsed >= 0 && elapsed <= NG_ASSIST_AGE &&
+    return record->broadcast.ephemeridesReceived && !record->broadcast.eph.health &&
+           !record->broadcast.eph.galileoDataValidity && elapsed >= 0 && elapsed <= NG_ASSIST_AGE &&
            record->broadcast.eph.toe >= 0 && record->broadcast.eph.toe < NG_ASSIST_WEEK &&
            record->broadcast.clk.toc >= 0 && record->broadcast.clk.toc < NG_ASSIST_WEEK &&
            record->broadcast.eph.sqrtA >= 4000 && record->broadcast.eph.sqrtA <= 7000 &&
@@ -104,7 +121,7 @@ static int PositionValid(const TNgAssistance *assistance, double now)
 
 /**
  * @brief Compare orbit and clock generations on a common UTC timeline.
- * @details The older of toe and toc limits reuse. Allow two seconds for the
+ * @details Neither toe nor toc may regress. Allow two seconds for the
  * wall-clock timestamp and the propagation delay of a live sample reference.
  * @param candidate Valid incoming orbit and clock record.
  * @param current Record already available for this satellite and signal.
@@ -112,32 +129,39 @@ static int PositionValid(const TNgAssistance *assistance, double now)
  */
 static int CompareGeneration(const TNgAssistRecord *candidate, const TNgAssistRecord *current)
 {
+    if (!candidate->broadcast.ephemeridesReceived) {
+        return -1;
+    }
     if (!current->broadcast.ephemeridesReceived) {
         return 1;
     }
-    const double candidateEpoch =
-        candidate->unixSeconds +
-        fmin(remainder(candidate->broadcast.eph.toe - candidate->nativeTow, NG_ASSIST_WEEK),
-             remainder(candidate->broadcast.clk.toc - candidate->nativeTow, NG_ASSIST_WEEK));
-    const double currentEpoch =
-        current->unixSeconds +
-        fmin(remainder(current->broadcast.eph.toe - current->nativeTow, NG_ASSIST_WEEK),
-             remainder(current->broadcast.clk.toc - current->nativeTow, NG_ASSIST_WEEK));
-    const double differenceSeconds = candidateEpoch - currentEpoch;
-    return (differenceSeconds > 2.0) - (differenceSeconds < -2.0);
+    const double referenceDifference = candidate->unixSeconds - current->unixSeconds;
+    const double orbitDifference =
+        referenceDifference +
+        remainder(candidate->broadcast.eph.toe - candidate->nativeTow, NG_ASSIST_WEEK) -
+        remainder(current->broadcast.eph.toe - current->nativeTow, NG_ASSIST_WEEK);
+    const double clockDifference =
+        referenceDifference +
+        remainder(candidate->broadcast.clk.toc - candidate->nativeTow, NG_ASSIST_WEEK) -
+        remainder(current->broadcast.clk.toc - current->nativeTow, NG_ASSIST_WEEK);
+    if (orbitDifference < -2.0 || clockDifference < -2.0) {
+        return -1;
+    }
+    return orbitDifference > 2.0 || clockDifference > 2.0;
 }
 
 /** Read one bounded text record. Imported data cannot write the receiver position. */
-static void Load(TNgAssistance *assistance, const char *path, int local)
+static int Load(TNgAssistance *assistance, const char *path, int local)
 {
     FILE *input = fopen(path, "r");
     char line[2048];
+    int changed = 0;
     if (!input) {
-        return;
+        return 0;
     }
     if (!fgets(line, sizeof(line), input) || strncmp(line, "NGNAV1\n", 7) != 0) {
         fclose(input);
-        return;
+        return 0;
     }
     for (unsigned lineIndex = 0;
          lineIndex < 5u * NG_SATELLITE_MAX_PRN + 1 && fgets(line, sizeof(line), input);
@@ -146,24 +170,25 @@ static void Load(TNgAssistance *assistance, const char *path, int local)
             double unixSeconds, position[3];
             if (sscanf(line, "P %lf %lf %lf %lf", &unixSeconds, &position[0], &position[1],
                        &position[2]) == 4 &&
-                isfinite(unixSeconds)) {
+                isfinite(unixSeconds) && unixSeconds >= assistance->positionUnix) {
                 assistance->positionUnix = unixSeconds;
                 memcpy(assistance->position, position, sizeof(position));
             }
-        } else if (line[0] == 'E') {
+        } else if (line[0] == 'E' || line[0] == 'I' || line[0] == 'U') {
             TNgAssistRecord record = {0};
             unsigned bank, prn;
             int offset, issue, clockIssue, week, isc, leap, count;
-            if (sscanf(line, "E %u %u %lf %lf %d %d %d %d %lf %d %n", &bank, &prn,
+            if (sscanf(line + 1, " %u %u %lf %lf %d %d %d %d %lf %d %n", &bank, &prn,
                        &record.unixSeconds, &record.nativeTow, &issue, &clockIssue, &week, &isc,
                        &record.ionoUnix, &leap, &offset) != 10 ||
                 !isfinite(record.ionoUnix) || leap < 0 || leap > 60 || bank >= 5 ||
-                (!local && bank >= 3) ||
+                (!local && (bank >= 3 || line[0] == 'U')) ||
                 !(record.unixSeconds > 0 && isfinite(record.unixSeconds)) ||
                 !(record.nativeTow >= 0 && record.nativeTow < NG_ASSIST_WEEK) ||
                 !NgSatellitePrnValid((TNgConstellation)(bank >= 3 ? 1 : bank + 1), prn)) {
                 continue;
             }
+            ++offset; /* sscanf counted from after the record type. */
             int valid = 1;
             for (size_t fieldIndex = 0;
                  valid && fieldIndex < sizeof(fieldOffsets) / sizeof(fieldOffsets[0]);
@@ -177,7 +202,8 @@ static void Load(TNgAssistance *assistance, const char *path, int local)
             }
             if (valid && (!line[offset] || line[offset] == '\n')) {
                 record.broadcast.satelliteId = (int)prn;
-                record.broadcast.ephemeridesReceived = 1;
+                record.broadcast.ephemeridesReceived = line[0] != 'I';
+                record.broadcast.eph.health = line[0] == 'U';
                 record.broadcast.eph.iode2 = issue;
                 record.broadcast.clk.iodc = clockIssue;
                 record.broadcast.wn = week;
@@ -195,24 +221,178 @@ static void Load(TNgAssistance *assistance, const char *path, int local)
                         record.ionoUnix = current->ionoUnix;
                     }
                     *current = record;
+                    changed = 1;
                 } else if (record.ionoUnix > current->ionoUnix) {
                     current->broadcast.iono = record.broadcast.iono;
                     current->broadcast.ionoReceived = record.broadcast.ionoReceived;
                     current->ionoUnix = record.ionoUnix;
+                    changed = 1;
                 }
             }
         }
     }
     fclose(input);
+    return changed;
 }
 
-void NgAssistanceOpen(TNgAssistance *assistance, const char *directory)
+void NgAssistanceOpen(TNgAssistance *assistance, const char *directory, int usePrevious)
 {
-    char imported[384];
     snprintf(assistance->path, sizeof(assistance->path), "%s/navigation-cache.txt", directory);
-    snprintf(imported, sizeof(imported), "%s/navigation-import.txt", directory);
-    Load(assistance, assistance->path, 1);
-    Load(assistance, imported, 0);
+    snprintf(assistance->importPath, sizeof(assistance->importPath), "%s/navigation-import.txt",
+             directory);
+    if (usePrevious) {
+        Load(assistance, assistance->path, 1);
+        Load(assistance, assistance->importPath, 0);
+    }
+}
+
+void NgAssistanceKeepDiskCache(TNgAssistance *assistance)
+{
+    if (assistance->dirty) {
+        Load(assistance, assistance->path, 1);
+    }
+}
+
+/** Locate the packaged importer beside the receiver, or the source importer in a build. */
+static const char *ImportScript(char path[1024])
+{
+    int located = 0;
+#ifdef _WIN32
+    const DWORD length = GetModuleFileNameA(NULL, path, 1024);
+    located = length > 0 && length < 1024;
+#elif defined(__APPLE__)
+    uint32_t capacity = 1024;
+    located = _NSGetExecutablePath(path, &capacity) == 0;
+#else
+    const ssize_t length = readlink("/proc/self/exe", path, 1023);
+    if (length > 0 && length < 1023) {
+        path[length] = 0;
+        located = 1;
+    }
+#endif
+    if (located) {
+        char *separator = strrchr(path, '/');
+#ifdef _WIN32
+        char *backslash = strrchr(path, '\\');
+        if (backslash && (!separator || backslash > separator)) {
+            separator = backslash;
+        }
+#endif
+        const char script[] = "import-gnss-navigation.py";
+        uint64_t bytes;
+        if (separator && (size_t)(separator + 1 - path) + sizeof(script) <= 1024) {
+            memcpy(separator + 1, script, sizeof(script));
+            if (NgRegularFile(path, &bytes) == 0) {
+                return path;
+            }
+        }
+    }
+    return NGENE_NAV_IMPORT_SOURCE;
+}
+
+void NgAssistanceStartWeb(TNgAssistance *assistance, const char *directory)
+{
+    char path[1024];
+    const char *script = ImportScript(path);
+    uint64_t bytes;
+    if (NgRegularFile(script, &bytes) != 0) {
+        fprintf(stderr, "NGene: navigation web importer is unavailable\n");
+        return;
+    }
+#ifdef _WIN32
+    char command[2048];
+    char python[1024];
+    DWORD pythonLength = GetEnvironmentVariableA("NGENE_NAV_PYTHON", python, sizeof(python));
+    if (!pythonLength) {
+        pythonLength = SearchPathA(NULL, "python.exe", NULL, sizeof(python), python, NULL);
+    }
+    if (!pythonLength || pythonLength >= sizeof(python)) {
+        fprintf(stderr, "NGene: Python 3 is required for navigation web refresh\n");
+        return;
+    }
+    /* A trailing directory separator must not escape the closing argument quote. */
+    const int count = snprintf(command, sizeof(command),
+                               "python -I \"%s\" --bkg-live --profile \"%s/.\"", script, directory);
+    STARTUPINFOA startup = {0};
+    PROCESS_INFORMATION process = {0};
+    startup.cb = sizeof(startup);
+    if (count > 0 && (size_t)count < sizeof(command) &&
+        CreateProcessA(python, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &startup,
+                       &process)) {
+        CloseHandle(process.hThread);
+        assistance->webProcess = (intptr_t)process.hProcess;
+        return;
+    }
+#else
+    char *python = getenv("NGENE_NAV_PYTHON");
+    char *const arguments[] = {python && *python ? python : "python3",
+                               "-I",
+                               (char *)script,
+                               "--bkg-live",
+                               "--profile",
+                               (char *)directory,
+                               NULL};
+    pid_t process;
+#if defined(__APPLE__)
+    char **environment = *_NSGetEnviron();
+#else
+    char **environment = environ;
+#endif
+    if (posix_spawnp(&process, arguments[0], NULL, NULL, arguments, environment) == 0) {
+        assistance->webProcess = (intptr_t)process;
+        return;
+    }
+#endif
+    fprintf(stderr, "NGene: unable to start navigation web refresh (Python 3 required)\n");
+}
+
+int NgAssistancePollWeb(TNgAssistance *assistance)
+{
+    if (!assistance->webProcess) {
+        return 0;
+    }
+#ifdef _WIN32
+    HANDLE process = (HANDLE)assistance->webProcess;
+    DWORD status = 1;
+    if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
+        return 0;
+    }
+    const int success = GetExitCodeProcess(process, &status) && status == 0;
+    CloseHandle(process);
+#else
+    int status;
+    const pid_t result = waitpid((pid_t)assistance->webProcess, &status, WNOHANG);
+    if (!result || (result < 0 && errno == EINTR)) {
+        return 0;
+    }
+    const int success = result > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
+    assistance->webProcess = 0;
+    if (!success) {
+        fprintf(stderr, "NGene: navigation web refresh failed; retaining local data\n");
+        return 0;
+    }
+    return Load(assistance, assistance->importPath, 0);
+}
+
+void NgAssistanceStopWeb(TNgAssistance *assistance)
+{
+    if (!assistance->webProcess || NgAssistancePollWeb(assistance) || !assistance->webProcess) {
+        return;
+    }
+#ifdef _WIN32
+    HANDLE process = (HANDLE)assistance->webProcess;
+    if (TerminateProcess(process, 1)) {
+        WaitForSingleObject(process, INFINITE);
+    }
+    CloseHandle(process);
+#else
+    const pid_t process = (pid_t)assistance->webProcess;
+    kill(process, SIGKILL);
+    while (waitpid(process, NULL, 0) < 0 && errno == EINTR) {
+    }
+#endif
+    assistance->webProcess = 0;
 }
 
 int NgAssistanceSave(const TNgAssistance *assistance)
@@ -231,12 +411,17 @@ int NgAssistanceSave(const TNgAssistance *assistance)
     for (unsigned bank = 0; bank < 5; ++bank) {
         for (unsigned prnIndex = 0; prnIndex < NG_SATELLITE_MAX_PRN; ++prnIndex) {
             const TNgAssistRecord *record = &assistance->records[bank][prnIndex];
-            if (!record->broadcast.ephemeridesReceived) {
+            if (!record->broadcast.ephemeridesReceived && !record->broadcast.ionoReceived) {
                 continue;
             }
-            fprintf(output, "E %u %u %.0f %.17g %d %d %d %d %.0f %d", bank, prnIndex + 1,
-                    record->unixSeconds, record->nativeTow, record->broadcast.eph.iode2,
-                    record->broadcast.clk.iodc,
+            fprintf(output, "%c %u %u %.0f %.17g %d %d %d %d %.0f %d",
+                    !record->broadcast.ephemeridesReceived ? 'I'
+                    : (record->broadcast.eph.health || record->broadcast.eph.galileoDataValidity)
+                        ? 'U'
+                        : 'E',
+                    bank, prnIndex + 1,
+                    record->unixSeconds > 0 ? record->unixSeconds : record->ionoUnix,
+                    record->nativeTow, record->broadcast.eph.iode2, record->broadcast.clk.iodc,
                     record->broadcast.wnValid ? record->broadcast.wn : -1,
                     record->broadcast.clk.gpsL1cIscValid, record->ionoUnix,
                     record->broadcast.iono.utcLeap);
@@ -263,12 +448,12 @@ void NgAssistanceUpdate(TNgAssistance *assistance, const TNgTrackingSnapshot cha
     if (!assistance->path[0] || !(now > 0)) {
         return;
     }
-    if (solution->available && !(solution->startupAssistance & 2)) {
+    if (solution && solution->available && !(solution->startupAssistance & 2)) {
         assistance->positionUnix = now;
         memcpy(assistance->position, solution->ecef, sizeof(assistance->position));
         assistance->dirty = 1;
     }
-    for (unsigned slotIndex = 0; slotIndex < 64; ++slotIndex) {
+    for (unsigned slotIndex = 0; channels && slotIndex < 64; ++slotIndex) {
         const TNgTrackingSnapshot *channel = &channels[slotIndex];
         const TNgBroadcast *broadcast = &channel->navigation.broadcast;
         if (!channel->active || !channel->pll || !channel->navigation.towValid ||
@@ -281,29 +466,34 @@ void NgAssistanceUpdate(TNgAssistance *assistance, const TNgTrackingSnapshot cha
         const TNgAssistRecord next = {*broadcast, now, channel->navigation.transmitTimeSeconds, 0};
         const int generation = CompareGeneration(&next, entry);
         if (broadcast->eph.health || broadcast->eph.galileoDataValidity) {
-            if (broadcast->ephemeridesReceived && entry->broadcast.ephemeridesReceived &&
-                generation >= 0) {
-                memset(entry, 0, sizeof(*entry));
+            if (broadcast->ephemeridesReceived && generation >= 0) {
+                const TNgBroadcast previous = entry->broadcast;
+                entry->broadcast = *broadcast;
+                entry->broadcast.towValid = 0;
+                entry->broadcast.iono = previous.iono;
+                entry->broadcast.ionoReceived = previous.ionoReceived;
+                entry->unixSeconds = now;
+                entry->nativeTow = next.nativeTow;
                 assistance->dirty = 1;
             }
             continue;
         }
+        if (broadcast->ionoReceived &&
+            (!entry->broadcast.ionoReceived ||
+             memcmp(&broadcast->iono, &entry->broadcast.iono, sizeof(broadcast->iono)) != 0)) {
+            entry->broadcast.iono = broadcast->iono;
+            entry->broadcast.ionoReceived = 1;
+            entry->ionoUnix = now;
+            assistance->dirty = 1;
+        }
         if (Fresh(&next, now) && generation >= 0) {
-            double ionoUnix = entry->ionoUnix;
-            if (broadcast->ionoReceived &&
-                (!entry->broadcast.ionoReceived ||
-                 memcmp(&broadcast->iono, &entry->broadcast.iono, sizeof(broadcast->iono)) != 0)) {
-                ionoUnix = now;
-            }
-            if (!broadcast->ionoReceived && entry->broadcast.ionoReceived) {
-                const TNgBroadcast old = entry->broadcast;
-                *entry = next;
-                entry->broadcast.iono = old.iono;
-                entry->broadcast.ionoReceived = 1;
-            } else {
-                *entry = next;
-            }
-            entry->ionoUnix = ionoUnix;
+            const TNgBroadcast previous = entry->broadcast;
+            const int ionosphereValid = entry->broadcast.ionoReceived;
+            const double ionosphereUnix = entry->ionoUnix;
+            *entry = next;
+            entry->broadcast.iono = previous.iono;
+            entry->broadcast.ionoReceived = ionosphereValid;
+            entry->ionoUnix = ionosphereUnix;
             entry->broadcast.towValid = 0;
             assistance->dirty = 1;
         }
@@ -339,6 +529,16 @@ void NgAssistanceApplyIono(const TNgAssistance *assistance, TNgTrackingSnapshot 
         const TNgAssistRecord *record =
             &assistance
                  ->records[Bank(channel->constellation, channel->gpsSignal)][channel->prn - 1];
+        if (!FreshIono(record, now)) {
+            const unsigned bank = Bank(channel->constellation, channel->gpsSignal);
+            for (unsigned prnIndex = 0; prnIndex < NG_SATELLITE_MAX_PRN; ++prnIndex) {
+                const TNgAssistRecord *candidate = &assistance->records[bank][prnIndex];
+                if (FreshIono(candidate, now) &&
+                    (!FreshIono(record, now) || candidate->ionoUnix > record->ionoUnix)) {
+                    record = candidate;
+                }
+            }
+        }
         if (FreshIono(record, now)) {
             channel->navigation.broadcast.iono = record->broadcast.iono;
             channel->navigation.broadcast.ionoReceived = 1;
@@ -369,16 +569,16 @@ static int Geometry(const TNgBroadcast *broadcast, unsigned system, const double
 }
 
 int NgAssistancePredict(const TNgAssistance *assistance, unsigned system, unsigned prn,
-                        TNgGpsSignal signal, double now, double *doppler)
+                        TNgGpsSignal signal, double now, double *doppler, double *range)
 {
     const TNgBroadcast *broadcast = NgAssistanceBroadcast(assistance, system, prn, signal, now);
     if (!broadcast || signal != NG_GPS_L1_CA || !PositionValid(assistance, now)) {
         return 0;
     }
     const TNgAssistRecord *record = &assistance->records[Bank(system, signal)][prn - 1];
-    double range, rate, elevation;
+    double rate, elevation;
     if (!Geometry(broadcast, system, assistance->position,
-                  Tow(record->nativeTow + now - record->unixSeconds), &range, &rate, &elevation)) {
+                  Tow(record->nativeTow + now - record->unixSeconds), range, &rate, &elevation)) {
         return 0;
     }
     *doppler = -rate * 1575420000.0 / NG_ASSIST_C;
@@ -391,17 +591,24 @@ int NgAssistanceApplyBroadcast(const TNgAssistance *assistance, TNgTrackingSnaps
     int applied = 0;
     for (unsigned slotIndex = 0; slotIndex < 64; ++slotIndex) {
         TNgTrackingSnapshot *channel = &channels[slotIndex];
-        if (channel->active && channel->pll && channel->epoch == epoch &&
-            channel->navigation.towValid && !channel->navigation.broadcast.ephemeridesReceived) {
-            const TNgBroadcast *broadcast = NgAssistanceBroadcast(
-                assistance, channel->constellation, channel->prn, channel->gpsSignal, now);
-            if (broadcast) {
-                TNgBroadcast current = channel->navigation.broadcast;
-                channel->navigation.broadcast = *broadcast;
-                channel->navigation.broadcast.iono = current.iono;
-                channel->navigation.broadcast.ionoReceived = current.ionoReceived;
-                applied = 1;
-            }
+        if (!channel->active || !channel->pll || channel->epoch != epoch ||
+            !channel->navigation.towValid ||
+            !NgSatellitePrnValid((TNgConstellation)channel->constellation, channel->prn)) {
+            continue;
+        }
+        TNgBroadcast *live = &channel->navigation.broadcast;
+        const TNgAssistRecord *cached =
+            &assistance
+                 ->records[Bank(channel->constellation, channel->gpsSignal)][channel->prn - 1];
+        const TNgAssistRecord received = {*live, now, channel->navigation.transmitTimeSeconds, 0};
+        if (CompareGeneration(&received, cached) < 0 &&
+            (Fresh(cached, now) || cached->broadcast.eph.health ||
+             cached->broadcast.eph.galileoDataValidity)) {
+            const TNgBroadcast current = *live;
+            *live = cached->broadcast;
+            live->iono = current.iono;
+            live->ionoReceived = current.ionoReceived;
+            applied |= Fresh(cached, now);
         }
     }
     return applied;
@@ -465,11 +672,15 @@ int NgAssistanceAlign(const TNgAssistance *assistance, TNgTrackingSnapshot chann
         const double mismatch = remainder(predicted - phase, period);
         /* Bound differential range error by twice the prior position uncertainty.
          * Allow 300 m for orbit approximation, rotation and propagation. */
-        if (!isfinite(mismatch) || fabs(mismatch) * NG_ASSIST_C > 2.0 * positionBound + 300.0) {
+        const double rangeBound = 2.0 * positionBound + 300.0;
+        if (rangeBound >= period * NG_ASSIST_C / 2.0 || !isfinite(mismatch) ||
+            fabs(mismatch) * NG_ASSIST_C > rangeBound) {
             continue;
         }
+        const TNgBroadcast current = channel->navigation.broadcast;
         channel->navigation.broadcast = *broadcast;
-        channel->navigation.broadcast.ionoReceived = 0;
+        channel->navigation.broadcast.iono = current.iono;
+        channel->navigation.broadcast.ionoReceived = current.ionoReceived;
         channel->navigation.transmitTimeSeconds = Tow(predicted - mismatch - offset);
         channel->navigation.towValid = 1;
         aligned = 1;

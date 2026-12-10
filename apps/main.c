@@ -283,17 +283,22 @@ int main(int argc, char **argv)
             }
         }
     }
-    if (NgTrackingBankLink(trackingBanks[0], trackingBanks[1], &error) != NG_OK ||
-        NgTrackingBankLink(trackingBanks[0], trackingBanks[2], &error) != NG_OK) {
-        goto cleanup;
+    TNgTrackingBank *trackingOwner = NULL;
+    for (unsigned systemIndex = 0; systemIndex < NG_CONSTELLATION_COUNT; ++systemIndex) {
+        TNgTrackingBank *bank = trackingBanks[systemIndex];
+        if (!trackingOwner) {
+            trackingOwner = bank;
+        } else if (NgTrackingBankLink(trackingOwner, bank, &error) != NG_OK) {
+            goto cleanup;
+        }
     }
-    if (!config.recordOnly && config.frontend != NG_FRONTEND_FILE) {
+    if (trackingOwner && !config.recordOnly && config.frontend != NG_FRONTEND_FILE) {
         char profilePath[320];
         if (NgDirectoryPrepare(outputDirectory, profilePath, sizeof(profilePath)) != 0) {
             NgFail(&error, "Cannot open the receiver profile directory for navigation cache");
             goto cleanup;
         }
-        NgTrackingBankAssistance(trackingBanks[0], profilePath);
+        NgTrackingBankAssistance(trackingOwner, profilePath);
     }
     result = NgReceiverRun(&config, &frontend, &conditioner,
                            acquisitionCount ? acquisitionChannels : NULL, acquisitionCount,

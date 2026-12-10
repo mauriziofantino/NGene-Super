@@ -14,9 +14,9 @@ assistance_position_m=0
 
 | Modalità | Dati e operazioni |
 | --- | --- |
-| `cold` (default) | Ricerca completa e navigazione dal segnale. La sessione live può salvare dati per la successiva partenza. |
-| `warm` | Usa l'ultima posizione e le orbite recenti per dare precedenza ai satelliti sopra l'orizzonte. Può restringere il primo tentativo Doppler se si specifica un limite in Hz. Con TOW già osservato su un canale, usa orbita e clock validi dalla cache per calcolare lo pseudorange prima di decodificare le effemeridi in aria. |
-| `hot` | Come warm. Se si conosce un limite all'errore della posizione precedente, può ricavare il tempo di trasmissione di altri canali da un TOW live della stessa costellazione. Con un limite Doppler impostato usa lo stesso riferimento per restringere anche la finestra di ricerca della fase di codice. |
+| `cold` (default) | Ricerca completa e navigazione dal segnale. La sessione live parte senza leggere posizione, orbite, clock o ionosfera precedenti e senza accedere alla rete. Alla chiusura può salvare quanto ricevuto, preservando eventuali generazioni locali più recenti. |
+| `warm` | Usa l'ultima posizione e le orbite recenti per dare precedenza ai satelliti visibili, dal più vicino al più lontano. Può restringere il primo tentativo Doppler. Con TOW osservato su un canale, usa orbita e clock disponibili per calcolare lo pseudorange prima di decodificare le effemeridi in aria. |
+| `hot` | Come warm. Con un limite all'errore della posizione precedente, può ricavare il tempo di trasmissione di altri canali dal TOW live della stessa costellazione. Con un limite Doppler impostato usa lo stesso riferimento per restringere anche la finestra della fase di codice. |
 
 `assistance_doppler_hz` include l'incertezza dell'oscillatore, la componente
 radiale della velocità del ricevitore e l'errore della previsione. Con zero
@@ -48,7 +48,8 @@ clock. Nel PVT si sceglie il periodo intero più vicino alla previsione,
 con periodi primari di 1, 4 e 10 ms rispettivamente per GPS L1 C/A,
 Galileo E1-B e BeiDou B1C. Il limite differenziale è due volte il limite
 di posizione, più 300 m di margine per la previsione geometrica semplificata
-e i ritardi. Per un fix con tempi ricostruiti si richiedono ridondanza,
+e i ritardi. La ricostruzione richiede che il limite resti sotto mezzo periodo di codice.
+Per un fix con tempi ricostruiti si richiedono ridondanza,
 controllo residui e compatibilità con il limite di posizione. Il solver
 rimane LMS con QR. La telemetria PVT espone `startup_assistance`: bit 1
 per broadcast da cache, bit 2 per tempo di codice ricostruito.
@@ -61,45 +62,74 @@ per broadcast da cache, bit 2 per tempo di codice ricostruito.
 (`--output-dir`, default `captures`). Alla chiusura del ricevitore live
 si sostituisce atomicamente il file dopo averlo scritto. Contiene l'ultima
 posizione ottenuta senza ambiguità assistite e i parametri broadcast
-decodificati per satellite e segnale. Il decoder operativo continua a
-elaborare i messaggi in aria. Per ogni satellite e segnale la cache conserva la generazione più recente in base alle epoche di orbita e clock, preferendo la radio a parità di generazione. La chiusura salva il risultato locale e non avvia download. I record assistiti entrano in copia nel PVT,
-con dati RF preferiti quando disponibili. Warm e Hot tentano il fix prima con i TOW osservati e le effemeridi riutilizzabili. Solo Hot può tentare un fix aggiuntivo con periodi di codice ricostruiti, entro il limite di posizione configurato. I replay non leggono né
-aggiornano la cache live.
+decodificati per satellite e segnale. Per aggiornare un'orbita, né `toe`
+né `toc` possono regredire. Il confronto usa una tolleranza di due
+secondi per il riferimento UTC ricavato dalla ricezione. A parità di
+generazione si preferisce la radio. Un avviso RF di salute valido per la
+generazione più recente impedisce il riuso e resta in cache tra le sessioni.
+Il PVT applica lo stesso confronto anche durante il passaggio dalla cache
+ai dati RF. Warm e hot tentano il fix appena ci sono abbastanza osservazioni
+con TOW e orbita/clock utilizzabili. Hot può tentare un fix aggiuntivo con
+periodi di codice ricostruiti entro il limite configurato. La cache assistita
+non è disponibile nel replay.
+
+In **Navigation & PVT**, **Clean data** cancella l'ultima posizione, la cache
+broadcast, l'import web e i relativi file temporanei del profilo attivo.
+Il comando richiede RX fermo. Dopo la pulizia, selezionare `cold` per partire
+senza scaricare dati. Una successiva partenza warm o hot può scaricarli di nuovo.
 
 Il riuso richiede età entro due ore per il riferimento salvato, toe e toc.
 Le due ore sono il limite adottato da EVO per la cache. La scadenza
 effettiva può dipendere da segnale, issue-of-data e salute.
 I coefficienti Klobuchar, NeQuick-G e BDGIM hanno un controllo di età
-separato. Hopfield calcola la troposfera da geometria e quota anche nel
+separato e possono entrare già nel primo PVT da radio, cache o RINEX. Hopfield calcola la troposfera da geometria e quota anche nel
 primo fix. La quantità disponibile per l'iono dipende dai record ricevuti
 o importati. [ESA Navipedia — Tropospheric Delay](https://gssc.esa.int/navipedia/index.php/Tropospheric_Delay).
 
 ## Download e importazione
 
-Lo script usa soltanto la libreria standard di Python. Il processo RF
-rimane indipendente dalla rete. Eseguire l'import prima di avviare il
-ricevitore, nella stessa directory di profilo selezionata per EVO:
+All'inizio di una sessione live warm o hot EVO tenta un aggiornamento
+HTTPS in background. I record locali validi entrano subito nella ricerca e nel
+PVT. Il feed IGS/BKG pubblica una finestra mobile aggiornata ogni 15 minuti.
+La richiesta HTTP condizionale evita il trasferimento di un prodotto invariato
+quando l'import locale contiene ancora dati validi. L'import confronta le
+epoche del singolo satellite con i dati già presenti, conserva le generazioni
+più recenti e modifica il file solo quando cambia il contenuto utile.
+Un download fallito lascia disponibili i dati locali.
+[Servizio IGS/BKG in tempo reale](https://igs.bkg.bund.de/ntrip/).
+
+Il feed operativo BKG usa RINEX 3.05 e fornisce a EVO effemeridi GPS LNAV e
+Galileo E1-B I/NAV. L'importatore cerca anche il prodotto giornaliero
+BRD400DLR in RINEX 4, che può aggiungere BeiDou B1C CNV1 e modelli ionosferici
+con un'epoca dichiarata. La disponibilità dipende dalla data di pubblicazione
+e dal limite di due ore. BeiDou D1/D2 non fornisce il clock e le correzioni
+richiesti da B1C. Il feed RINEX 3 verificato non includeva coefficienti
+ionosferici.
+[Prodotto BRD400DLR](https://igs.org/mgex/mgex-product-descriptions/) ·
+[Specifiche RINEX 4.02](https://files.igs.org/pub/data/format/rinex_4.02.pdf).
+
+Il refresh richiede Python 3 sul PATH oppure il percorso all'interprete
+in `NGENE_NAV_PYTHON`. Per estrarre gli archivi Unix `.Z` usa `gzip` o 7-Zip.
+Si possono caricare i dati anche
+prima dell'avvio del ricevitore, nella stessa directory del profilo.
 
 ```powershell
+python scripts/import-gnss-navigation.py --profile captures --bkg-live
 python scripts/import-gnss-navigation.py --profile captures --file navigation.rnx.gz
 python scripts/import-gnss-navigation.py --profile captures --url https://server/path/navigation.rnx.gz
 ```
 
-`--bkg-day YYYY-MM-DD` seleziona il prodotto giornaliero BRD400DLR dal
-mirror IGS/BKG. Per ispezionare un archivio storico usare anche `--at`
-con il tempo UTC d'uso. Un archivio giornaliero pubblicato in ritardo
-può essere troppo vecchio per una partenza live. L'import richiede RINEX
-4 con effemeridi GPS LNAV, Galileo E1-B I/NAV o BeiDou B1C CNV1 coerenti
-e sane. I record BDS D1/D2 non forniscono il clock e le correzioni B1C
-richiesti da EVO. I record ION compatibili vengono importati quando
-presenti e recenti. L'output è `navigation-import.txt`. Un download
-fallito o senza record validi lascia il file precedente disponibile.
-[IGS MGEX broadcast products](https://igs.org/mgex/mgex-product-descriptions/) ·
-[Specifiche RINEX 4.02](https://files.igs.org/pub/data/format/rinex_4.02.pdf).
-
+`--bkg-day YYYY-MM-DD` seleziona l'archivio BRD400DLR di quella data.
+Per una prova storica specificare anche l'epoca UTC di utilizzo con `--at`. L'output
+è `navigation-import.txt`.
 ## Verifica
 
-Windows x64, 5/5 CTest mirati. Il test deterministico copre il salvataggio e la rilettura di
+Il download del 10 dicembre 2026 ha importato record sani e recenti per 32
+satelliti GPS e 27 Galileo dal feed operativo IGS/BKG. La seconda richiesta
+ha conservato il file con lo stesso timestamp. La misura del TTFF su RF
+rimane aperta.
+
+Nella verifica precedente su Windows x64 erano passati 5 CTest mirati. Il test deterministico copre il salvataggio e la rilettura di
 configurazione, posizione, effemeridi e modello ionosferico, la scadenza, il confronto tra generazioni radio e RINEX,
 la stima Doppler e la ricostruzione della fase con un TOW live sintetico.
 Dal prodotto BKG/DLR del 26 novembre 2026, alle 16:40 UTC, l'import reale

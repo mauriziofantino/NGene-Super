@@ -51,12 +51,13 @@ struct TNgAcquisition {
     int ownsContext;                             /**< Default strategies own their workspaces. */
     TNgConstellation constellation;              /**< Namespace of the runner's PRNs. */
     TNgAcquisitionResult highResults[NG_SATELLITE_MAX_PRN - NG_LEGACY_MAX_PRN];
-    TNgAcquisitionSearchSpace *spaces;            /**< Completed display archives. */
-    TNgAcquisitionPool *pool;                     /**< Shared scheduler. */
-    unsigned nextPrn, captureLastPrn, activeJobs; /**< Published capture cursor and borrowers. */
-    unsigned prnOrder[NG_SATELLITE_MAX_PRN];      /**< Cursor-to-PRN mapping. */
-    double assistedDoppler[NG_SATELLITE_MAX_PRN]; /**< Startup physical Doppler in Hz. */
-    double assistanceWidth;                       /**< Conservative Doppler half-width in Hz. */
+    TNgAcquisitionSearchSpace *spaces;             /**< Completed display archives. */
+    TNgAcquisitionPool *pool;                      /**< Shared scheduler. */
+    unsigned nextPrn, captureLastPrn, activeJobs;  /**< Published capture cursor and borrowers. */
+    unsigned preferredOrder[NG_SATELLITE_MAX_PRN]; /**< Range-ranked order for the next sweep. */
+    unsigned prnOrder[NG_SATELLITE_MAX_PRN];       /**< Cursor-to-PRN mapping. */
+    double assistedDoppler[NG_SATELLITE_MAX_PRN];  /**< Startup physical Doppler in Hz. */
+    double assistanceWidth;                        /**< Conservative Doppler half-width in Hz. */
     uint64_t assistedPending; /**< At most one bounded search per predicted PRN. */
     TNgAcquisitionCodeHint codeHints[NG_SATELLITE_MAX_PRN]; /**< Mutex-protected live references. */
     uint64_t assistedCodeUsed; /**< Failed narrow searches return to the full grid. */
@@ -279,12 +280,14 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
     return 0;
 }
 
-void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,
-                         const double dopplerHz[NG_SATELLITE_MAX_PRN], double uncertaintyHz)
+void NgAcquisitionAssistRanked(TNgAcquisition *acquisition, uint64_t visible,
+                               const double dopplerHz[NG_SATELLITE_MAX_PRN],
+                               const double rangeMetres[NG_SATELLITE_MAX_PRN], double uncertaintyHz)
 {
     if (!acquisition) {
         return;
     }
+    NgMutexLock(&acquisition->mutex);
     unsigned cursor = acquisition->config.firstPrn;
     acquisition->assistedPending = 0;
     acquisition->assistanceWidth = uncertaintyHz;
@@ -295,13 +298,29 @@ void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,
             if (((visible & bit) != 0) != (passIndex == 0)) {
                 continue;
             }
-            acquisition->prnOrder[cursor++ - 1] = prn;
+            unsigned index = cursor++ - 1;
+            if (passIndex == 0 && rangeMetres) {
+                while (index >= acquisition->config.firstPrn &&
+                       rangeMetres[acquisition->preferredOrder[index - 1] - 1] >
+                           rangeMetres[prn - 1]) {
+                    acquisition->preferredOrder[index] = acquisition->preferredOrder[index - 1];
+                    --index;
+                }
+            }
+            acquisition->preferredOrder[index] = prn;
             if (passIndex == 0 && dopplerHz && uncertaintyHz > 0 && isfinite(dopplerHz[prn - 1])) {
                 acquisition->assistedDoppler[prn - 1] = dopplerHz[prn - 1];
                 acquisition->assistedPending |= bit;
             }
         }
     }
+    NgMutexUnlock(&acquisition->mutex);
+}
+
+void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,
+                         const double dopplerHz[NG_SATELLITE_MAX_PRN], double uncertaintyHz)
+{
+    NgAcquisitionAssistRanked(acquisition, visible, dopplerHz, NULL, uncertaintyHz);
 }
 
 void NgAcquisitionAssistCode(TNgAcquisition *acquisition,
@@ -609,6 +628,10 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
             acquisition->filled = 0;
             acquisition->skipped += window->meta.count - take;
             acquisition->nextPrn = acquisition->nextCapturePrn;
+            if (acquisition->nextPrn == acquisition->config.firstPrn) {
+                memcpy(acquisition->prnOrder, acquisition->preferredOrder,
+                       sizeof(acquisition->prnOrder));
+            }
             acquisition->captureLastPrn = acquisition->config.lastPrn;
             if (acquisition->strategy == &ngBeidouAcquisitionStrategy &&
                 acquisition->captureLastPrn - acquisition->nextPrn >= 4) {

@@ -432,6 +432,7 @@ function selectSettings(topic) {
   $('sourcePresets').classList.toggle('hidden', topic !== 'source');
   $('calibrationStatus').classList.toggle('hidden', topic !== 'source');
   receiverConfiguration?.select(topic);
+  $('navigationDataSettings').classList.toggle('hidden', topic !== 'navigation');
   $('profileSettings').classList.toggle('hidden', topic !== 'profile');
   updateSourceFields();
 }
@@ -616,6 +617,7 @@ function controls() {
   if (lock.textContent !== lockReason) lock.textContent = lockReason;
   lock.hidden = !lockReason;
   $('validate').disabled = !connected() || httpBusy;
+  $('clearNavigationData').disabled = !ready || profileConflict;
   const unavailable = sourceUnavailable();
   const warning = $('sourceUnavailable');
   if (warning.textContent !== unavailable) warning.textContent = unavailable;
@@ -740,6 +742,21 @@ async function applyConfig(validateOnly = false) {
     return true;
   } catch (error) { profileRequestNotice = {message:error.message,error:true}; profileSummary(); notice(error.message, true); log(error.message, true); }
   finally { httpBusy = false; controls(); }
+}
+async function clearNavigationData() {
+  if (!editable() || profileConflict ||
+      !window.confirm('Clear saved startup navigation data for this receiver profile?')) return;
+  httpBusy = true;
+  controls();
+  try {
+    await api('navigation/clear', {revision});
+    $('navigationDataNotice').textContent = 'Saved startup navigation data cleared.';
+  } catch (error) {
+    $('navigationDataNotice').textContent = error.message;
+  } finally {
+    httpBusy = false;
+    controls();
+  }
 }
 async function command(path) {
   httpBusy = true; controls();
@@ -1780,6 +1797,7 @@ $('clearWaterfall3D').addEventListener('click',clearWaterfallHistory);
 $('waterfallRows').addEventListener('change',()=>{waterfallHistory.length=Math.min(waterfallHistory.length,historyRows());waterfallScroll.reset();drawAnalysis();});
 for(const id of ['dbMin','dbMax','colourMin','colourMax','waterfallRate','histScale','histMax'])$(id).addEventListener('change',()=>{if(['dbMin','dbMax','colourMin','colourMax'].includes(id))displayRangeTouched=true;drawAnalysis();});
 $('configForm').addEventListener('submit', event => event.preventDefault());
+$('clearNavigationData').addEventListener('click', clearNavigationData);
 $('apply').addEventListener('click', () => applyConfig()); $('validate').addEventListener('click', () => applyConfig(true));
 async function startRx(module) {
   if (httpBusy || pendingCommand || !status) return;

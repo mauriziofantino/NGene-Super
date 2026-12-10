@@ -606,9 +606,8 @@ static cJSON *AnalysisJson(const TNgAnalysisSnapshot *s, unsigned mask)
     Number(o, "clipped_i", s->clippedI);
     Number(o, "clipped_q", s->clippedQ);
     String(o, "point", (s->config.spectrumPre) != 0 ? "pre_conditioning" : "post_conditioning");
-    String(o, "backend", s->config.fftMode == NG_SEARCH_FFT_INTEGER_SCALED
-                             ? "Q14 nearest-even"
-                             : NgFftBackend());
+    String(o, "backend",
+           s->config.fftMode == NG_SEARCH_FFT_INTEGER_SCALED ? "Q14 nearest-even" : NgFftBackend());
     for (k = 0; k < spectrumBins; ++k) {
         cJSON_AddItemToArray(power, cJSON_CreateNumber(s->spectrumDbfs[k]));
     }
@@ -2212,6 +2211,22 @@ static int Handle(struct mg_connection *connection, void *context)
                 }
                 NgMutexUnlock(&server->commandMutex);
             }
+        }
+    } else if (strcmp(path, "/api/v1/navigation/clear") == 0) {
+        uint64_t revision;
+        TNgError error = {{0}};
+        if (!ParseRevision(body, &revision)) {
+            code = Failure(connection, 400, "Expected revision string");
+        } else {
+            NgMutexLock(&server->commandMutex);
+            if (NgControlClearNavigation(control, revision, &error) != NG_OK) {
+                code = Failure(connection, 409, error.message);
+            } else {
+                reply = cJSON_CreateObject();
+                cJSON_AddBoolToObject(reply, "cleared", 1);
+                code = JsonReply(connection, 200, reply);
+            }
+            NgMutexUnlock(&server->commandMutex);
         }
     } else if (strcmp(path, "/api/v1/shutdown") == 0) {
         reply = cJSON_CreateObject();

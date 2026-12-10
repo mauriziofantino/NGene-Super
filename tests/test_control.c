@@ -113,6 +113,24 @@ int main(void)
     CHECK(s.analysis.config.histogramEnabled == cfg.analysis.histogramEnabled);
     NgControlConfig(c, &saved, &revision);
     CHECK(revision == 1);
+    const char *navigationFiles[] = {"navigation-cache.txt", "navigation-import.txt",
+                                     ".navigation-import-fixture.tmp"};
+    for (size_t fileIndex = 0; fileIndex < sizeof(navigationFiles) / sizeof(navigationFiles[0]);
+         ++fileIndex) {
+        snprintf(path, sizeof(path), "%s/%s", directory, navigationFiles[fileIndex]);
+        file = fopen(path, "w");
+        CHECK(file != NULL);
+        fclose(file);
+    }
+    CHECK(NgControlClearNavigation(c, 0, &error) == NG_ERROR);
+    CHECK(NgRegularFile(path, &bytes) == 0);
+    CHECK(NgControlClearNavigation(c, revision, &error) == NG_OK);
+    CHECK(NgControlClearNavigation(c, revision, &error) == NG_OK);
+    for (size_t fileIndex = 0; fileIndex < sizeof(navigationFiles) / sizeof(navigationFiles[0]);
+         ++fileIndex) {
+        snprintf(path, sizeof(path), "%s/%s", directory, navigationFiles[fileIndex]);
+        CHECK(NgRegularFile(path, &bytes) != 0);
+    }
     CHECK(NgControlConfigure(c, &cfg, 0, &error) == NG_ERROR);
     CHECK(NgControlConfigure(c, &cfg, revision, &error) == NG_OK);
     NgControlConfig(c, &saved, &revision);
@@ -133,6 +151,7 @@ int main(void)
     CHECK(NgControlRequest(c, NG_CMD_START, revision - 1, &id, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);
     WaitState(c, NG_RUNNING, NG_REC_OFF, &s);
+    CHECK(NgControlClearNavigation(c, revision, &error) == NG_ERROR);
     CHECK(NgControlConfigure(c, &cfg, revision, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_RECORD_START, revision, &id, &error) == NG_OK);

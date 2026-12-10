@@ -133,6 +133,11 @@ typedef struct TNgAcquisition TNgAcquisition;
 /** Reorder the initial sweep and apply first-attempt Doppler bounds before workers receive input. */
 void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,
                          const double dopplerHz[NG_SATELLITE_MAX_PRN], double uncertaintyHz);
+/** Apply visibility and Doppler assistance, ordering visible PRNs by predicted range. */
+void NgAcquisitionAssistRanked(TNgAcquisition *acquisition, uint64_t visible,
+                               const double dopplerHz[NG_SATELLITE_MAX_PRN],
+                               const double rangeMetres[NG_SATELLITE_MAX_PRN],
+                               double uncertaintyHz);
 /** Publish bounds anchored to received navigation time; apply at most one per PRN per run. */
 void NgAcquisitionAssistCode(TNgAcquisition *acquisition,
                              const TNgAcquisitionCodeHint hints[NG_SATELLITE_MAX_PRN]);
