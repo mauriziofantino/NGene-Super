@@ -63,8 +63,8 @@ per broadcast da cache, bit 2 per tempo di codice ricostruito.
 si sostituisce atomicamente il file dopo averlo scritto. Contiene l'ultima
 posizione ottenuta senza ambiguità assistite e i parametri broadcast
 decodificati per satellite e segnale. Per aggiornare un'orbita, né `toe`
-né `toc` possono regredire. Il confronto usa una tolleranza di due
-secondi per il riferimento UTC ricavato dalla ricezione. A parità di
+né `toc` possono regredire. Il riferimento UTC disambigua la settimana. Il
+confronto usa le epoche GNSS native, indipendentemente dal ritardo di elaborazione. A parità di
 generazione si preferisce la radio. Un avviso RF di salute valido per la
 generazione più recente impedisce il riuso e resta in cache tra le sessioni.
 Il PVT applica lo stesso confronto anche durante il passaggio dalla cache
@@ -123,6 +123,17 @@ python scripts/import-gnss-navigation.py --profile captures --url https://server
 Per una prova storica specificare anche l'epoca UTC di utilizzo con `--at`. L'output
 è `navigation-import.txt`.
 ## Verifica
+
+Sulla build Release Windows x64 sono passati i quattro CTest mirati
+`navigation_assistance`, `broadcast_pvt`, `acquisition_pool_contract` e
+`controller_lifecycle`. Il PVT sintetico ricostruisce lo stesso fix con
+TOW osservato, effemeridi riutilizzate e Klobuchar da cache. Il test di cache
+copre il mancato arretramento del clock, il riuso dei coefficienti da un altro
+PRN e la persistenza dello stato di salute. La prova HTTP verifica la
+cancellazione limitata ai file di assistenza e il rifiuto di revisioni
+obsolete. `clang-format --dry-run --Werror` passa sui sorgenti C modificati.
+Il controllo complessivo segnala violazioni preesistenti nei sorgenti FFT e
+OSNMA. Verifiche native Linux e macOS in sospeso.
 
 Il download del 10 dicembre 2026 ha importato record sani e recenti per 32
 satelliti GPS e 27 Galileo dal feed operativo IGS/BKG. La seconda richiesta

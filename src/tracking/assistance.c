@@ -120,13 +120,24 @@ static int PositionValid(const TNgAssistance *assistance, double now)
 }
 
 /**
- * @brief Compare orbit and clock generations on a common UTC timeline.
- * @details Neither toe nor toc may regress. Allow two seconds for the
- * wall-clock timestamp and the propagation delay of a live sample reference.
- * @param candidate Valid incoming orbit and clock record.
- * @param current Record already available for this satellite and signal.
- * @return Positive for newer, zero for equivalent, negative for older.
+ * @brief Compare native reference times on a common week timeline.
+ * @details UTC reception references resolve the week only. The exact native
+ * epochs decide the ordering within and across adjacent weeks, independently
+ * of processing delay or rounding in the host UTC timestamp.
  */
+static double EpochDifference(const TNgAssistRecord *candidate, double candidateTow,
+                              const TNgAssistRecord *current, double currentTow)
+{
+    const double estimatedDifference =
+        candidate->unixSeconds - current->unixSeconds +
+        remainder(candidateTow - candidate->nativeTow, NG_ASSIST_WEEK) -
+        remainder(currentTow - current->nativeTow, NG_ASSIST_WEEK);
+    const double nativeDifference = candidateTow - currentTow;
+    return nativeDifference +
+           NG_ASSIST_WEEK * round((estimatedDifference - nativeDifference) / NG_ASSIST_WEEK);
+}
+
+/** Return positive for newer, zero for equivalent, or negative if either epoch regresses. */
 static int CompareGeneration(const TNgAssistRecord *candidate, const TNgAssistRecord *current)
 {
     if (!candidate->broadcast.ephemeridesReceived) {
@@ -135,19 +146,14 @@ static int CompareGeneration(const TNgAssistRecord *candidate, const TNgAssistRe
     if (!current->broadcast.ephemeridesReceived) {
         return 1;
     }
-    const double referenceDifference = candidate->unixSeconds - current->unixSeconds;
-    const double orbitDifference =
-        referenceDifference +
-        remainder(candidate->broadcast.eph.toe - candidate->nativeTow, NG_ASSIST_WEEK) -
-        remainder(current->broadcast.eph.toe - current->nativeTow, NG_ASSIST_WEEK);
-    const double clockDifference =
-        referenceDifference +
-        remainder(candidate->broadcast.clk.toc - candidate->nativeTow, NG_ASSIST_WEEK) -
-        remainder(current->broadcast.clk.toc - current->nativeTow, NG_ASSIST_WEEK);
-    if (orbitDifference < -2.0 || clockDifference < -2.0) {
+    const double orbitDifference = EpochDifference(candidate, candidate->broadcast.eph.toe, current,
+                                                   current->broadcast.eph.toe);
+    const double clockDifference = EpochDifference(candidate, candidate->broadcast.clk.toc, current,
+                                                   current->broadcast.clk.toc);
+    if (orbitDifference < 0 || clockDifference < 0) {
         return -1;
     }
-    return orbitDifference > 2.0 || clockDifference > 2.0;
+    return orbitDifference > 0 || clockDifference > 0;
 }
 
 /** Read one bounded text record. Imported data cannot write the receiver position. */
