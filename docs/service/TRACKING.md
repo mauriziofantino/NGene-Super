@@ -437,3 +437,35 @@ epoche PVT. La modifica non è stata integrata.
 
 Risultati, codice del banco e seed riproducibili in
 `build/pll-bandwidth-ab/`, con riepilogo in `comparison.json`.
+
+### Recovery state after a carrier or timing reset
+
+Classic retains a qualified NCO anchor and refreshes it after a qualified
+return from holdover. Its holdover path invalidates the navigation time
+anchor. EVO likewise invalidates timing on a carrier reset. EVO now also
+restores loop coefficients to the primary-code cadence during that reset,
+and refreshes the trusted carrier and code rates when the holdover
+coherence and centered-peak checks pass. Discarding the initial partial
+integration clears the full-precision C/N0 prompt sums with the other
+accumulators. These changes address recovery state after a disturbance.
+The origin of coherent disturbances in live HackRF recordings remains open.
+
+### SiGe before native I/Q in Classic
+
+The initial source revision `efcdb86` and the last pre-I/Q revision
+`e47a52d` have identical GPS tracking, carrier-loop and wipe-off sources.
+Revision `538a39e` introduces native I/Q. At `e47a52d`, the ID 1 SiGe
+profile specifies 16.3676 MS/s and 4.1304 MHz IF. The circular buffer
+applies SiGe sample conversion in place and carries the periodic mask
+offset across reads. Tracking creates quadrature with the local sine
+and cosine wipe-off branches, then correlates code replicas. This places
+the I/Q formation inside the receiver.
+
+Classic's carrier selector switches from FLL to PLL when the mean
+frequency stabilizes and keeps the PLL selected once FLL has locked.
+A PLL check failure gives the existing loop up to 1000 ms to recover.
+When the lock metric recovers, Classic returns to false-lock qualification.
+The PVT eligibility check also requires qualified tracking, TOW and
+ephemerides. EVO adds a GPS C/A carrier-step path that explicitly returns
+to FLL and a GPS C/A and Galileo open-loop holdover that can restore PLL
+directly. A declared sample gap invalidates the current assignment.

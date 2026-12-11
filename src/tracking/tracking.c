@@ -738,6 +738,8 @@ static void ResetCarrierNavigation(TNgTracking *tracking)
     tracking->snapshot.navigation = tracking->navigation.snapshot;
     tracking->transmitTimeValid = 0;
     tracking->coherentPrompts = 0;
+    /* FLL and the first PLL updates run at the primary-code cadence. */
+    CalculateLoopCoefficients(tracking, tracking->period / 1023u);
 }
 
 /** Preserve the NCO phases and propagate the last trusted rates without feedback. */
@@ -842,6 +844,8 @@ static void CompleteHoldover(TNgTracking *tracking, double promptI, double promp
             tracking->carrierHz += frequencyHz;
             tracking->initialCarrier = tracking->carrierHz;
             tracking->initialCode = tracking->snapshot.codeRateHz;
+            tracking->trustedCarrierHz = tracking->carrierHz;
+            tracking->trustedCodeRateHz = tracking->initialCode;
             tracking->carrierNco = tracking->codeNco = 0;
             tracking->oldCarrierError = tracking->oldDllError = 0;
             tracking->failureMs = tracking->cn0FailureMs = 0;
@@ -1294,11 +1298,7 @@ int NgTrackingProcess(TNgTracking *tracking, const TNgIqView *window, TNgError *
         if (tracking->accumulated == tracking->target) {
             if (tracking->discardFirst) {
                 tracking->discardFirst = 0;
-                tracking->beidouDataI = 0;
-                tracking->l1cDataI = tracking->l1cDataQ = 0;
-                tracking->accumulated = 0;
-                memset(tracking->sumI, 0, sizeof(tracking->sumI));
-                memset(tracking->sumQ, 0, sizeof(tracking->sumQ));
+                ClearIntegration(tracking);
                 memset(tracking->sideI, 0, sizeof(tracking->sideI));
                 memset(tracking->sideQ, 0, sizeof(tracking->sideQ));
             } else {

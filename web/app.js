@@ -522,8 +522,7 @@ function buildForm() {
         }
       }
       if (key === 'frontend.type') {
-        values['frontend.stream_format']='auto';
-        if (values[key]==='sige') {applySigeProfile();buildForm();}
+        restoreSourceDefaults(values[key]);
         profileTouched.add('frontend.sample_rate_hz');
       }
       dirtyState(true); updateSourceFields(); refreshProfileErrors();
@@ -554,7 +553,30 @@ function buildForm() {
   }
   selectSettings(selectedSettings); controls(); refreshProfileErrors();
 }
-function applySigeProfile(){ Object.assign(values,{'frontend.type':'sige','frontend.sample_rate_hz':'8183800','frontend.center_frequency_hz':'1575381500','frontend.signal_frequency_hz':'1575420000','hackrf.bandwidth_hz':'0','hackrf.lna_gain_db':'0','hackrf.vga_gain_db':'0','hackrf.rf_amp':'false','hackrf.antenna_power':'false','frontend.stream_format':'auto'}); }
+const sourceDefaults = {
+  file: {'frontend.sample_rate_hz':'16000000', 'replay.format':'CI8',
+    'replay.spectrum_inverted':'false', 'replay.start_sample':'0',
+    'replay.sample_limit':'0', 'replay.realtime':'true', 'replay.loop':'false'},
+  hackrf: {'frontend.sample_rate_hz':'4092000', 'hackrf.bandwidth_hz':'3500000',
+    'hackrf.lna_gain_db':'16', 'hackrf.vga_gain_db':'20',
+    'hackrf.rf_amp':'false', 'hackrf.antenna_power':'false'},
+  rtlsdr: {'frontend.sample_rate_hz':'2400000', 'rtlsdr.auto_gain':'true',
+    'rtlsdr.gain_tenths_db':'0', 'rtlsdr.if_gain_db':'-1', 'rtlsdr.ppm':'0',
+    'rtlsdr.bias_tee':'false'},
+  bladerf: {'frontend.sample_rate_hz':'16000000', 'bladerf.gain_db':'30',
+    'bladerf.format':'SC16_Q11'},
+  sige: {'frontend.sample_rate_hz':'8183800', 'frontend.center_frequency_hz':'1575381500'}
+};
+function restoreSourceDefaults(source) {
+  if (!draftEditable() || !Object.hasOwn(sourceDefaults, source)) return;
+  deviceCaps = null;
+  Object.assign(values, {'frontend.type':source, 'frontend.stream_format':'auto',
+    'frontend.serial':'', 'frontend.center_frequency_hz':'1575420000',
+    'frontend.signal_frequency_hz':'1575420000', 'buffer.window_samples':'16000'},
+    sourceDefaults[source]);
+  dirtyState(true);
+  buildForm();
+}
 function updateSourceFields() {
   const source = values['frontend.type'];
   const caps = deviceCaps && deviceCaps.source === source && deviceCaps.serial === (values['frontend.serial'] || '') && deviceCaps.tuning === values['frontend.center_frequency_hz'] && (source !== 'bladerf' || deviceCaps.precision === values['bladerf.format']) ? deviceCaps : null;
@@ -1972,17 +1994,12 @@ $('useIni').addEventListener('click', () => { try { values = parseIni($('iniEdit
 $('loadIni').addEventListener('click', () => $('importIni').click());
 $('importIni').addEventListener('change', async event => { try { const file = event.target.files[0]; if (!file) return; if (file.size > 12000) throw new Error('INI file exceeds 12 kB.'); const ini = await file.text(); if (!draftEditable()) return; values = parseIni(ini); buildForm(); dirtyState(true); notice('INI imported into draft. Validate and apply before starting.'); } catch (error) { notice(error.message, true); } finally { event.target.value = ''; } });
 $('exportIni').addEventListener('click', () => { const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'})), link = document.createElement('a'); link.href = url; link.download = 'receiver-' + new Date().toISOString().replaceAll(':', '-') + '.ini'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
-$('rtlPreset').addEventListener('click', () => {
-  deviceCaps = null;
-  Object.assign(values, {'frontend.type':'rtlsdr','frontend.stream_format':'auto','frontend.sample_rate_hz':'2400000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'2400','hackrf.bandwidth_hz':'0','rtlsdr.auto_gain':'true','rtlsdr.gain_tenths_db':'0','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'});
-  buildForm(); dirtyState(true);
-});
-$('sigePreset').addEventListener('click',()=>{if(!draftEditable())return;applySigeProfile();dirtyState(true);buildForm();});
-$('bladePreset').addEventListener('click', () => {
-  deviceCaps = null;
-  Object.assign(values, {'frontend.type':'bladerf','frontend.stream_format':'auto','frontend.sample_rate_hz':'16000000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'16000','hackrf.bandwidth_hz':'0','bladerf.gain_db':'30','bladerf.format':'SC16_Q11','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'});
-  buildForm(); dirtyState(true);
-});
+for (const [id, source] of Object.entries({
+  filePreset:'file', hackrfPreset:'hackrf', rtlPreset:'rtlsdr',
+  bladePreset:'bladerf', sigePreset:'sige'
+})) {
+  $(id).addEventListener('click', () => restoreSourceDefaults(source));
+}
 let capabilityRequestId = 0;
 function calibrationDetails(result) {
   return `${result.device_model ? result.device_model+' · '+result.gain_policy+' · ' : ''}RMS ${(result.rms_fraction * 100).toFixed(1)}% of ADC range · DC ${(result.dc_fraction * 100).toFixed(2)}% · near clipping ${(result.clipped_fraction * 100).toFixed(3)}% · distribution error ${Number(result.gaussian_error).toFixed(2)} · I/Q imbalance ${(result.iq_imbalance * 100).toFixed(1)}%`;
@@ -2073,7 +2090,6 @@ $('deviceLimits').addEventListener('click', async () => {
     buildForm(); notice(`Native device limits loaded · ${result.format}`);
   } catch(error) { if (current()) { profileRequestNotice = {message:error.message,error:true}; profileSummary(); notice(error.message, true); } }
 });
-$('filePreset').addEventListener('click', () => { Object.assign(values, {'frontend.type':'file','frontend.stream_format':'auto','replay.realtime':'true','replay.loop':'false','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'}); buildForm(); dirtyState(true); });
 $('frequencyReference').addEventListener('change',drawAnalysis);
 $('autoScale').addEventListener('click',()=>{if(!anyPlotEnabled()||!diagnosticEnabled('spectrum_enabled')||!analysisSnapshot?.dbfs.length)return;const lo=Math.floor(Math.min(...analysisSnapshot.dbfs)/10)*10,hi=Math.ceil(Math.max(...analysisSnapshot.dbfs)/10)*10+10;for(const id of ['dbMin','colourMin'])$(id).value=lo;for(const id of ['dbMax','colourMax'])$(id).value=hi;drawAnalysis();});
 for(const id of ['showSpectrum','showWaterfall','showWaterfall3D'])$(id).addEventListener('change',changePlotEnabled);
@@ -2115,7 +2131,6 @@ $('reconnect').addEventListener('click', () => {
   controls();
   connect();
 });
-$('hackrfPreset').addEventListener('click', () => { Object.assign(values, {'frontend.type':'hackrf','frontend.stream_format':'auto','frontend.sample_rate_hz':'16000000','frontend.center_frequency_hz':'1575420000','frontend.signal_frequency_hz':'1575420000','buffer.window_samples':'16000','hackrf.bandwidth_hz':'0','hackrf.lna_gain_db':'16','hackrf.vga_gain_db':'20','hackrf.rf_amp':'false','hackrf.antenna_power':'false','receiver.run_seconds':'0','receiver.mode':'capture','recording.enabled':'false'}); buildForm(); dirtyState(true); });
 $('exit').addEventListener('click', async () => { if (!confirm('Stop the receiver, finish recording and close the local NGene service?')) return; try { await api('shutdown', {}); quitting = true; notice('NGene is closing. Restart ngene --web to reconnect.'); } catch (error) { notice(error.message, true); } });
 setInterval(() => { if (document.hidden || quitting) return; if (waiting && performance.now() - lastRequest > 4000) socket?.close(); else if (statusRequestPending||performance.now() - lastRequest >= Number($('refresh').value)) requestStatus(); }, 10);
 

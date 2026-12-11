@@ -92,3 +92,83 @@ I file della prova sono in `build/hackrf-live-10m-20261209-100746/`.
 `trace/receiver.log` e `replay-serial/receiver.log` registrano il ramo
 e il campione di ogni rilascio. Le copie C strumentate e i runner
 risiedono sotto `build/`. La build operativa non è stata strumentata.
+
+## Correlazione fra portante e codice, 11 dicembre 2026
+
+Il riesame della cattura CI8 pre-condizionamento a 8,1838 Msps trova due
+intervalli con frequenza residua comune ai GPS. Il tempo è riferito
+all'indice delle coppie I/Q nel file.
+
+| Intervallo approssimato | Incremento di portante | Deriva aggiuntiva del picco C/A |
+| --- | ---: | --- |
+| 19,24–20,45 s | +116–117 Hz su G15, G14, G10 | +0,59, +0,57, +0,69 campioni/s |
+| 31,47–32,27 s | circa +117 Hz su G14, G17, G10, G5, G12 | +0,46, +0,55, +0,68, +0,80, +0,48 campioni/s |
+
+I Doppler residui provengono dal picco spettrale del prompt complesso
+elevato al quadrato, con frequenza riportata alla portante. Per il codice
+si usa un correlatore C/A indipendente con finestre non coerenti di 48 ms,
+interpolazione parabolica fra tap separati da un campione e un fit del
+ritardo costituito da deriva di fondo più rampa limitata all'evento.
+Il modello con rampa ha residui RMS inferiori al modello con soli salti
+ai bordi su tutti gli otto tracciati. Nel primo intervallo, la stima del
+picco differisce al massimo di 0,037 campioni quando si usa una portante
+fissa al posto di quella corretta durante l'evento.
+
+Un rallentamento frazionario comune dell'oscillatore RF e del clock ADC
+di 0,074 ppm produce uno spostamento positivo di circa 116,5 Hz a L1 e
+una deriva positiva di circa 0,605 campioni/s a 8,1838 Msps. I segni e gli
+ordini di grandezza misurati sono compatibili con questa ipotesi. La
+firma distingue una variazione della scala temporale da un semplice
+salto del solo LO o da un singolo blocco mancante. L'origine fisica
+rimane da misurare sul riferimento o con un tono RF indipendente. Le
+40 interrogazioni M0 del run hanno riportato zero shortfall, e gli
+indici dell'adattatore contano solo le coppie arrivate al callback.
+[Schema a blocchi HackRF One](https://hackrf.readthedocs.io/en/stable/hardware_components.html).
+
+Il replay della stessa cattura con un worker, sul binario Windows Release
+in build/agnss-validation-msvc/Release/ngene.exe, ha elaborato 328.367.360
+coppie senza gap, overflow o errori di trasporto. Fra 31,71 e 32,64 s gli
+snapshot del primo replay a tempo reale mostrano sei uscite dal PLL
+(G10, G14, G12, G5, E7, G13). Un'uscita dal PLL comprende il ritorno in FLL
+o l'holdover e può conservare l'assegnazione. Le assegnazioni dipendono
+dal momento di esecuzione dei job di acquisizione. SHA-256 del binario
+6A3D15B9B7E1E967AC115AC1CB856F7D0B417392FAC2AC72AD46EFA26E982268.
+
+### Frequenza di campionamento e banda RF
+
+A 16,3676 Msps il flusso CI8 vale 32,7352 MB/s, il doppio rispetto
+a 8,1838 Msps. Con banda automatica, i profili osservati passano da 8 a
+15 MHz. Frequenza di campionamento e filtro possono quindi influenzare
+rispettivamente trasporto e carico di elaborazione, e la potenza fuori
+dalla banda utile che raggiunge l'ADC.
+
+Nelle registrazioni fisiche del 28 novembre con un altro esemplare
+HackRF, a parità di sample rate, sintonia e guadagni, il percentile 95
+della deviazione standard I nelle prime 11.500 finestre nominali da
+1 ms passa da 22,81 conteggi ADC con filtro da 15 MHz a 7,53 con
+filtro da 5 MHz. Le finestre sopra 15 conteggi passano da 1.196 a zero.
+Le componenti più forti fuori DC durante gli impulsi del run a 15 MHz
+sono intorno a −5 e −6 MHz. Sono registrazioni stop/start e questa
+misura descrive la sensibilità al filtro in quel setup. I dati non
+attribuiscono il salto di +117 Hz della cattura del 9 dicembre alla
+larghezza di banda.
+
+Due replay a tempo reale dei primi 120 s delle catture del 27 novembre
+(capture-2 HackRF e SiGe) usano lo stesso binario, due worker, 16 slot e
+lo stesso budget di acquisizione. Tra 30 e 120 s, su snapshot ogni
+circa 200 ms, la HackRF a 16,3676 Msps mostra minimo/mediana 10/16 PLL,
+due uscite isolate e nessuna caduta collettiva. La SiGe a 8,1838 Msps
+mostra 11/14 PLL e zero uscite osservate. Entrambi i replay arrivano
+a fine file selezionato con zero gap, overflow o errori di trasporto.
+Le catture sono state registrate in tempi diversi, con i rispettivi
+profili RF, e il replay non esercita il trasporto USB. La frequenza
+delle cadute in funzione del sample rate rimane da misurare in live
+con filtro, guadagni e sintonia fissi.
+
+Script, configurazioni, log e risultati del riesame sono sotto
+build/frontend-tracking-study-20261210/. I JSON timing-model.json,
+timing-model-31s.json e event-31s-carrier.json contengono le stime
+per satellite. Il primo replay SiGe a tempo reale si è interrotto per
+idle timeout ed è stato ripetuto fino alla fine del segmento impostato.
+Le enumerazioni libhackrf e PnP di Windows hanno rilevato zero HackRF
+disponibili durante il riesame.

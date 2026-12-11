@@ -1,0 +1,23 @@
+--- a/src/librtlsdr.c
++++ b/src/librtlsdr.c
+@@
++	/* Queue reads concurrently on WinUSB. Serial reads can leave the
++	 * RTL2832 endpoint FIFO full between requests, silently losing IQ. */
++#if defined(_WIN32) && LIBUSB_API_VERSION >= 0x0100010C
++	if (libusb_endpoint_supports_raw_io(dev->devh, 0x81) == 1) {
++		int maximum = libusb_get_max_raw_io_transfer_size(dev->devh, 0x81);
++		int packet = libusb_get_max_packet_size(libusb_get_device(dev->devh), 0x81);
++		if (maximum <= 0 || packet <= 0 || dev->xfer_buf_len > (uint32_t)maximum ||
++		    dev->xfer_buf_len % (uint32_t)packet) {
++			dev->async_status = RTLSDR_INACTIVE;
++			return LIBUSB_ERROR_INVALID_PARAM;
++		}
++		r = libusb_endpoint_set_raw_io(dev->devh, 0x81, 1);
++		if (r < 0) {
++			dev->async_status = RTLSDR_INACTIVE;
++			return r;
++		}
++	}
++#endif
++
+ 	_rtlsdr_alloc_async_buffers(dev);
