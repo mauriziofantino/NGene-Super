@@ -327,3 +327,11 @@ I cinque test Windows di tracking, demodulazione GPS e Galileo, PVT
 e adattatore HackRF simulato passano. Linux e macOS rimangono da eseguire
 sulla stessa revisione. Snapshot live e configurazione effettiva in
 `build/hackrf-recovery-19a94f30/`.
+
+La stessa build in replay a un worker ha elaborato 328.367.360 coppie
+della cattura HackRF del 9 dicembre, con zero gap, overflow ed errori
+di trasporto. Il transitorio storico resta osservabile. Sei GPS escono
+dal PLL nello snapshot a 31,817 s e sei a 32,642 s. I canali risultano
+ancora attivi nei due snapshot. I dati del replay sono nella sottocartella
+`replay` e la prova live stabile non dimostra l'eliminazione del
+transitorio o delle sue conseguenze sulla disponibilità del TOW.
