@@ -99,7 +99,7 @@ static void TestConfig(void)
         TNgConfig loaded;
         TNgError error = {{0}};
         NgConfigDefaults(&c);
-        c.frontend = NG_FRONTEND_HACKRF;
+        c.frontend = NG_FRONTEND_PLUTO;
         c.bladeFormat = NG_FORMAT_CI8;
         c.rtlIfGainDb = 48;
         c.galileoAcquisition.enabled = 1;
@@ -116,7 +116,7 @@ static void TestConfig(void)
         CHECK(profile != NULL && NgConfigWrite(profile, &c, &error) == NG_OK);
         rewind(profile);
         CHECK(NgConfigRead(profile, &loaded, &error) == NG_OK);
-        CHECK(loaded.frontend == NG_FRONTEND_HACKRF && loaded.replayPath[0] == '\0');
+        CHECK(loaded.frontend == NG_FRONTEND_PLUTO && loaded.replayPath[0] == '\0');
         CHECK(loaded.bladeFormat == NG_FORMAT_CI8);
         CHECK(loaded.rtlIfGainDb == 48);
         CHECK(loaded.tracking.dopplerSmoothingMs == 480);

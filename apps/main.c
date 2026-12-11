@@ -113,7 +113,7 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--list-devices") == 0) {
         TNgFrontendKind kind;
         result = NG_OK;
-        for (kind = NG_FRONTEND_HACKRF; kind <= NG_FRONTEND_SIGE;
+        for (kind = NG_FRONTEND_HACKRF; kind <= NG_FRONTEND_PLUTO;
              kind = (TNgFrontendKind)(kind + 1)) {
             if (NgFrontendAvailable(kind) && NgFrontendList(kind, stdout, &error) != NG_OK) {
                 result = NG_ERROR;

@@ -5,6 +5,9 @@
 #include "frontend/calibration_frontend.h"
 #include <string.h>
 #include "frontend/file.h"
+#ifdef NGENE_HAVE_PLUTO
+#include "frontend/pluto.h"
+#endif
 #ifdef NGENE_HAVE_SIGE
 #include "frontend/sige.h"
 #endif
@@ -42,6 +45,13 @@ int NgFrontendOpenNative(const TNgConfig *config, TNgFrontend *frontend, TNgErro
         return NgSigeOpen(config, frontend, error);
 #else
         return NgFail(error, "SiGe support is not compiled in");
+#endif
+    }
+    if (config->frontend == NG_FRONTEND_PLUTO) {
+#ifdef NGENE_HAVE_PLUTO
+        return NgPlutoOpen(config, frontend, error);
+#else
+        return NgFail(error, "Pluto support is not compiled in");
 #endif
     }
     if (config->frontend == NG_FRONTEND_FILE) {
@@ -157,6 +167,11 @@ int NgFrontendAvailable(TNgFrontendKind kind)
         return 0;
 #endif
     }
+#ifdef NGENE_HAVE_PLUTO
+    if (kind == NG_FRONTEND_PLUTO) {
+        return 1;
+    }
+#endif
     if (kind == NG_FRONTEND_FILE) {
         return 1;
     }
@@ -209,6 +224,11 @@ int NgFrontendList(TNgFrontendKind kind, FILE *output, TNgError *error)
         return NgBladerfList(output, error);
     }
 #endif
+#ifdef NGENE_HAVE_PLUTO
+    if (kind == NG_FRONTEND_PLUTO) {
+        return NgPlutoList(output, error);
+    }
+#endif
     (void)kind;
     return NgFail(error, "Selected native frontend is disabled in this build");
 }
@@ -244,6 +264,9 @@ int NgFrontendCapabilities(const TNgConfig *config, TNgFrontendCaps *caps, TNgEr
 #endif
     if (!NgFrontendAvailable(config->frontend)) {
         return NgFail(error, "Selected native frontend is disabled in this build");
+    }
+    if (config->frontend == NG_FRONTEND_PLUTO) {
+        return NgFail(error, "Pluto device limits query is unavailable");
     }
     if (config->frontend == NG_FRONTEND_SIGE) {
         caps->format = NG_FORMAT_CI8;

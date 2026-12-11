@@ -178,3 +178,30 @@ and alternatives considered.
 
 All maintained documentation is in English. Optional API documentation can be generated
 with `-DNGENE_WITH_DOCUMENTATION=ON` and the `ngene_docs` build target when Doxygen is installed.
+
+### ADALM-Pluto USB receive
+
+Enable `NGENE_WITH_PLUTO=ON` in the CMake configuration and provide
+libiio **0.x** with its USB backend. CMake locates `iio.h` and the
+library using its normal search paths or the explicit cache entries
+`NGENE_IIO_INCLUDE_DIR` and `NGENE_IIO_LIBRARY`. On Windows, install
+the signed ADALM-Pluto USB driver and set `NGENE_RUNTIME_DIRS` to the
+directory containing the libiio DLL and its dependencies. Use the
+EVO toolchain runtime for the Visual C++ DLLs. On Linux and macOS,
+use a libiio 0.x development package built with USB support and
+ensure the current user can access the USB interface.
+
+Use `ngene --list-devices` to enumerate the radio and
+`ngene --web --config config/gps-pluto.ini` to load the GNSS profile.
+Set `frontend.serial` when several Plutos are connected. Pluto RX uses
+one signed 12-bit I/Q pair per ADC tick, preserves all ADC bits, and
+publishes the LO, bandwidth and sample rate read back from hardware.
+The USB stream provides no hardware sample timestamp. RX uses slow
+attack AGC and sets the RF bandwidth from the requested sample rate.
+
+Windows hardware check on PlutoSDR Rev.C, firmware v0.32 and libiio 0.26.
+EVO processed 394,320,000 pairs with centered L1 and 257,216,000 pairs
+with a +300 kHz digital IF. The hardware returned 4,091,999 pairs/s and
+4,092,000 Hz RF bandwidth in both runs. EVO reported zero gaps, overflows
+and transport errors. Neither run acquired a tracking lock or produced a
+PVT fix. Native Linux and macOS verification is pending.

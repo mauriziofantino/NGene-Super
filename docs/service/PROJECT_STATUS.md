@@ -17,7 +17,7 @@ increments in [the incremental plan](PIANO_INCREMENTALE_EVO.md).
 The digital GNSS generator is at design review. The proposed first demo feeds GPS L1 C/A I/Q to a Cold receiver through local digital loopback. Generator throughput and end-to-end accuracy have yet to be measured. [Feasibility and scope](GENERATORE_GNSS.md) · [Acceptance plan](GENERATORE_GNSS_VALIDAZIONE.md).
 
 NGene EVO is a portable C11 GNSS receiver foundation with native HackRF, RTL-SDR,
-bladeRF RX0, and fixed-profile SiGe inputs; file replay; shared-stream recording;
+bladeRF RX0, fixed-profile SiGe, and optional USB ADALM-Pluto inputs; file replay; shared-stream recording;
 browser diagnostics; and modular DSP and channel interfaces.
 
 The web Receiver supports editing, exporting and saving the loaded RX and GNSS profile

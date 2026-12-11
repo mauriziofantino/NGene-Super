@@ -13,7 +13,8 @@ typedef enum {
     NG_FRONTEND_HACKRF,
     NG_FRONTEND_RTLSDR,
     NG_FRONTEND_BLADERF,
-    NG_FRONTEND_SIGE
+    NG_FRONTEND_SIGE,
+    NG_FRONTEND_PLUTO
 } TNgFrontendKind;
 
 /** @brief Mandatory stream-buffer overflow policy. */

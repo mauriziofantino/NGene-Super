@@ -443,6 +443,9 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
         if (strcmp(value, "bladerf") == 0) {
             c->frontend = NG_FRONTEND_BLADERF;
             return NG_OK;
+        } else if (strcmp(value, "pluto") == 0) {
+            c->frontend = NG_FRONTEND_PLUTO;
+            return NG_OK;
         } else if (strcmp(value, "sige") == 0) {
             c->frontend = NG_FRONTEND_SIGE;
             return NG_OK;
@@ -818,7 +821,7 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
     if (config->recordingPreConditioning != 0 && config->recordingPreConditioning != 1) {
         return NgFail(error, "Invalid recording point");
     }
-    if (config->frontend < NG_FRONTEND_FILE || config->frontend > NG_FRONTEND_SIGE) {
+    if (config->frontend < NG_FRONTEND_FILE || config->frontend > NG_FRONTEND_PLUTO) {
         return NgFail(error, "Unsupported frontend");
     }
     if (config->sampleRateHz == 0 ||
@@ -857,6 +860,7 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
     }
     {
         TNgSampleFormat native = config->frontend == NG_FRONTEND_BLADERF  ? config->bladeFormat
+                                 : config->frontend == NG_FRONTEND_PLUTO  ? NG_FORMAT_SC16_Q11
                                  : config->frontend == NG_FRONTEND_RTLSDR ? NG_FORMAT_CU8
                                  : config->frontend == NG_FRONTEND_FILE   ? config->replayFormat
                                                                           : NG_FORMAT_CI8;
@@ -953,6 +957,7 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
                 config->frontend == NG_FRONTEND_HACKRF    ? "hackrf"
                 : config->frontend == NG_FRONTEND_RTLSDR  ? "rtlsdr"
                 : config->frontend == NG_FRONTEND_SIGE    ? "sige"
+                : config->frontend == NG_FRONTEND_PLUTO   ? "pluto"
                 : config->frontend == NG_FRONTEND_BLADERF ? "bladerf"
                                                           : "file",
                 config->sampleRateHz, config->centerFrequencyHz) < 0) {

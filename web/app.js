@@ -12,7 +12,7 @@ let receiverWorkspace = null, activeWorkspaceView = 'journey';
 const $ = id => document.getElementById(id);
 let receiverConfiguration = null, moduleForm = null;
 const fields = [
-  ['Frontend', 'frontend.type', 'Source', 'select', ['file', 'hackrf', 'rtlsdr', 'bladerf', 'sige']],
+  ['Frontend', 'frontend.type', 'Source', 'select', ['file', 'hackrf', 'rtlsdr', 'bladerf', 'sige', 'pluto']],
   ['Frontend', 'frontend.serial', 'Device serial', 'text', null, '', 'Empty selects the only connected device of the selected type'],
   ['Frontend', 'frontend.sample_rate_hz', 'Sample rate', 'number', null, 'pairs/s'],
   ['Frontend', 'frontend.center_frequency_hz', 'SDR hardware tuning frequency', 'number', null, 'Hz'],
@@ -565,6 +565,7 @@ const sourceDefaults = {
     'rtlsdr.bias_tee':'false'},
   bladerf: {'frontend.sample_rate_hz':'16000000', 'bladerf.gain_db':'30',
     'bladerf.format':'SC16_Q11'},
+  pluto: {'frontend.sample_rate_hz':'4092000'},
   sige: {'frontend.sample_rate_hz':'8183800', 'frontend.center_frequency_hz':'1575381500'}
 };
 function restoreSourceDefaults(source) {
@@ -623,11 +624,12 @@ function controls() {
   for (const field of $('configForm').elements) {
     if (field.name && !moduleForm?.definitions.has(field.name)) field.disabled = !canEdit;
   }
-  for (const id of ['browseReplay', 'deviceLimits']) $(id).disabled = !ready;
-  for (const id of ['filePreset', 'hackrfPreset', 'rtlPreset', 'bladePreset', 'sigePreset', 'loadIni', 'useIni', 'iniEditor']) $(id).disabled = !canEdit;
+  $('browseReplay').disabled = !ready;
+  $('deviceLimits').disabled = !ready || values['frontend.type'] === 'pluto';
+  for (const id of ['filePreset', 'hackrfPreset', 'rtlPreset', 'bladePreset', 'sigePreset', 'plutoPreset', 'loadIni', 'useIni', 'iniEditor']) $(id).disabled = !canEdit;
   $('exportIni').disabled = Object.keys(savedValues).length === 0;
   $('reconnect').hidden = !quitting;
-  $('calibrateGains').disabled = !ready || ['file','sige'].includes(values['frontend.type']) || !capabilities?.[values['frontend.type']];
+  $('calibrateGains').disabled = !ready || ['file','sige','pluto'].includes(values['frontend.type']) || !capabilities?.[values['frontend.type']];
   $('cancelCalibration').classList.toggle('hidden', !calibrationBusy);
   $('cancelCalibration').disabled = !connected() || !calibrationBusy || calibrationStopRequested;
   $('cancelCalibration').textContent = calibrationStopRequested ? 'Stopping…' : 'Stop calibration';
@@ -661,7 +663,8 @@ function controls() {
 function sourceUnavailable() {
   const name = savedValues['frontend.type'];
   if (!capabilities || !name || name === 'file' || capabilities[name] !== false) return '';
-  const label = {sige:'SiGe', hackrf:'HackRF', rtlsdr:'RTL-SDR', bladerf:'bladeRF'}[name] || name;
+  const label = {pluto:'ADALM-Pluto', sige:'SiGe', hackrf:'HackRF', rtlsdr:'RTL-SDR', bladerf:'bladeRF'}[name] || name;
+  if (name === 'pluto') return 'Build with NGENE_WITH_PLUTO=ON and libiio 0.x to enable ADALM-Pluto.';
   return label + ' support is not compiled into this executable. Build with cmake -DMULTISDR=ON -P build.cmake, then start the executable from the -multisdr directory.';
 }
 const sourceConfigured = () => !sourceUnavailable() &&
@@ -904,7 +907,7 @@ function renderStatus(next) {
   const actual = live ? next.actual_sample_rate_hz || fs : fs;
   const replayName = savedValues['replay.path']?.split(/[\\/]/).at(-1);
   const sourceName = source === 'file' && replayName ? 'Recorded I/Q · ' + replayName :
-    ({hackrf:'HackRF', rtlsdr:'RTL-SDR', bladerf:'bladeRF', sige:'SiGe', file:'Recorded I/Q'})[source] || source;
+    ({hackrf:'HackRF', rtlsdr:'RTL-SDR', bladerf:'bladeRF', sige:'SiGe', pluto:'ADALM-Pluto', file:'Recorded I/Q'})[source] || source;
   $('streamDescription').textContent = `${sourceName} · RF ${(hardware / 1e6).toFixed(6)} MHz · ${(actual / 1e6).toFixed(6)} Msps${live ? '' : ' (configured)'}`;
   $('processed').textContent = pairs(next.processed_samples); $('windows').textContent = `${pairs(next.windows)} common windows`;
   let rate = null;
@@ -1996,7 +1999,7 @@ $('importIni').addEventListener('change', async event => { try { const file = ev
 $('exportIni').addEventListener('click', () => { const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'})), link = document.createElement('a'); link.href = url; link.download = 'receiver-' + new Date().toISOString().replaceAll(':', '-') + '.ini'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
 for (const [id, source] of Object.entries({
   filePreset:'file', hackrfPreset:'hackrf', rtlPreset:'rtlsdr',
-  bladePreset:'bladerf', sigePreset:'sige'
+  bladePreset:'bladerf', sigePreset:'sige', plutoPreset:'pluto'
 })) {
   $(id).addEventListener('click', () => restoreSourceDefaults(source));
 }
