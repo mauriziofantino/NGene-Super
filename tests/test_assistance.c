@@ -69,6 +69,50 @@ static int FeedSnapshot(void)
     return 0;
 }
 
+/** A clock-only publication must trigger new assisted acquisition predictions. */
+static int ClockSnapshot(void)
+{
+    static TNgAssistance reader;
+    char directory[384], path[448];
+    CHECK(NgDirectoryPrepare("ngene-assistance-clock-test", directory, sizeof(directory)) == 0);
+    snprintf(path, sizeof(path), "%s/assistance-time.txt", directory);
+    FILE *input = fopen(path, "w");
+    CHECK(input != NULL);
+    const double measured = NgAssistanceHostTime();
+    CHECK(measured > 0);
+    fprintf(input, "NGTIME1\n%.17g 0.125 0.001 30\n", measured);
+    CHECK(fclose(input) == 0);
+    NgAssistanceOpen(&reader, directory, 0);
+    NgAssistanceStartFeed(&reader, directory, NG_START_COLD);
+    int changed = 0;
+    for (unsigned attempt = 0; attempt < 400 && !reader.clock.measuredUnix; ++attempt) {
+        changed |= NgAssistancePollFeed(&reader);
+        if (!reader.clock.measuredUnix) {
+            NgSleepMs(10);
+        }
+    }
+    const int repeated = NgAssistancePollFeed(&reader);
+    NgAssistanceStopFeed(&reader);
+    CHECK(changed && !repeated);
+    CHECK(reader.clock.measuredUnix == measured);
+    CHECK(NgAssistanceNow(&reader, measured + 0.25) == measured + 0.375);
+    snprintf(path, sizeof(path), "%s/assistance-providers.json", directory);
+    input = fopen(path, "w");
+    CHECK(input != NULL);
+    fputs("{\"version\":1,\"providers\":[]}\n", input);
+    CHECK(fclose(input) == 0);
+    memset(&reader, 0, sizeof(reader));
+    NgAssistanceOpen(&reader, directory, 1);
+    NgAssistanceStartFeed(&reader, directory, NG_START_ASSISTED);
+    const double startupMeasurement = reader.clock.measuredUnix;
+    NgAssistanceStopFeed(&reader);
+    NgDirectoryRemoveFile(directory, "assistance-time.txt");
+    NgDirectoryRemoveFile(directory, "assistance-providers.json");
+    NgDirectoryRemoveFile(directory, "assistance-status.json");
+    CHECK(startupMeasurement == measured);
+    return 0;
+}
+
 /** @brief Exercise a direct RINEX import and the live native worker with no subprocess. */
 static int NativeRinex(void)
 {
@@ -339,6 +383,7 @@ int main(int argc, char **argv)
     NgDirectoryRemoveFile(absolute, "navigation-import.txt");
     NgDirectoryRemoveFile(absolute, "navigation-cache.txt");
     CHECK(FeedSnapshot() == 0);
+    CHECK(ClockSnapshot() == 0);
     CHECK(NativeRinex() == 0);
     CHECK(NativeRtcm() == 0);
     puts(

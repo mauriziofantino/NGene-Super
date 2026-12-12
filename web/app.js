@@ -2129,6 +2129,95 @@ for (const id of analysisChoices) $(id).addEventListener('change', () => {
   } else controls();
 });
 $('recordStart').addEventListener('click', () => command('recording/start')); $('recordStop').addEventListener('click', () => command('recording/stop'));
+
+let scheduleBusy = false;
+let scheduleLoading = false;
+let scheduleRendered = '';
+const scheduleLabels = {waiting: 'Scheduled', starting: 'Starting', recording: 'Recording',
+  finishing: 'Finishing', completed: 'Completed', missed: 'Missed', interrupted: 'Interrupted',
+  failed: 'Failed to start'};
+const scheduleDate = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+const scheduleMessage = $('scheduleMessage');
+$('scheduleTimezone').textContent =
+  'Times use ' + scheduleDate.resolvedOptions().timeZone + '. The service runs the schedule with the browser closed.';
+function renderRecordingSchedule(data) {
+  $('scheduleAdd').disabled = data.storage_error;
+  if (data.storage_error) scheduleMessage.textContent = 'The receiver could not read or write the schedule.';
+  const signature = JSON.stringify(data);
+  if (signature === scheduleRendered) return;
+  scheduleRendered = signature;
+  const rows = document.createDocumentFragment();
+  for (const entry of data.entries.slice().sort((a, b) => a.start_unix - b.start_unix)) {
+    const row = document.createElement('tr');
+    for (const value of [scheduleDate.format(entry.start_unix * 1000),
+      scheduleDate.format(entry.end_unix * 1000), scheduleLabels[entry.state]]) {
+      row.insertCell().textContent = value;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary';
+    button.textContent = entry.state === 'waiting' ? 'Cancel' : 'Remove';
+    button.disabled = data.storage_error || ['starting', 'recording', 'finishing'].includes(entry.state);
+    button.addEventListener('click', () => editRecordingSchedule('recording/schedule/remove', {id: entry.id}));
+    row.insertCell().append(button);
+    rows.append(row);
+  }
+  if (!rows.childNodes.length) {
+    const row = document.createElement('tr');
+    const cell = row.insertCell();
+    cell.colSpan = 4;
+    cell.textContent = 'No scheduled recordings.';
+    rows.append(row);
+  }
+  $('recordScheduleEntries').replaceChildren(rows);
+}
+async function refreshRecordingSchedule() {
+  if (activeWorkspaceView !== 'record' || !connected() || scheduleBusy || scheduleLoading) return;
+  scheduleLoading = true;
+  try {
+    const data = await api('recording/schedule');
+    if (!scheduleBusy) renderRecordingSchedule(data);
+  } catch (error) {
+    scheduleMessage.textContent = error.message;
+  } finally {
+    scheduleLoading = false;
+  }
+}
+async function editRecordingSchedule(route, body) {
+  if (scheduleBusy || !connected()) return;
+  scheduleBusy = true;
+  $('scheduleAdd').disabled = true;
+  scheduleMessage.textContent = '';
+  try {
+    renderRecordingSchedule(await api(route, body));
+  } catch (error) {
+    scheduleMessage.textContent = error.message;
+    $('scheduleAdd').disabled = false;
+  } finally {
+    scheduleBusy = false;
+  }
+}
+$('scheduleMode').addEventListener('change', () => {
+  const duration = $('scheduleMode').value === 'duration';
+  $('scheduleDurationField').hidden = !duration;
+  $('scheduleDuration').disabled = !duration;
+  $('scheduleEndField').hidden = duration;
+  $('scheduleEnd').disabled = duration;
+});
+$('recordScheduleForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const start = Date.parse($('scheduleStart').value) / 1000;
+  const end = $('scheduleMode').value === 'duration'
+    ? start + Math.round(Number($('scheduleDuration').value) * 60)
+    : Date.parse($('scheduleEnd').value) / 1000;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    scheduleMessage.textContent = 'Choose a start and an end after it.';
+    return;
+  }
+  editRecordingSchedule('recording/schedule', {start_unix: start, end_unix: end});
+});
+setInterval(refreshRecordingSchedule, 1000);
+
 $('reloadFiles').addEventListener('click', refreshFiles); $('clearLog').addEventListener('click', () => $('events').replaceChildren());
 $('pausePlot').addEventListener('click', () => { paused = !paused; if(paused)waterfallScroll.pause(performance.now());else waterfallScroll.resume(performance.now());$('pausePlot').textContent = paused ? 'Resume plots' : 'Pause plots'; if (!paused && status)renderAnalysis(status.analysis,status.revision);if(!paused)animateWaterfallScroll();requestStatus(); });
 $('useIni').addEventListener('click', () => { try { values = parseIni($('iniEditor').value); buildForm(); dirtyState(true); } catch (error) { notice(error.message, true); } });
@@ -2312,6 +2401,7 @@ receiverWorkspace = createReceiverWorkspace({
   },
   onViewChange(view) {
     activeWorkspaceView = view;
+    if (view === 'record') refreshRecordingSchedule();
     openQuickRx(false);
     if (view === 'source' && !sharedTopics.has(selectedSettings)) selectSettings('source');
     if (view === 'setup' && sharedTopics.has(selectedSettings)) selectSettings('receiver');

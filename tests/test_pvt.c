@@ -192,6 +192,30 @@ static void Estimators(TNgTrackingSnapshot channels[64], const double receiver[3
     }
 }
 
+/** A single BeiDou row adds a free clock but no position information. */
+static void CheckSingletonBeiDou(TNgTrackingSnapshot channels[64])
+{
+    TNgPvtSnapshot conventional, mixed;
+    const unsigned disabled[] = {5, 6, 8, 9};
+    for (unsigned index = 0; index < sizeof(disabled) / sizeof(disabled[0]); ++index) {
+        channels[disabled[index]].active = 0;
+    }
+    channels[7].active = 0;
+    NgPvtCompute(channels, 7, 2400000, 2400000, &conventional);
+    channels[7].active = 1;
+    const double transmitTime = channels[7].navigation.transmitTimeSeconds;
+    channels[7].navigation.transmitTimeSeconds -= 500.0 / C;
+    NgPvtCompute(channels, 7, 2400000, 2400000, &mixed);
+    channels[7].navigation.transmitTimeSeconds = transmitTime;
+    for (unsigned index = 0; index < sizeof(disabled) / sizeof(disabled[0]); ++index) {
+        channels[disabled[index]].active = 1;
+    }
+    CHECK(conventional.available && mixed.available && mixed.beidou == 1);
+    CHECK(conventional.codeDegreesOfFreedom == 0 && mixed.codeDegreesOfFreedom == 0);
+    CHECK(hypot(hypot(mixed.ecef[0] - conventional.ecef[0], mixed.ecef[1] - conventional.ecef[1]),
+                mixed.ecef[2] - conventional.ecef[2]) < 0.001);
+}
+
 /** Create a diverse healthy circular-orbit constellation and exact synthetic transmit times. */
 static void Fixture(unsigned mask, int rollover)
 {
@@ -283,8 +307,10 @@ static void Fixture(unsigned mask, int rollover)
     CHECK(solution.available && solution.velocityAvailable && solution.satellites == 10);
     CHECK(solution.dopAvailable && solution.skyCount == 10);
     CHECK(solution.residualRms < 0.02);
+    CHECK(solution.codeDegreesOfFreedom == 10 - 3 - count);
     CheckDop(&solution);
     if (mask == 7 && !rollover) {
+        CheckSingletonBeiDou(channels);
         Estimators(channels, receiver);
     }
     if (mask == 1 || mask == 3) {

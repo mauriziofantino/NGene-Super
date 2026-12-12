@@ -449,10 +449,10 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
         TNgChannelPool *pool = bank->pool;
         const int useAssistance =
             pool->assistance.path[0] && pool->config.startMode != NG_START_COLD;
-        const int imported = useAssistance && NgAssistancePollFeed(&pool->assistance);
-        const double hostUnix = (double)time(NULL);
+        const int assistanceChanged = useAssistance && NgAssistancePollFeed(&pool->assistance);
+        const double hostUnix = useAssistance ? NgAssistanceHostTime() : (double)time(NULL);
         const double now = NgAssistanceNow(&pool->assistance, hostUnix);
-        if (imported) {
+        if (assistanceChanged) {
             ApplyAcquisitionAssistance(pool, hostUnix);
         }
         NgAssistanceUpdate(&pool->assistance, pool->slots, NULL, now);
@@ -496,8 +496,8 @@ void NgTrackingBankAssistance(TNgTrackingBank *bank, const char *profileDirector
     NgAssistanceOpen(&pool->assistance, profileDirectory, usePrevious);
     if (usePrevious) {
         NgAssistanceSetPosition(&pool->assistance, &pool->config);
-        ApplyAcquisitionAssistance(pool, (double)time(NULL));
         NgAssistanceStartFeed(&pool->assistance, profileDirectory, pool->config.startMode);
+        ApplyAcquisitionAssistance(pool, NgAssistanceHostTime());
     }
 }
 

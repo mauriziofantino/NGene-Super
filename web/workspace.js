@@ -402,10 +402,13 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     navigationTable.append(nt);
     const observed=selected==='tracking'&&live?.state==='running'?location.hash.match(/^#tracking[/]([0-9]+)$/):null;
     onChannelInterest(observed?Number(observed[1]):0);
-    const pvt=display?.pvt, pvtState=document.querySelector('[data-pvt-state]');
+    const receiverRunning = live?.state === 'running' && (!live.modular || live.receiver_active);
+    const pvt = receiverRunning ? live.pvt : null;
+    const pvtState = document.querySelector('[data-pvt-state]');
     pvtMap.setVisible(selected === 'pvt');
     generatorMap.setVisible(selected === 'generator');
-    pvtMap.update(live?.pvt, live?.run_id, live?.state === 'running');
+    pvtMap.update(pvt, receiverRunning ? `${live.run_id}:${live.receiver_generation ?? 0}` : null,
+      receiverRunning);
     renderSkyplot(pvt);
     pvtState.textContent=pvt?.available?'Broadcast least-squares solution':'No solution available';
     document.querySelector('[data-pvt-counts]').textContent=pvt?`${pvt.available?'Used measurements':'Eligible measurements'}: ${pvt.satellites ?? 0} (GPS ${pvt.gps ?? 0}, Galileo ${pvt.galileo ?? 0}, BeiDou ${pvt.beidou ?? 0}) | Epoch ${pvt.epoch ?? '—'}, sample ${pvt.sample ?? '—'}`:'Waiting for receiver';
@@ -432,6 +435,15 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
       const description = document.createElement('dd');
       term.textContent = 'Ionosphere corrections';
       description.textContent = `GPS ${gps} · Galileo ${galileo} · BeiDou ${beidou}`;
+      pvtValues.append(term, description);
+    }
+    if (pvt?.available && Number.isInteger(pvt.code_degrees_of_freedom)) {
+      const term = document.createElement('dt');
+      const description = document.createElement('dd');
+      term.textContent = 'Fix quality';
+      description.textContent = pvt.code_degrees_of_freedom === 0
+        ? 'Degraded (no redundant code measurements)'
+        : 'Code residual check passed (' + pvt.code_degrees_of_freedom + ' degrees of freedom)';
       pvtValues.append(term, description);
     }
     if(pvt?.available) for(const [label,value] of [['Latitude',pvt.latitude_deg.toFixed(8)+' deg'],['Longitude',pvt.longitude_deg.toFixed(8)+' deg'],['Ellipsoidal height',pvt.height_m.toFixed(2)+' m'],['Epoch code residual RMS',pvt.residual_rms_m.toFixed(2)+' m'],['Nominal receiver TOW',pvt.tow_seconds.toFixed(6)+' s'],['Velocity ECEF',pvt.velocity_available?[pvt.velocity_x_mps,pvt.velocity_y_mps,pvt.velocity_z_mps].map(v=>v.toFixed(3)).join(', ')+' m/s':'Unavailable']]) {

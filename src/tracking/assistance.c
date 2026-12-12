@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "tracking/assistance_providers.h"
 
 /** Local-reuse cap for both toe and toc, in seconds; broadcast solver checks still apply. */
@@ -301,6 +302,15 @@ static TNgAssistTime ReadTimeReference(const char *path)
     return clock;
 }
 
+/** Read high-resolution wall time for coarse UTC and provider diagnostics. */
+double NgAssistanceHostTime(void)
+{
+    struct timespec now;
+    return timespec_get(&now, TIME_UTC) == TIME_UTC
+               ? (double)now.tv_sec + (double)now.tv_nsec * 1e-9
+               : 0;
+}
+
 /** Apply a current coarse UTC reference without changing sample-derived navigation time. */
 double NgAssistanceNow(const TNgAssistance *assistance, double hostUnix)
 {
@@ -367,6 +377,10 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNg
     memcpy(feed->importPath, assistance->importPath, sizeof(feed->importPath));
     snprintf(feed->timePath, sizeof(feed->timePath), "%s/assistance-time.txt", directory);
     feed->mode = mode;
+    if (mode != NG_START_COLD) {
+        assistance->clock = ReadTimeReference(feed->timePath);
+        feed->clock = assistance->clock;
+    }
     NgAtomicSet(&feed->stop, 0);
     if (NgThreadStart(&feed->thread, FeedWorker, feed) != 0) {
         NgMutexDestroy(&feed->mutex);
@@ -383,8 +397,13 @@ int NgAssistancePollFeed(TNgAssistance *assistance)
     if (!feed || !NgMutexTryLock(&feed->mutex)) {
         return 0;
     }
-    int changed = 0;
-    assistance->clock = feed->clock;
+    const TNgAssistTime *published = &feed->clock;
+    const TNgAssistTime *current = &assistance->clock;
+    int changed = current->measuredUnix != published->measuredUnix ||
+                  current->offsetSeconds != published->offsetSeconds ||
+                  current->uncertaintySeconds != published->uncertaintySeconds ||
+                  current->validSeconds != published->validSeconds;
+    assistance->clock = *published;
     if (feed->ready) {
         for (unsigned bank = 0; bank < 3; ++bank) {
             for (unsigned prnIndex = 0; prnIndex < NG_SATELLITE_MAX_PRN; ++prnIndex) {

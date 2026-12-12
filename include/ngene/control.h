@@ -58,6 +58,8 @@ typedef struct {
     uint64_t completedCommandId;
     /** Identifier increased for each newly accepted receiver run. */
     uint64_t runId;
+    /** Generation increased when a GNSS scheduler attaches to the stream. */
+    uint64_t receiverGeneration;
     /** Nonzero if the completed command succeeded. */
     int commandOk;
     /** Copied common-engine counters. */
@@ -215,6 +217,7 @@ typedef struct {
     uint64_t revision;             /**< Current configuration revision. */
     uint64_t commandId;            /**< Most recently accepted command. */
     uint64_t completedCommandId;   /**< Most recently completed command. */
+    uint64_t recordingStartCommandId; /**< Accepted command that opened this recording. */
     char recordingName[160];       /**< Active capture basename. */
     char outputDirectory[320];     /**< Receiver-side capture directory. */
     /** Active file input path, empty for an SDR. */

@@ -135,6 +135,9 @@ Prefix: `/api/v1`. Responses are JSON; 64-bit counters and revisions are **decim
 | GET `/status` | State, commands, counters, directory, recording information, diagnostic snapshots, acquisition results, tracking and PVT |
 | POST `/receiver/start`, `/receiver/stop` | `{revision:"…"}`; 202 response with command_id |
 | POST `/recording/start`, `/recording/stop` | `{revision:"…"}`; same asynchronous contract |
+| GET `/recording/schedule` | Persisted entries, UTC Unix seconds and lifecycle status |
+| POST `/recording/schedule` | `{start_unix, end_unix}` appends one window |
+| POST `/recording/schedule/remove` | `{id:"…"}` removes a pending or finished entry |
 | GET `/files` | Revision/directory and up to 200 selected files, sizes, closed and truncated flags |
 | POST `/files/delete` | `{name, revision}`; deletes one closed file in the current directory |
 | POST `/replay-files/browse` | `{path?, filter?}`; receiver directories and CI8/CU8/SC16 Q11 files, up to 500 entries |
@@ -192,6 +195,34 @@ telemetry, including C63.
 
 Plot refresh and pause are browser runtime settings. The observation module's
 parameters use the `/analysis/config` runtime API described in [ANALYSIS.md](ANALYSIS.md).
+
+## Scheduled recordings
+
+In **Recording & replay**, choose a start date and time and set either a
+duration in minutes or an end date and time. **Add to schedule** appends
+another window. The queue accepts up to 64 entries. Pending entries can
+be cancelled and finished entries can be removed. The browser displays
+local dates and sends whole UTC seconds to the service.
+
+The profile stores the queue in recording-schedule.txt. Pending windows
+survive a service restart. The service must run during a window for
+recording to occur. If it starts during a pending window, it can record
+the remaining time. Expired windows are marked missed. Overlapping
+windows are rejected. An existing manual recording keeps its ownership
+and may occupy a scheduled window. The schedule uses the source and
+capture settings from the receiver profile when the window opens. It
+creates a separate capture via the normal recorder for each entry.
+**Stop recording** also stops the current scheduled capture when needed.
+
+Turning off the GNSS receiver clears the fix, satellite skyplot and
+position track. With a fresh GNSS scheduler, the PVT view waits for a new
+solution even if the shared input has continued streaming.
+
+On Windows x64, `tests/web_record_schedule.cjs` verified append, overlap
+rejection, service restart, two scheduled files and both form modes with
+Edge. `tests/web_pvt_map.cjs` verified the reset after switching off and
+restarting GNSS on the same streaming run. Native Linux and macOS checks
+are pending.
 
 ## Optional browser test
 

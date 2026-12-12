@@ -19,6 +19,7 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /** @brief Maximum request body bytes including bounded configuration JSON. */
 #define MAX_BODY 16384
@@ -55,6 +56,30 @@
 /** @brief Forward declaration for bounded diagnostic subscriber state. */
 typedef struct TNgWebSession TNgWebSession;
 
+
+/** @brief Profile-owned schedule entry and its transient controller command. */
+typedef enum {
+    NG_SCHEDULE_WAITING,
+    NG_SCHEDULE_STARTING,
+    NG_SCHEDULE_RECORDING,
+    NG_SCHEDULE_FINISHING,
+    NG_SCHEDULE_COMPLETED,
+    NG_SCHEDULE_MISSED,
+    NG_SCHEDULE_INTERRUPTED,
+    NG_SCHEDULE_FAILED
+} TNgScheduleState;
+
+#define NG_SCHEDULE_CAPACITY 64
+#define NG_SCHEDULE_MAX_UNIX INT64_C(253402300799)
+
+typedef struct {
+    uint64_t id;
+    int64_t startUnix, endUnix;
+    TNgScheduleState state;
+    uint64_t commandId;
+    double monotonicDeadline;
+} TNgScheduledRecording;
+
 /** @brief Local HTTP service with one selected file or native SDR source. */
 typedef struct {
     /** Owned controller for the single configured file or SDR input. */
@@ -65,6 +90,11 @@ typedef struct {
     TNgMutex jsonMutex;
     /** Serializes start/stop requests with file ownership checks and device capability queries. */
     TNgMutex commandMutex;
+    TNgScheduledRecording schedule[NG_SCHEDULE_CAPACITY]; /**< Guarded by commandMutex. */
+    unsigned scheduleCount;
+    uint64_t scheduleNextId;
+    int scheduleError;
+    char schedulePath[384];
     int waterfallBusy; /**< Bounds concurrent frozen STFT allocations; guarded by commandMutex. */
     /** Atomic shutdown request polled by the service owner. */
     TNgAtomicInt quit;
@@ -915,6 +945,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             Number(p, "longitude_deg", s->longitude * 57.29577951308232);
             Number(p, "height_m", s->height);
             Number(p, "residual_rms_m", s->residualRms);
+            Number(p, "code_degrees_of_freedom", s->codeDegreesOfFreedom);
             Number(p, "clock_gps_m", s->clockGps);
             Number(p, "clock_galileo_m", s->clockGalileo);
             if (s->beidou) {
@@ -1086,6 +1117,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
     Counter(object, "revision", status->revision);
     Counter(object, "active_revision", status->activeRevision);
     Counter(object, "run_id", status->runId);
+    Counter(object, "receiver_generation", status->receiverGeneration);
     Counter(object, "command_id", status->commandId);
     Counter(object, "completed_command_id", status->completedCommandId);
     cJSON_AddBoolToObject(object, "command_ok", status->commandOk);
@@ -1441,6 +1473,237 @@ static int GuardedCommand(TNgWebServer *server, TNgControl *control, TNgCommand 
             : NgControlRequest(control, command, revision, id, error);
     NgMutexUnlock(&server->commandMutex);
     return result;
+}
+
+
+/** @brief Atomically save the queue, with command ownership confined to this process. */
+static int SaveSchedule(TNgWebServer *server)
+{
+    char temporary[sizeof(server->schedulePath) + 4];
+    snprintf(temporary, sizeof(temporary), "%s.tmp", server->schedulePath);
+    FILE *file = fopen(temporary, "w");
+    if (!file) {
+        return 0;
+    }
+    fprintf(file, "NGRECSCHEDULE1\n");
+    for (unsigned index = 0; index < server->scheduleCount; ++index) {
+        const TNgScheduledRecording *slot = &server->schedule[index];
+        fprintf(file, "%" PRIu64 " %" PRId64 " %" PRId64 " %u\n", slot->id, slot->startUnix,
+                slot->endUnix, (unsigned)slot->state);
+    }
+    const int failed = ferror(file);
+    if (fclose(file) != 0 || failed || NgFileReplace(temporary, server->schedulePath) != 0) {
+        remove(temporary);
+        return 0;
+    }
+    return 1;
+}
+
+/** @brief Restore pending windows. A previously started capture cannot be resumed. */
+static void LoadSchedule(TNgWebServer *server, const char *profileDirectory)
+{
+    snprintf(server->schedulePath, sizeof(server->schedulePath), "%s/recording-schedule.txt",
+             profileDirectory);
+    FILE *file = fopen(server->schedulePath, "r");
+    if (!file) {
+        server->scheduleError = errno != ENOENT;
+        return;
+    }
+    char line[128];
+    int valid = fgets(line, sizeof(line), file) && strcmp(line, "NGRECSCHEDULE1\n") == 0;
+    while (valid && fgets(line, sizeof(line), file)) {
+        TNgScheduledRecording slot = {0};
+        unsigned state = 0;
+        char extra;
+        valid = server->scheduleCount < NG_SCHEDULE_CAPACITY &&
+                sscanf(line, "%" SCNu64 " %" SCNd64 " %" SCNd64 " %u %c", &slot.id, &slot.startUnix,
+                       &slot.endUnix, &state, &extra) == 4 &&
+                slot.id > server->scheduleNextId && slot.id != UINT64_MAX && slot.startUnix > 0 &&
+                slot.startUnix < slot.endUnix && slot.endUnix <= NG_SCHEDULE_MAX_UNIX &&
+                state <= NG_SCHEDULE_FAILED;
+        if (valid) {
+            slot.state = state >= NG_SCHEDULE_STARTING && state <= NG_SCHEDULE_FINISHING
+                             ? NG_SCHEDULE_INTERRUPTED
+                             : (TNgScheduleState)state;
+            server->schedule[server->scheduleCount++] = slot;
+            server->scheduleNextId = slot.id;
+        }
+    }
+    server->scheduleError = !valid || ferror(file);
+    fclose(file);
+}
+
+/** @brief Describe the receiver's persisted recording queue under the command mutex. */
+static int ScheduleReply(TNgWebServer *server, struct mg_connection *connection)
+{
+    static const char *const states[] = {"waiting",   "starting", "recording",   "finishing",
+                                         "completed", "missed",   "interrupted", "failed"};
+    cJSON *reply = cJSON_CreateObject();
+    cJSON *entries = cJSON_AddArrayToObject(reply, "entries");
+    NgMutexLock(&server->commandMutex);
+    cJSON_AddBoolToObject(reply, "storage_error", server->scheduleError);
+    for (unsigned index = 0; index < server->scheduleCount; ++index) {
+        const TNgScheduledRecording *slot = &server->schedule[index];
+        cJSON *entry = cJSON_CreateObject();
+        if (entry && cJSON_AddItemToArray(entries, entry)) {
+            Counter(entry, "id", slot->id);
+            Number(entry, "start_unix", (double)slot->startUnix);
+            Number(entry, "end_unix", (double)slot->endUnix);
+            String(entry, "state", states[slot->state]);
+        } else {
+            cJSON_Delete(entry);
+        }
+    }
+    NgMutexUnlock(&server->commandMutex);
+    return JsonReply(connection, 200, reply);
+}
+
+/** @brief Validate one whole-second Unix time suitable for the supported calendar. */
+static int ScheduleTime(const cJSON *value)
+{
+    return cJSON_IsNumber(value) && value->valuedouble > 0 &&
+           value->valuedouble <= (double)NG_SCHEDULE_MAX_UNIX &&
+           floor(value->valuedouble) == value->valuedouble;
+}
+
+/** @brief Append or remove one queue entry and commit the edit before acknowledging it. */
+static int EditSchedule(TNgWebServer *server, struct mg_connection *connection, cJSON *body,
+                        int removeEntry)
+{
+    const cJSON *start = cJSON_GetObjectItemCaseSensitive(body, "start_unix");
+    const cJSON *end = cJSON_GetObjectItemCaseSensitive(body, "end_unix");
+    uint64_t id = 0;
+    if (removeEntry ? !ParseCounter(body, "id", &id)
+                    : (!ScheduleTime(start) || !ScheduleTime(end) ||
+                       end->valuedouble <= start->valuedouble ||
+                       start->valuedouble <= (double)time(NULL))) {
+        return Failure(connection, 400, "Expected a future start and later end, or an entry ID");
+    }
+    const char *error = NULL;
+    NgMutexLock(&server->commandMutex);
+    if (server->scheduleError) {
+        error = "Recording schedule storage is unavailable";
+    } else if (removeEntry) {
+        unsigned index = 0;
+        while (index < server->scheduleCount && server->schedule[index].id != id) {
+            ++index;
+        }
+        if (index == server->scheduleCount) {
+            error = "Schedule entry no longer exists";
+        } else {
+            const TNgScheduledRecording saved = server->schedule[index];
+            if (saved.state >= NG_SCHEDULE_STARTING && saved.state <= NG_SCHEDULE_FINISHING) {
+                error = "Stop the recording before removing its active entry";
+            } else {
+                const size_t tail = (--server->scheduleCount - index) * sizeof(saved);
+                memmove(&server->schedule[index], &server->schedule[index + 1], tail);
+                if (!SaveSchedule(server)) {
+                    memmove(&server->schedule[index + 1], &server->schedule[index], tail);
+                    server->schedule[index] = saved;
+                    ++server->scheduleCount;
+                    error = "Could not save the recording schedule";
+                }
+            }
+        }
+    } else if (server->scheduleCount == NG_SCHEDULE_CAPACITY ||
+               server->scheduleNextId >= UINT64_MAX - 1) {
+        error = "Recording schedule is full. Remove old entries.";
+    } else {
+        const int64_t startUnix = (int64_t)start->valuedouble;
+        const int64_t endUnix = (int64_t)end->valuedouble;
+        for (unsigned index = 0; index < server->scheduleCount; ++index) {
+            const TNgScheduledRecording *slot = &server->schedule[index];
+            if (slot->state <= NG_SCHEDULE_FINISHING && slot->startUnix < endUnix &&
+                startUnix < slot->endUnix) {
+                error = "Recording schedule windows overlap";
+                break;
+            }
+        }
+        if (!error) {
+            const TNgScheduledRecording slot = {server->scheduleNextId + 1, startUnix, endUnix,
+                                                NG_SCHEDULE_WAITING,        0,         0};
+            server->schedule[server->scheduleCount++] = slot;
+            if (SaveSchedule(server)) {
+                server->scheduleNextId = slot.id;
+            } else {
+                --server->scheduleCount;
+                error = "Could not save the recording schedule";
+            }
+        }
+    }
+    NgMutexUnlock(&server->commandMutex);
+    return error ? Failure(connection, 409, error) : ScheduleReply(server, connection);
+}
+
+/** @brief Tick outside the sample path. Only stop a capture opened by this entry. */
+static void TickSchedule(TNgWebServer *server)
+{
+    NgMutexLock(&server->commandMutex);
+    unsigned first = 0;
+    while (first < server->scheduleCount &&
+           server->schedule[first].state > NG_SCHEDULE_FINISHING) {
+        ++first;
+    }
+    if (first == server->scheduleCount) {
+        NgMutexUnlock(&server->commandMutex);
+        return;
+    }
+    TNgControlLifecycle lifecycle;
+    NgControlReadLifecycle(server->control, &lifecycle);
+    const int64_t now = (int64_t)time(NULL);
+    const double monotonicNow = NgMonotonicSeconds();
+    int changed = 0;
+    uint64_t stopCommandId;
+    for (unsigned index = first; index < server->scheduleCount; ++index) {
+        TNgScheduledRecording *slot = &server->schedule[index];
+        const TNgScheduleState previous = slot->state;
+        const int ownsCapture = lifecycle.recordingStartCommandId == slot->commandId;
+        if (previous == NG_SCHEDULE_WAITING && now >= slot->endUnix) {
+            slot->state = NG_SCHEDULE_MISSED;
+        } else if (previous == NG_SCHEDULE_WAITING && now >= slot->startUnix &&
+                   !server->scheduleError && server->calibrationState != 1 &&
+                   lifecycle.commandId == lifecycle.completedCommandId &&
+                   lifecycle.recordingState == NG_REC_OFF &&
+                   (lifecycle.state == NG_STOPPED || lifecycle.state == NG_RUNNING ||
+                    lifecycle.state == NG_FAILED)) {
+            slot->state = NG_SCHEDULE_STARTING;
+            /* Persist the claim before opening the source, to avoid duplicate starts on restart. */
+            if (SaveSchedule(server)) {
+                if (NgControlRequest(server->control, NG_CMD_RECORD_START, lifecycle.revision,
+                                     &slot->commandId, NULL) == NG_OK) {
+                    slot->monotonicDeadline = monotonicNow + (double)(slot->endUnix - now);
+                    break;
+                }
+                slot->state = NG_SCHEDULE_FAILED;
+            } else {
+                slot->state = NG_SCHEDULE_WAITING;
+                server->scheduleError = 1;
+            }
+        } else if (previous == NG_SCHEDULE_STARTING &&
+                   lifecycle.completedCommandId >= slot->commandId &&
+                   (!ownsCapture || lifecycle.recordingState != NG_REC_STARTING)) {
+            slot->state = ownsCapture && lifecycle.recordingState == NG_REC_ACTIVE
+                              ? NG_SCHEDULE_RECORDING
+                              : NG_SCHEDULE_FAILED;
+        } else if (previous == NG_SCHEDULE_RECORDING) {
+            if (!ownsCapture || lifecycle.recordingState == NG_REC_OFF) {
+                slot->state = NG_SCHEDULE_INTERRUPTED;
+            } else if (lifecycle.recordingState == NG_REC_ACTIVE &&
+                       (now >= slot->endUnix || monotonicNow >= slot->monotonicDeadline) &&
+                       NgControlRequest(server->control, NG_CMD_RECORD_STOP, lifecycle.revision,
+                                        &stopCommandId, NULL) == NG_OK) {
+                slot->state = NG_SCHEDULE_FINISHING;
+            }
+        } else if (previous == NG_SCHEDULE_FINISHING &&
+                   (!ownsCapture || lifecycle.recordingState == NG_REC_OFF)) {
+            slot->state = NG_SCHEDULE_COMPLETED;
+        }
+        changed |= previous != slot->state;
+    }
+    if (changed && !server->scheduleError && !SaveSchedule(server)) {
+        server->scheduleError = 1;
+    }
+    NgMutexUnlock(&server->commandMutex);
 }
 
 /** @brief Bounded request-owned file-picker accumulator; no borrowed names are retained. */
@@ -1995,6 +2258,9 @@ static int Handle(struct mg_connection *connection, void *context)
             return AssistanceReply(server, connection,
                                    strcmp(path, "/api/v1/navigation/providers") == 0);
         }
+        if (strcmp(path, "/api/v1/recording/schedule") == 0) {
+            return ScheduleReply(server, connection);
+        }
         if (strcmp(path, "/api/v1/config") == 0) {
             return ConfigReply(control, connection);
         }
@@ -2099,7 +2365,11 @@ static int Handle(struct mg_connection *connection, void *context)
             }
         }
     }
-    if (strcmp(path, "/api/v1/channels/observe") == 0) {
+    if (strcmp(path, "/api/v1/recording/schedule") == 0 ||
+        strcmp(path, "/api/v1/recording/schedule/remove") == 0) {
+        code = EditSchedule(server, connection, body,
+                            strcmp(path, "/api/v1/recording/schedule/remove") == 0);
+    } else if (strcmp(path, "/api/v1/channels/observe") == 0) {
         cJSON *id = cJSON_GetObjectItemCaseSensitive(body, "channel_id");
         if (!cJSON_IsNumber(id) || id->valuedouble < 0 ||
             id->valuedouble > NG_TRACKING_EGNOS_CHANNEL ||
@@ -2730,6 +3000,7 @@ int NgWebRun(const TNgConfig *config, unsigned port, const char *outputDirectory
     snprintf(listening, sizeof(listening), "127.0.0.1:%u", port);
     mg_init_library(0);
     server.osnmaAccess = NgOsnmaAccessInit();
+    LoadSchedule(&server, outputDirectory);
     server.http = mg_start(NULL, &server, options);
     if (server.http == NULL) {
         if (server.osnmaAccess) {
@@ -2754,6 +3025,7 @@ int NgWebRun(const TNgConfig *config, unsigned port, const char *outputDirectory
             terminalStop = 1;
             break;
         }
+        TickSchedule(&server);
         NgSleepMs(50);
     }
     if (terminalStop) {

@@ -562,10 +562,11 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
                 state->due[index] = NgMonotonicSeconds() + (error ? fmin(interval, 60) : interval);
             }
             const TNgAssistTime *clock = &state->clocks[index];
-            const double clockAge = (double)time(NULL) - clock->measuredUnix;
-            const double currentAge = (double)time(NULL) - cache->clock.measuredUnix;
-            if (sntp && clockAge >= -1 && clockAge < clock->validSeconds &&
-                (currentAge < -1 || currentAge >= cache->clock.validSeconds ||
+            const double hostUnix = NgAssistanceHostTime();
+            const double clockAge = hostUnix - clock->measuredUnix;
+            const double currentAge = hostUnix - cache->clock.measuredUnix;
+            if (sntp && clockAge >= 0 && clockAge < clock->validSeconds &&
+                (currentAge < 0 || currentAge >= cache->clock.validSeconds ||
                  clock->uncertaintySeconds < cache->clock.uncertaintySeconds)) {
                 cache->clock = *clock;
             }
@@ -575,7 +576,7 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
                 cJSON_AddStringToObject(item, "protocol", protocol);
                 cJSON_AddStringToObject(item, "state", state->errors[index][0] ? "error" : "ok");
                 cJSON_AddStringToObject(item, "error", state->errors[index]);
-                if (sntp && clockAge >= -1 && clockAge < clock->validSeconds) {
+                if (sntp && clockAge >= 0 && clockAge < clock->validSeconds) {
                     cJSON *reference = cJSON_AddObjectToObject(item, "time_reference");
                     cJSON_AddNumberToObject(reference, "measured_unix_s", clock->measuredUnix);
                     cJSON_AddNumberToObject(reference, "offset_s", clock->offsetSeconds);

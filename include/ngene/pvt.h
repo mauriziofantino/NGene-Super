@@ -33,6 +33,7 @@ typedef struct {
     double clockGps;                   /**< GPS code clock bias in metres. */
     double clockGalileo;               /**< Galileo code clock bias in metres. */
     double clockDrift;                 /**< Common receiver drift in metres per second. */
+    unsigned codeDegreesOfFreedom;     /**< Redundant code rows in the accepted position fit. */
     double residualRms;                /**< Post-fit code residual RMS [m]. */
     int dopAvailable;                  /**< Geometry has full rank. */
     double gdop;                       /**< Geometric dilution of precision. */

@@ -29,7 +29,7 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
    window.geometrySnapshot={connected:true,profile:{'receiver.channels':'2'},status:{state:'running',run_id:'geometry',tracking:[
     {channel_id:1,state:0,constellation:0,prn:0,active:false,cn0_valid:false,taps:[]},
     {channel_id:2,state:2,constellation:2,prn:7,active:true,pll:true,cn0_valid:true,cn0_db_hz:42.5,doppler_hz:1250,integrations:'1',epoch:'1',taps:[]}
-   ],pvt:{available:true,latitude_deg:45,longitude_deg:8,height_m:100,residual_rms_m:2,tow_seconds:100,epoch:'1',sample:'10',satellites:4,gps:2,galileo:2,dop_available:true,gdop:2.4,hdop:1.2,vdop:1.8,sky:[
+   ],pvt:{available:true,code_degrees_of_freedom:0,latitude_deg:45,longitude_deg:8,height_m:100,residual_rms_m:2,tow_seconds:100,epoch:'1',sample:'10',satellites:4,gps:2,galileo:2,dop_available:true,gdop:2.4,hdop:1.2,vdop:1.8,sky:[
     {constellation:1,gps_signal:1,prn:1,azimuth_deg:0,elevation_deg:30},
     {constellation:2,prn:7,azimuth_deg:90,elevation_deg:60}
    ]}}};
@@ -41,6 +41,32 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   assert.match(await page.locator('[data-pvt-sky] circle').nth(3).locator('title').textContent(),/GPS L1C/);
   assert(Math.abs(Number(await page.locator('[data-pvt-sky] circle').nth(4).getAttribute('cx'))-230)<1e-10,'East is right');
   assert.match(await page.locator('[data-pvt-values]').textContent(),/GDOP2\.40HDOP1\.20VDOP1\.80/);
+  assert.match(await page.locator('[data-pvt-values]').textContent(), /Degraded \(no redundant code measurements\)/);
+  await page.evaluate(() => {
+    window.geometrySnapshot.status.pvt.code_degrees_of_freedom = 2;
+    window.geometryWorkspace.update(window.geometrySnapshot);
+  });
+  assert.match(await page.locator('[data-pvt-values]').textContent(), /Code residual check passed \(2 degrees of freedom\)/);
+  await page.evaluate(() => {
+    const snapshot = window.geometrySnapshot;
+    Object.assign(snapshot.status, {modular: true, receiver_active: true, receiver_generation: '1'});
+    window.geometryWorkspace.update(snapshot);
+    snapshot.status.receiver_active = false;
+    window.geometryWorkspace.update(snapshot);
+  });
+  assert.equal(await page.locator('[data-pvt-sky] circle').count(), 0, 'Receiver off clears all satellites');
+  assert.match(await page.locator('[data-pvt-state]').textContent(), /No solution/);
+  assert.equal(await page.locator('[data-pvt-map] canvas').getAttribute('data-points'), null);
+  await page.evaluate(() => {
+    const snapshot = window.geometrySnapshot;
+    const savedFix = snapshot.status.pvt;
+    Object.assign(snapshot.status, {receiver_active: true, receiver_generation: '2', pvt: {available:false}});
+    window.geometryWorkspace.update(snapshot);
+    snapshot.status.pvt = savedFix;
+  });
+  assert.equal(await page.locator('[data-pvt-sky] circle').count(), 0, 'Fresh receiver starts without a fix');
+  await page.evaluate(() => window.geometryWorkspace.update(window.geometrySnapshot));
+  assert.equal(await page.locator('[data-pvt-sky] circle').count(), 5);
   const layout=await page.evaluate(()=>{
    const overview=document.querySelector('.pvt-overview'),summary=overview.children[0].getBoundingClientRect(),sky=overview.children[1].getBoundingClientRect();
    return {summaryTop:summary.top,skyTop:sky.top,overviewBottom:overview.getBoundingClientRect().bottom,mapTop:document.querySelector('[data-pvt-map]').parentElement.getBoundingClientRect().top,skyplotWidth:document.querySelector('.pvt-skyplot').getBoundingClientRect().width};

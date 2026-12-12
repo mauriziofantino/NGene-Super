@@ -566,3 +566,18 @@ td a{color:#80dce4}
 .settings-constellations { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:.4rem; border-top:1px solid var(--line); padding-top:.9rem; margin-bottom:.8rem; }
 .settings-constellations[hidden] { display:none; }
 .settings-constellations button[aria-pressed="true"] { background:#173b4b; border-color:#4c9cb2; color:#99edf4; }
+
+.schedule-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .75rem;
+}
+.schedule-fields label:not([hidden]) {
+  display: grid;
+  gap: .35rem;
+}
+.schedule-fields input,
+.schedule-fields select {
+  max-width: 100%;
+}

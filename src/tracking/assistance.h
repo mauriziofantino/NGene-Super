@@ -48,13 +48,16 @@ void NgAssistanceKeepDiskCache(TNgAssistance *assistance);
 void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNgStartMode mode);
 /** @brief Merge the newest validated import if immediately available without I/O or waiting.
  * @param assistance Cache owned exclusively by the receiver thread.
- * @return Nonzero if the snapshot adds records to the working cache.
+ * @return Nonzero if the snapshot changes the working records or time reference.
  */
 int NgAssistancePollFeed(TNgAssistance *assistance);
 /** @brief Stop and join the background worker.
  * @param assistance Receiver-owned cache after sample processing has stopped.
  */
 void NgAssistanceStopFeed(TNgAssistance *assistance);
+/** @brief Read host Unix UTC with subsecond resolution, or zero on failure. */
+double NgAssistanceHostTime(void);
+
 /** @brief Select UTC for orbit age and coarse prediction from an independently checked clock.
  * @param assistance Receiver cache with an optional coarse provider time reference.
  * @param hostUnix Host time in Unix seconds.

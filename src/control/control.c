@@ -65,6 +65,7 @@ struct TNgControl {
     TNgChannelDispatch *dispatch;
     /** Requested GNSS activation, read by the source owner between frontend reads. */
     TNgAtomicInt receiverRequested;
+    uint64_t recordingStartCommandId; /**< Recorder start ownership, guarded by mutex. */
     /** Input-thread ownership of the published channel set. */
     int channelsAttached;
     /** Input has detached the channel set. Protected by the controller mutex. */
@@ -608,6 +609,11 @@ static int ChannelWork(void *context, const TNgIqView *view, TNgError *error)
     c->channelsAttached = requested;
     NgMutexLock(&c->mutex);
     c->status.receiverActive = requested;
+    if (requested) {
+        ++c->status.receiverGeneration;
+    } else {
+        memset(&c->status.pvt, 0, sizeof(c->status.pvt));
+    }
     if (!requested) {
         c->channelsRetired = 1;
         NgConditionSignal(&c->managerWake);
@@ -1251,6 +1257,7 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
             valid = 1;
         }
     }
+    const int recordingStart = command == NG_CMD_RECORD_START;
     if (valid != 0 && (control->status.state == NG_STOPPED || control->status.state == NG_FAILED)) {
         int start = command == NG_CMD_START || command == NG_CMD_RECEIVER_ON ||
                     command == NG_CMD_RECORD_START || command >= NG_CMD_STREAM_MASK_0 ||
@@ -1276,6 +1283,8 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
                     control->status.modular ? NG_MONITOR_DORMANT : NG_MONITOR_LEGACY);
         control->status.activeRevision = revision;
         ++control->status.runId;
+        control->recordingStartCommandId = 0;
+        ClearChannels(control);
         control->status.state = NG_STARTING;
         control->status.recordingState =
             control->runConfig.recordingEnabled != 0 ? NG_REC_STARTING : NG_REC_OFF;
@@ -1292,6 +1301,9 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
         NgConditionSignal(&control->managerWake);
         control->busy = 1;
         *commandId = ++control->status.commandId;
+        if (recordingStart) {
+            control->recordingStartCommandId = *commandId;
+        }
         snprintf(control->status.message, sizeof(control->status.message),
                  "Command accepted; transition pending");
     }
@@ -1332,6 +1344,7 @@ void NgControlReadLifecycle(TNgControl *control, TNgControlLifecycle *status)
     status->revision = control->status.revision;
     status->commandId = control->status.commandId;
     status->completedCommandId = control->status.completedCommandId;
+    status->recordingStartCommandId = control->recordingStartCommandId;
     status->replayPath[0] = '\0';
     if (control->runConfig.frontend == NG_FRONTEND_FILE) {
         memcpy(status->replayPath, control->runConfig.replayPath, sizeof(status->replayPath));

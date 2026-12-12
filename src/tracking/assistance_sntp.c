@@ -7,7 +7,6 @@
 #include "tracking/assistance_providers.h"
 #include <math.h>
 #include <string.h>
-#include <time.h>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -23,15 +22,6 @@ typedef int TNgAssistSocket;
 #define NG_ASSIST_INVALID_SOCKET (-1)
 #define NgCloseAssistSocket close
 #endif
-
-/** @brief Read the current host UTC with subsecond resolution, in Unix seconds. */
-static double HostTime(void)
-{
-    struct timespec now;
-    return timespec_get(&now, TIME_UTC) == TIME_UTC
-               ? (double)now.tv_sec + (double)now.tv_nsec * 1e-9
-               : 0;
-}
 
 /** @brief Decode one unsigned big-endian word. */
 static uint32_t Word(const unsigned char *data)
@@ -60,7 +50,8 @@ static int Measure(TNgAssistSocket socketId, double deadline, double interval, T
                    TNgAssistTime *clock)
 {
     unsigned char request[48] = {0}, response[512];
-    const double sent = HostTime();
+    const double sentMonotonic = NgMonotonicSeconds();
+    const double sent = NgAssistanceHostTime();
     if (sent <= 0) {
         return 0;
     }
@@ -87,10 +78,17 @@ static int Measure(TNgAssistSocket socketId, double deadline, double interval, T
         if (ready < 0 || recv(socketId, (char *)response, sizeof(response), 0) < 48) {
             return 0;
         }
-        const double received = HostTime();
+        const double received = NgAssistanceHostTime();
+        const double elapsed = NgMonotonicSeconds() - sentMonotonic;
+        /* A wall-clock step during the exchange invalidates the offset measurement. */
+        const double timestampDisagreement = fabs((received - sent) - elapsed);
+        if (received <= 0 || timestampDisagreement > 0.001) {
+            return 0;
+        }
         const unsigned version = (response[0] >> 3) & 7u;
         if ((response[0] >> 6) == 3 || (response[0] & 7u) != 4 || (version != 3 && version != 4) ||
             response[1] == 0 || response[1] > 15 || memcmp(response + 24, request + 40, 8) != 0 ||
+            (!Word(response + 32) && !Word(response + 36)) ||
             (!Word(response + 40) && !Word(response + 44))) {
             return 0;
         }
@@ -102,7 +100,8 @@ static int Measure(TNgAssistSocket socketId, double deadline, double interval, T
         const double rootDelay =
             (root >= UINT32_C(0x80000000) ? root - 4294967296.0 : root) / 65536.0;
         const double rootDispersion = (double)Word(response + 8) / 65536.0;
-        const double uncertainty = fmax(1e-6, (delay + rootDelay) / 2 + rootDispersion);
+        const double uncertainty = fmax(1e-6, fmax(0, delay) / 2 + fmax(0, rootDelay) / 2 +
+                                                  rootDispersion + timestampDisagreement);
         if (returned < arrived || delay < -0.01 || fabs(offset) > 300 || uncertainty > 1) {
             return 0;
         }

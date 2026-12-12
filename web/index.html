@@ -234,6 +234,26 @@
 </div>
 <div id="recordingView" class="hidden" data-workspace-view="record" role="region" aria-label="Recording and replay">
 <section class="card"><div class="panel-heading"><h2>Recording session</h2><span id="recordBadge" class="badge">Off</span></div><div class="record-body"><span class="field-label">CURRENT / LAST SESSION</span><p id="sessionName" class="mono">No recording yet</p><div class="record-details"><div><span>Written pairs</span><strong id="sessionSamples">0</strong></div><div><span>Segments</span><strong id="segments">0</strong></div></div><span class="field-label">SAVED ON THE RECEIVER MACHINE</span><p id="outputDirectory" class="mono path">—</p><p class="muted">Stopping recording flushes its queue. The shared input stays open while a processing module needs it.</p></div></section>
+<section class="card">
+  <div class="panel-heading"><h2>Scheduled recordings</h2></div>
+  <div class="record-body">
+    <form id="recordScheduleForm">
+      <div class="schedule-fields">
+        <label>Start date and time <input id="scheduleStart" type="datetime-local" required></label>
+        <label>End by <select id="scheduleMode"><option value="duration">Duration</option><option value="end">End date and time</option></select></label>
+        <label id="scheduleDurationField">Duration (minutes) <input id="scheduleDuration" type="number" min="0.05" step="0.05" value="10" required></label>
+        <label id="scheduleEndField" hidden>End date and time <input id="scheduleEnd" type="datetime-local" disabled required></label>
+        <button id="scheduleAdd" type="submit">Add to schedule</button>
+      </div>
+    </form>
+    <p id="scheduleTimezone" class="muted"></p>
+    <p id="scheduleMessage" role="status"></p>
+    <div class="table-wrap">
+      <table><thead><tr><th>Starts</th><th>Ends</th><th>Status</th><th>Manage</th></tr></thead>
+      <tbody id="recordScheduleEntries"></tbody></table>
+    </div>
+  </div>
+</section>
 <section class="card files-card"><div class="panel-heading"><div><span class="eyebrow">STORAGE</span><h2>Capture files &amp; transfer</h2></div><button id="reloadFiles">Refresh files</button></div><p class="muted table-note">Files are stored on the receiver computer. Use <strong>Transfer</strong> to download a closed file to this browser’s computer; its destination follows your browser’s download settings.</p><div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>Status</th><th>To this computer</th><th>Replay</th><th>Manage</th></tr></thead><tbody id="files"><tr><td colspan="6" class="empty-table">No capture files loaded.</td></tr></tbody></table></div><p id="fileNote" class="muted table-note">Raw CI8 + sample index + capture metadata. Download becomes available after recording closes.</p></section>
 </div>
 <div id="healthView" class="hidden" data-workspace-view="health" role="region" aria-label="System health">

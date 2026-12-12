@@ -74,6 +74,22 @@ Il file di configurazione dei provider va modificato dalla stessa sezione.
   SNTP è distinta dalla marcatura temporale del front-end.
   [NIST Internet Time Service](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/internet-time-service-its).
 
+Una sorgente locale può fornire una stima già disponibile prima della
+prima previsione in Warm o Assisted. Il file di profilo
+`assistance-time.txt` usa l'intestazione `NGTIME1` e, sulla riga seguente,
+quattro valori in secondi. Sono l'istante Unix dell'host alla misura,
+l'offset UTC meno host, l'incertezza e la validità. Il ricevitore accetta
+solo un riferimento corrente. Un aggiornamento del solo orologio
+ricalcola le previsioni anche quando le effemeridi sono identiche.
+
+SNTP usa timestamp host frazionari. Scarta una risposta se durante
+lo scambio la durata UTC e quella monotona divergono di oltre 1 ms.
+La stima di incertezza include ritardi non negativi, dispersione del
+server e disaccordo tra i due orologi. L'offset resta un riferimento
+UTC del calcolatore. La marcatura fisica dei campioni richiede un
+legame misurato tra orologio SDR e tempo esterno.
+[RFC 5905](https://www.rfc-editor.org/rfc/rfc5905.html).
+
 ## Implementazione e contratti
 
 ```mermaid

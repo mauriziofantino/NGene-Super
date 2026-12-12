@@ -199,6 +199,7 @@ phase continuity and measures prompt deflection and saturation.
 [F5 offline bench](../../development/profiling/F5/README.md).
 
 Shared workspace cards open Signal Monitoring, GNSS Receiver and the unavailable Signal Generator workspace from every view. Explicit module controls share one input ring with the independent recorder. Monitor lane selection survives browser navigation. Local Windows replay validation and remaining platform checks are recorded in [WEB_WORKSPACES.md](WEB_WORKSPACES.md).
+The recording view supports a profile-persisted queue of timed capture windows. The PVT view resets when the GNSS module restarts within the same shared stream. [Web console](WEBGUI.md#scheduled-recordings)
 
 Channels is a stable table with numeric C/N0 and horizontal bars. Total slots,
 GPS/Galileo reservations and automatic preference are configurable. Only the

@@ -747,6 +747,7 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
     if (solution->beidou) {
         solution->clockBeidou = pos[clockColumn[NG_CONSTELLATION_BEIDOU - 1]];
     }
+    solution->codeDegreesOfFreedom = n - cols;
     solution->residualRms = sqrt(residual / n);
     memcpy(solution->ionosphereCorrected, ionosphereCorrected, sizeof(ionosphereCorrected));
     solution->egnosIonosphereCorrected = egnosIonoCount;
