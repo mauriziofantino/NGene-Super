@@ -28,7 +28,9 @@ typedef int TNgAssistSocket;
 static double HostTime(void)
 {
     struct timespec now;
-    return timespec_get(&now, TIME_UTC) == TIME_UTC ? (double)now.tv_sec + now.tv_nsec * 1e-9 : 0;
+    return timespec_get(&now, TIME_UTC) == TIME_UTC
+               ? (double)now.tv_sec + (double)now.tv_nsec * 1e-9
+               : 0;
 }
 
 /** @brief Decode one unsigned big-endian word. */
