@@ -94,7 +94,7 @@ policy; recordings are not dropped to keep the GUI smooth.
 | --- | --- |
 | spectrum_enabled / histogram_enabled | true/false; both default to true |
 | spectrum_source / histogram_source | pre/post; both default to post |
-| fft_size | 256, 512, 1024, 2048, 4096, 8192, 16384; default 2048 |
+| fft_size | 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536; default 2048 |
 | window | rectangular, hann, hamming, blackman, blackman_harris; default hann |
 | overlap_percent | Integer 0..99; default 50; hop=floor(N*(100−overlap)/100) |
 | averages | 1..64 Welch segments; default 4; N+(segments−1)*hop ≤262144 |
@@ -120,24 +120,33 @@ changes.
 
 ## Scalogram wavelets
 
-The shared 2D and 3D scalogram controls set `analysis.wavelet_family` (morlet,
-morse, paul or shannon) and `analysis.wavelet_order` (2 through 16, default 4).
-Morlet is the default for older profiles. The order controls Morse beta (gamma
-is 3) or Paul order. Morlet and Shannon use fixed shapes.
+The controls above the scalograms apply to both views. The settings are saved
+under `[analysis]` in the active profile and can change while Monitoring runs.
 
-All families share the same 1024-pair capture, 32 signed logarithmic centers
-from +/-Fs/64 to +/-Fs/4, interior time centers and tone-gain scale in dBFS.
-The worker uses one FFT per observation and one inverse FFT per scale. Native I/Q
-loading, the floating-point FFT and the complex products reuse the existing
-SSE2/NEON intrinsics and scalar fallbacks. Each product writes directly to the
-inverse FFT workspace. The filter bank is built lazily by the wavelet worker
-and reused until family or order changes. Monitoring off leaves the worker
-without wavelet bursts, even after a settings change.
+| Setting | Range and default |
+| --- | --- |
+| Wavelet | Morlet (default), Morse, Paul, or Shannon |
+| FFT points / complex I/Q pairs | Powers of two from 512 to 65536, default 1024 |
+| FFT arithmetic | Float (default), experimental INT32 precise or Q14 scaled |
+| Signed scales | Even values from 8 to 64, default 32, split equally on either side of DC |
+| Time points | 16 to 192, default 96, distributed over the supported interior |
+| Frame rate | 0.1 to 30 Hz, default 4 Hz |
+| Lowest / highest center | 0.1 to 37.5% of Fs, default 1.5625 to 25%, mirrored about DC |
+| Wavelet shape | Morlet omega 3 to 12 (default 6), Morse gamma 1 to 8 (default 3), Morse beta or Paul order 2 to 16 (default 4) |
+
+The capture must fit the wavelet's edge margins and the requested time
+points. Lower center frequencies and larger Morlet omega require more
+samples. The worker uses one FFT per observation and one inverse FFT per
+scale. Native I/Q loading, the FFT kernels and the frequency-domain complex
+products reuse the existing DSP implementations. The bank is constructed
+lazily when a capture needs it. Stopping Monitoring cancels wavelet work.
+The integer FFT modes can change weak coefficients and the noise floor.
+
 The Morlet bank retains its Gaussian impulse response. Morse and Paul use
 the peak-normalized analytic response exp(order * (log(r) + (1 - r^gamma)/gamma))
-for positive frequency ratio r, with gamma = 3 and gamma = 1 respectively.
+for positive frequency ratio r, with configurable gamma for Morse and gamma = 1 for Paul.
 Shannon uses a rectangular prototype from 2/3 to 4/3 of the center frequency.
-For these three families the impulse response is limited to 184 samples
+For these three families the impulse response is limited to 184 samples at the default lowest center
 on either side, with a cosine taper over the outer quarter. This bounds edge
 support and rounds the ideal Shannon band edges. The resulting filter is
 normalized at its center frequency. Equal center-tone readings do not imply

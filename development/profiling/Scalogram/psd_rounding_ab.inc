@@ -2,11 +2,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define NG_PSD_AB_MODES 3
+#ifdef NGENE_PSD_AB_PREVIOUS
+/** @brief Round with a separately built copy of the previous FFT implementation. */
+int NgPreviousFftExecuteRounded(const TNgFftPlan *plan, size_t points, const int16_t *input,
+                                int16_t *output, TNgError *error);
+#define NG_PSD_AB_MODES 5
+#else
+#define NG_PSD_AB_MODES 4
+#endif
 #define NG_PSD_AB_TRIALS 7
 #define NG_PSD_AB_REPEATS 80
 
-static int nativeKernel;
+static int nativeKernel; /**< 0 rounded, 1 native SIMD, 2 native reference, 3 previous rounded. */
 static int verifyInput;
 static unsigned fftIndex;
 static unsigned expectedCalls;
@@ -31,6 +38,14 @@ static int NgPsdAbKernel(const TNgFftPlan *plan, size_t points, const int16_t *i
             memcpy(expectedInput[fftIndex], input, bytes);
         }
         ++fftIndex;
+    }
+#ifdef NGENE_PSD_AB_PREVIOUS
+    if (nativeKernel == 3) {
+        return NgPreviousFftExecuteRounded(plan, points, input, output, error);
+    }
+#endif
+    if (nativeKernel == 2) {
+        return NgFftReference(plan, points, input, output, error);
     }
     return nativeKernel ? NgFftExecute(plan, points, input, output, error)
                         : NgFftExecuteRounded(plan, points, input, output, error);
@@ -72,12 +87,18 @@ static int Compare(const void *left, const void *right)
 /** @brief Measure the complete PSD calculation in rotating batches, excluding audit copies. */
 static int TimePsd(TNgAnalysis *const instances[NG_PSD_AB_MODES], const TNgAnalysisConfig *settings)
 {
+    static const unsigned modes[] = {0, 1, 2,
+#ifdef NGENE_PSD_AB_PREVIOUS
+                                     4
+#endif
+    };
+    const unsigned count = sizeof(modes) / sizeof(modes[0]);
     double wall[NG_PSD_AB_MODES][NG_PSD_AB_TRIALS];
     for (unsigned trial = 0; trial < NG_PSD_AB_TRIALS; ++trial) {
-        for (unsigned step = 0; step < NG_PSD_AB_MODES; ++step) {
-            const unsigned mode = (trial + step) % NG_PSD_AB_MODES;
+        for (unsigned step = 0; step < count; ++step) {
+            const unsigned mode = modes[(trial + step) % count];
             burst.config = settings[mode];
-            nativeKernel = mode == 2;
+            nativeKernel = mode >= 2 ? (int)mode - 1 : 0;
             const double start = NgMonotonicSeconds();
             for (unsigned iteration = 0; iteration < NG_PSD_AB_REPEATS; ++iteration) {
                 if (!Calculate(instances[mode], &burst, &output[mode])) {
@@ -87,11 +108,16 @@ static int TimePsd(TNgAnalysis *const instances[NG_PSD_AB_MODES], const TNgAnaly
             wall[mode][trial] = (NgMonotonicSeconds() - start) * 1e6 / NG_PSD_AB_REPEATS;
         }
     }
-    for (unsigned mode = 0; mode < NG_PSD_AB_MODES; ++mode) {
+    for (unsigned index = 0; index < count; ++index) {
+        const unsigned mode = modes[index];
         qsort(wall[mode], NG_PSD_AB_TRIALS, sizeof(wall[mode][0]), Compare);
     }
     printf("timing wall us median float=%.2f rounded=%.2f native=%.2f\n", wall[0][3], wall[1][3],
            wall[2][3]);
+#ifdef NGENE_PSD_AB_PREVIOUS
+    printf("timing wall us median previous-rounded=%.2f current-rounded=%.2f\n", wall[4][3],
+           wall[1][3]);
+#endif
     return 1;
 }
 
@@ -110,13 +136,15 @@ static void Comparison(size_t mode)
     printf("%s leftDC=%.3f centerDC=%.3f peak=%.3f weakGroup=%.3f rms=%.3f max=%.3f dB\n",
            mode == 0   ? "float"
            : mode == 1 ? "rounded"
-                       : "native",
+           : mode == 2 ? "native"
+           : mode == 3 ? "native-reference"
+                       : "previous-rounded",
            output[mode].spectrumDbfs[center - 1], output[mode].spectrumDbfs[center],
            output[mode].peakDbfs, output[mode].spectrumDbfs[weakGroup], sqrt(sum / (double)count),
            maximum);
 }
 
-/** @brief Evaluate a fixed RINEX-independent CI8 capture with all other PSD settings held fixed. */
+/** @brief Evaluate a fixed CI8 capture with all other PSD settings held fixed. */
 static int Scenario(const char *label, const TNgIq8 *samples, unsigned zoom, unsigned averages,
                     int timed)
 {
@@ -149,7 +177,7 @@ static int Scenario(const char *label, const TNgIq8 *samples, unsigned zoom, uns
         burst.revision = 1;
         burst.epoch = 1;
         memcpy(burst.data.ci8, samples, burst.count * sizeof(samples[0]));
-        nativeKernel = mode == 2;
+        nativeKernel = mode >= 2 ? (int)mode - 1 : 0;
         verifyInput = mode != 0;
         fftIndex = 0;
         passed = Calculate(instances[mode], &burst, &output[mode]) && !inputMismatch;
@@ -164,6 +192,26 @@ static int Scenario(const char *label, const TNgIq8 *samples, unsigned zoom, uns
         }
     }
     verifyInput = 0;
+    if (passed) {
+        const size_t bytes = output[2].spectrumBins * sizeof(output[2].spectrumDbfs[0]);
+        passed = output[2].spectrumBins == output[3].spectrumBins &&
+                 memcmp(output[2].spectrumDbfs, output[3].spectrumDbfs, bytes) == 0 &&
+                 output[2].peakHz == output[3].peakHz;
+        if (!passed) {
+            fprintf(stderr, "Native SIMD PSD differs from its scalar arithmetic reference\n");
+        }
+    }
+#ifdef NGENE_PSD_AB_PREVIOUS
+    if (passed) {
+        const size_t bytes = output[1].spectrumBins * sizeof(output[1].spectrumDbfs[0]);
+        passed = output[1].spectrumBins == output[4].spectrumBins &&
+                 memcmp(output[1].spectrumDbfs, output[4].spectrumDbfs, bytes) == 0 &&
+                 output[1].peakHz == output[4].peakHz;
+        if (!passed) {
+            fprintf(stderr, "Optimized Rounded PSD differs from its previous implementation\n");
+        }
+    }
+#endif
     if (passed && timed) {
         passed = TimePsd(instances, settings);
     }

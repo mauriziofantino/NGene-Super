@@ -411,7 +411,7 @@ int NgSearchFftExecuteInt32(TNgSearchFft *plan, const int32_t *input, int32_t *o
         }
 #endif
 #if defined(NG_SEARCH_SSE) || defined(NG_SEARCH_INT32_NEON)
-        /* For N <= 16384, the complex magnitude stays below 2^29.
+        /* For N <= 65536, the complex magnitude stays below 2^31.
          * The Q30 twiddle norm is at most 1 + 2^-30. Together with
          * truncation this adds less than 2 to each stage's 2x bound. */
         if (width >= vectorMinWidth) {

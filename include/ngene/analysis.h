@@ -16,6 +16,8 @@
 #define NG_WAVELET_TIMES 96
 #define NG_WAVELET_SCALES 32
 #define NG_WAVELET_MARGIN 184
+#define NG_WAVELET_MAX_TIMES 192
+#define NG_WAVELET_MAX_SCALES 64
 
 /** @brief Supported analysis-window families. */
 typedef enum {
@@ -49,7 +51,7 @@ typedef struct {
     int spectrumEnabled;
     /** Enable the optional I/Q histogram producer independently of the PSD. */
     int histogramEnabled;
-    /** Discrete complex FFT length; analysis accepts 256 through 16384 powers of two. */
+    /** Discrete complex FFT length; analysis accepts 256 through 65536 powers of two. */
     size_t fftSize;
     /** Zoom center relative to the complex input center, in Hz. */
     double zoomOffsetHz;
@@ -57,6 +59,15 @@ typedef struct {
     unsigned zoomFactor;
     TNgWavelet waveletFamily; /**< Shared 2D and 3D scalogram wavelet. */
     unsigned waveletOrder;    /**< Morse beta or Paul order, from 2 through 16. */
+    unsigned waveletPairs;  /**< Native-rate complex pairs and FFT length. */
+    unsigned waveletScales; /**< Total signed frequency rows on both sides of DC. */
+    unsigned waveletTimes;  /**< Number of time centers in the supported region. */
+    double waveletLow;      /**< Lowest absolute center frequency as a percentage of sample rate. */
+    double waveletHigh;     /**< Highest absolute center frequency as a percentage of sample rate. */
+    double waveletRate;     /**< Maximum scalogram updates per second. */
+    double waveletShape;    /**< Morlet central angular frequency. */
+    double waveletGamma;    /**< Generalized Morse gamma. */
+    TNgSearchFftMode waveletFftMode; /**< Independent scalogram FFT arithmetic. */
     TNgSearchFftMode fftMode; /**< Spectrum arithmetic; independent of FFT length. */
     /** Window applied before each integer FFT. */
     TNgWindow window;
@@ -143,7 +154,8 @@ typedef struct {
     /** Sample index and continuity epoch of the diagnostic capture. */
     uint64_t waveletFirst, waveletEpoch;
     /** Wavelet gain-normalized power in dBFS, time-major with signed frequency increasing within each column. */
-    float waveletDbfs[NG_WAVELET_TIMES][NG_WAVELET_SCALES];
+    float waveletDbfs[NG_WAVELET_MAX_TIMES][NG_WAVELET_MAX_SCALES];
+    unsigned waveletMargin; /**< Omitted support at either capture edge, in samples. */
     /** First complex-pair index of the independent histogram observation. */
     uint64_t histogramFirst;
     /** Continuity epoch of the independent histogram observation. */
@@ -205,7 +217,7 @@ typedef struct {
     double computeMs;
     /** Monotonic process time when this input observation was captured. */
     double capturedSeconds;
-    /** Discrete complex FFT length; analysis accepts 256 through 16384 powers of two. */
+    /** Discrete complex FFT length; analysis accepts 256 through 65536 powers of two. */
     size_t fftSize;
     /** Complex pairs per second; never the interleaved component byte rate. */
     uint32_t sampleRateHz;

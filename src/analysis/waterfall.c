@@ -1,5 +1,6 @@
 /** @file waterfall.c @brief Freeze native IQ and compute an on-demand complex STFT. */
 #include "ngene/waterfall.h"
+#include "ngene/limits.h"
 #include "ngene/dsp/search.h"
 #include "platform/platform.h"
 #include <math.h>
@@ -113,9 +114,9 @@ void NgWaterfallHistoryOffer(TNgWaterfallHistory *history, const TNgIqView *view
 int NgWaterfallHistoryFreeze(TNgWaterfallHistory *history, unsigned durationMs, unsigned fftSize,
                              unsigned overlap, TNgWaterfallCapture *capture, TNgError *error)
 {
-    if (durationMs == 0 || durationMs > NG_WATERFALL_MAX_MS || fftSize < 256 || fftSize > 16384 ||
+    if (durationMs == 0 || durationMs > NG_WATERFALL_MAX_MS || fftSize < 256 || fftSize > NG_FFT_MAX_SIZE ||
         (fftSize & (fftSize - 1)) || overlap > 90) {
-        return NgFail(error, "Use 1..200 ms, a power-of-two FFT of 256..16384, and 0..90% overlap");
+        return NgFail(error, "Use 1..200 ms, a power-of-two FFT of 256..65536, and 0..90% overlap");
     }
     if (history == NULL) {
         return NgFail(error, "Enable waterfall snapshots and wait for input samples");

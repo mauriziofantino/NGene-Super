@@ -1,5 +1,6 @@
 /** @file test_fft.c @brief Assembly/reference equivalence and independent DFT checks. */
 #include "ngene/dsp/fft.h"
+#include "ngene/limits.h"
 #include "platform/platform.h"
 #include <math.h>
 #include <stdio.h>
@@ -12,9 +13,9 @@
             exit(1);                                                                               \
         }                                                                                          \
     } while (0)
-static int16_t input[32768];
-static int16_t actual[32768];
-static int16_t reference[32768];
+static int16_t input[2 * NG_FFT_MAX_SIZE];
+static int16_t actual[2 * NG_FFT_MAX_SIZE];
+static int16_t reference[2 * NG_FFT_MAX_SIZE];
 
 typedef struct {
     TNgFftPlan *plan;
@@ -52,8 +53,8 @@ static void ParallelFft(void *context)
 static void CheckGuardedTransformAtOffsets(TNgFftPlan *plan, size_t n, size_t inputLane,
                                            size_t outputLane)
 {
-    static int16_t guardedInput[32768 + 16];
-    static int16_t guardedOutput[32768 + 16];
+    static int16_t guardedInput[2 * NG_FFT_MAX_SIZE + 16];
+    static int16_t guardedOutput[2 * NG_FFT_MAX_SIZE + 16];
     const int16_t canary = 23130;
     const size_t inputOffset =
         inputLane + (size_t)((16u - ((uintptr_t)guardedInput & 15u)) & 15u) / sizeof(int16_t);
@@ -96,6 +97,82 @@ static void CheckGuardedTransformAtOffsets(TNgFftPlan *plan, size_t n, size_t in
 static void CheckGuardedTransform(TNgFftPlan *plan, size_t n)
 {
     CheckGuardedTransformAtOffsets(plan, n, 1, 1);
+}
+
+/** @brief Independent nearest-even rounding with signed quotient and remainder. */
+static int16_t RoundedOracleNarrow(int32_t value)
+{
+    int32_t quotient = value / 32768;
+    const int32_t remainder = value % 32768;
+    const int32_t magnitude = remainder < 0 ? -remainder : remainder;
+    if (magnitude > 16384 || (magnitude == 16384 && quotient % 2 != 0)) {
+        quotient += remainder < 0 ? -1 : 1;
+    }
+    return (int16_t)(quotient < -32768 ? -32768 : quotient > 32767 ? 32767 : quotient);
+}
+
+/** @brief Independent scalar Q14 diagnostic FFT with a single rounding per stage. */
+static void RoundedOracle(const int16_t *samples, int16_t *result, size_t points)
+{
+    static const double tau = 6.2831853071795864769;
+    for (size_t sampleIndex = 0; sampleIndex < points; ++sampleIndex) {
+        size_t reverse = 0;
+        size_t value = sampleIndex;
+        for (size_t width = points; width > 1; width >>= 1) {
+            reverse = 2 * reverse + (value & 1u);
+            value >>= 1;
+        }
+        result[2 * reverse] = samples[2 * sampleIndex];
+        result[2 * reverse + 1] = samples[2 * sampleIndex + 1];
+    }
+    for (size_t width = 2; width <= points; width *= 2) {
+        for (size_t pair = 0; pair < width / 2; ++pair) {
+            const double phase = tau * (double)pair / (double)width;
+            const int32_t cosine = (int32_t)lround(16384 * cos(phase));
+            const int32_t sine = (int32_t)lround(-16384 * sin(phase));
+            for (size_t base = 0; base < points; base += width) {
+                int16_t *upper = result + 2 * (base + pair);
+                int16_t *lower = upper + width;
+                const int32_t upperI = 16384 * upper[0];
+                const int32_t upperQ = 16384 * upper[1];
+                const int32_t real = cosine * lower[0] - sine * lower[1];
+                const int32_t imag = sine * lower[0] + cosine * lower[1];
+                upper[0] = RoundedOracleNarrow(upperI + real);
+                upper[1] = RoundedOracleNarrow(upperQ + imag);
+                lower[0] = RoundedOracleNarrow(upperI - real);
+                lower[1] = RoundedOracleNarrow(upperQ - imag);
+            }
+        }
+    }
+}
+
+/** @brief Compare optimized rounded outputs with the independent oracle at every FFT size. */
+static void CheckRounded(TNgFftPlan *plan)
+{
+    static int16_t unalignedInput[2 * NG_FFT_MAX_SIZE + 8], unalignedOutput[2 * NG_FFT_MAX_SIZE + 8];
+    static const int16_t boundaries[] = {-16384, -16383, -3, -2, -1, 0, 1, 2, 3, 16383, 16384};
+    uint32_t random = 0xbc155a37u;
+    for (size_t points = 8; points <= NG_FFT_MAX_SIZE; points *= 2) {
+        for (size_t fixture = 0; fixture < 5; ++fixture) {
+            int16_t *samples = unalignedInput + fixture;
+            int16_t *result = unalignedOutput + 5 - fixture;
+            for (size_t index = 0; index < 2 * points; ++index) {
+                random = random * 1664525u + 1013904223u;
+                if (fixture < 2) {
+                    const size_t count = sizeof(boundaries) / sizeof(boundaries[0]);
+                    samples[index] = boundaries[fixture == 0 ? index % count : random % count];
+                } else {
+                    samples[index] = (int16_t)((int)(random % 32769u) - 16384);
+                }
+            }
+            RoundedOracle(samples, reference, points);
+            CHECK(NgFftExecuteRounded(plan, points, samples, result, NULL) == NG_OK);
+            if (memcmp(result, reference, 2 * points * sizeof(result[0])) != 0) {
+                fprintf(stderr, "Rounded Q14 mismatch: N=%zu fixture=%zu\n", points, fixture);
+                CHECK(0);
+            }
+        }
+    }
 }
 
 /** @brief Exercise every input/output lane alignment independently on every transform width. */
@@ -241,8 +318,8 @@ int main(int argc, char **argv)
     size_t i;
     size_t k;
     uint32_t random = 17;
-    CHECK(NgFftCreate(16384, &p, &e) == NG_OK);
-    for (n = 8; n <= 16384; n *= 2) {
+    CHECK(NgFftCreate(NG_FFT_MAX_SIZE, &p, &e) == NG_OK);
+    for (n = 8; n <= NG_FFT_MAX_SIZE; n *= 2) {
         unsigned trial;
         for (trial = 0; trial < 7; ++trial) {
             for (i = 0; i < 2 * n; ++i) {
@@ -298,6 +375,7 @@ int main(int argc, char **argv)
     CheckEightPointCorpus(p);
     CheckPlanSubsizes();
     CheckNaturalAlignments(p);
+    CheckRounded(p);
     CheckInvalidVectorLanes(p);
     {
         TNgThread threads[2];
@@ -372,7 +450,7 @@ int main(int argc, char **argv)
                    scalar / assembly);
         }
     }
-    printf("PASS: %s, pointer_bits=%u, every size 8..16384, bit-exact scalar and DFT checks\n",
+    printf("PASS: %s, pointer_bits=%u, every size 8..65536, bit-exact scalar and DFT checks\n",
            NgFftBackend(), (unsigned)(sizeof(void *) * 8));
     NgFftDestroy(p);
     return 0;

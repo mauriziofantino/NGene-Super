@@ -5,7 +5,7 @@
 #define NG_TRACKING_HOLDOVER_MS 2000u /**< Open-loop recovery budget in signal milliseconds. */
 #include <stdint.h>
 /** Largest complex FFT supported by the architecture-specific kernels. */
-#define NG_FFT_MAX_SIZE 16384
+#define NG_FFT_MAX_SIZE 65536
 /** Smallest complex FFT accepted by the low-level integer kernel. */
 #define NG_FFT_MIN_SIZE 8
 /** Smallest complex FFT offered by spectrum diagnostics. */

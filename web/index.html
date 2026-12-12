@@ -161,6 +161,7 @@
   <details class="card monitoring-settings" id="plotSettings"><summary>Display settings</summary><section id="displaySettings" aria-label="Display settings"><fieldset class="config-group display-settings"><legend>Display only · axes &amp; global colours</legend><div class="field-grid">
 <label class="field">Spectrum minimum<input id="dbMin" type="number" min="-250" max="99" value="-100" step="1"></label><label class="field">Spectrum maximum<input id="dbMax" type="number" min="-249" max="100" value="0" step="1"></label>
 <label class="field">Waterfall colour minimum<input id="colourMin" type="number" min="-250" max="99" value="-100"></label><label class="field">Waterfall colour maximum<input id="colourMax" type="number" min="-249" max="100" value="0"></label>
+<label class="field">Scalogram minimum (dBFS)<input id="waveletDbMin" type="number" min="-100" max="19" value="-80"></label><label class="field">Scalogram maximum (dBFS)<input id="waveletDbMax" type="number" min="-99" max="20" value="0"></label>
 <label class="field full">Frequency reference<select id="frequencyReference"><option value="hardware">Hardware-centered / baseband (kHz)</option><option value="signal">Signal-centered (kHz)</option><option value="rf">Absolute RF (MHz)</option></select></label>
 <label class="field">Waterfall history (snapshots)<input id="waterfallRows" type="number" min="32" max="2048" step="1" value="128"></label><label class="field">Waterfall rate limit (Hz)<input id="waterfallRate" type="number" min="0.1" max="30" step="0.1" value="4"></label>
 <label class="field">Histogram scale<select id="histScale"><option value="count">Counts</option><option value="percent">Percent</option></select></label><label class="field">Histogram Y maximum<input id="histMax" type="number" min="0" step="any" value="0"><small>0 = automatic</small></label>
@@ -187,11 +188,11 @@
 <div id="waterfall3DWrap" class="plot-wrap waterfall-wrap"><canvas id="waterfall3D" aria-label="3D spectrum history surface: time across, frequency on the vertical axis with power relief"></canvas></div>
 <div class="plot-footer"><span id="waterfall3DInfo">3D surface &middot; synchronized with 2D &middot; height = power</span><span>Frequency / time / power</span></div></div></section></section>
 <section class="card" aria-labelledby="waterfallSnapshotTitle">
-  <div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfallSnapshotTitle">Waterfall snapshot</h2><label class="plot-toggle"><input type="checkbox" id="showWaterfallSnapshot" aria-controls="waterfallSnapshotBody" aria-label="Enable waterfall snapshot"><span>Show</span></label></div>
+  <div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfallSnapshotTitle">Waterfall snapshot</h2><label class="plot-toggle"><input type="checkbox" id="showWaterfallSnapshot" aria-controls="waterfallSnapshotBody" aria-label="Enable waterfall snapshot"><span>Capture controls</span></label></div>
   <div id="waterfallSnapshotBody" hidden>
     <form id="waterfallSnapshotForm" class="zoom-fft-tools">
       <label class="field"><span>Capture window</span><select id="snapshotDuration"><option value="1">1 ms</option><option value="2">2 ms</option><option value="5">5 ms</option><option value="10">10 ms</option><option value="20" selected>20 ms</option><option value="30">30 ms</option><option value="40">40 ms</option><option value="50">50 ms</option><option value="60">60 ms</option><option value="75">75 ms</option><option value="90">90 ms</option><option value="100">100 ms</option><option value="110">110 ms</option><option value="120">120 ms</option><option value="130">130 ms</option><option value="140">140 ms</option><option value="150">150 ms</option><option value="160">160 ms</option><option value="170">170 ms</option><option value="180">180 ms</option><option value="190">190 ms</option><option value="200">200 ms</option></select></label>
-      <label class="field"><span>FFT points</span><select id="snapshotFft"><option>256</option><option>512</option><option selected>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option></select></label>
+      <label class="field"><span>FFT points</span><select id="snapshotFft"><option>256</option><option>512</option><option selected>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option><option>65536</option></select></label>
       <label class="field"><span>Overlap</span><select id="snapshotOverlap"><option value="0">0%</option><option value="25">25%</option><option value="50" selected>50%</option><option value="75">75%</option><option value="90">90%</option></select></label>
       <label class="field"><span>Repeat time (s)</span><input id="snapshotRepeat" type="number" min="0" max="86400" step="1" value="0" required></label>
       <button id="captureWaterfallSnapshot" class="primary" type="submit" disabled>Start</button>
@@ -208,17 +209,26 @@
 <form id="scalogramForm" class="zoom-fft-tools" aria-label="Scalogram settings">
   <label class="field"><span>Wavelet</span><select id="waveletFamily"><option value="morlet">Morlet</option><option value="morse">Morse</option><option value="paul">Paul</option><option value="shannon">Shannon</option></select></label>
   <label id="waveletOrderField" class="field" hidden><span id="waveletOrderLabel">Shape order</span><input id="waveletOrder" type="number" min="2" max="16" step="1" value="4" required></label>
+  <label class="field"><span>FFT points</span><select id="waveletPairs"><option>512</option><option selected>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option><option>65536</option></select></label>
+  <label class="field"><span>FFT arithmetic</span><select id="waveletFftMode"><option value="float">Float</option><option value="integer_precise">INT32 precise (experimental)</option><option value="integer_scaled">Q14 scaled (experimental)</option></select></label>
+  <label class="field"><span>Signed scales</span><input id="waveletScales" type="number" min="8" max="64" step="2" value="32" required></label>
+  <label class="field"><span>Time points</span><input id="waveletTimes" type="number" min="16" max="192" step="1" value="96" required></label>
+  <label class="field"><span>Frame rate (Hz)</span><input id="waveletRate" type="number" min="0.1" max="30" step="any" value="4" required></label>
+  <label class="field"><span>Lowest center (% of Fs)</span><input id="waveletLow" type="number" min="0.1" max="37.5" step="any" value="1.5625" required></label>
+  <label class="field"><span>Highest center (% of Fs)</span><input id="waveletHigh" type="number" min="0.1" max="37.5" step="any" value="25" required></label>
+  <label class="field" id="waveletShapeField"><span>Morlet omega</span><input id="waveletShape" type="number" min="3" max="12" step="any" value="6" required></label>
+  <label class="field hidden" id="waveletGammaField" hidden><span>Morse gamma</span><input id="waveletGamma" type="number" min="1" max="8" step="any" value="3" required></label>
   <button id="applyWavelet" type="submit">Apply wavelet</button>
   <small id="waveletSettingsStatus" role="status"></small>
 </form>
 <section class="plot-section">
-<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 2D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram" aria-controls="scalogramBody" aria-label="Show 2D scalogram"><span>Show</span></label></div>
+<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 2D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram" checked aria-controls="scalogramBody" aria-label="Show 2D scalogram"><span>Show</span></label></div>
 <div id="scalogramBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram" aria-label="Wavelet map of time and signed baseband frequency"></canvas></div>
-<div class="plot-footer"><span><b data-wavelet-family>Morlet</b> · signed baseband frequency (kHz) · colour −80 to 0 dBFS</span></div></div></section>
+<div class="plot-footer"><span><b data-wavelet-family>Morlet</b> · signed baseband frequency (kHz) · colour in dBFS</span></div></div></section>
 <section class="plot-section">
-<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 3D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram3D" aria-controls="scalogram3DBody" aria-label="Show 3D scalogram"><span>Show</span></label></div>
+<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 3D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram3D" checked aria-controls="scalogram3DBody" aria-label="Show 3D scalogram"><span>Show</span></label></div>
 <div id="scalogram3DBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram3D" aria-label="Wavelet power surface over time and signed baseband frequency"></canvas></div>
-<div class="plot-footer"><span><b data-wavelet-family>Morlet</b> · time × signed baseband frequency (kHz) · height and colour −80 to 0 dBFS</span></div></div></section>
+<div class="plot-footer"><span><b data-wavelet-family>Morlet</b> · time × signed baseband frequency (kHz) · colour in dBFS</span></div></div></section>
 </section>
 <section id="histogramPanel" class="card histogram-card"><div class="panel-heading"><div><span class="eyebrow">AMPLITUDE DISTRIBUTION</span><h2>I/Q histograms</h2></div><span id="histogramInfo" class="badge">Waiting</span></div><div class="histogram-grid"><div><h3><i class="i-line"></i>In-phase · I</h3><canvas id="histogramI" aria-label="Histogram of I sample amplitudes"></canvas></div><div><h3><i class="q-line"></i>Quadrature · Q</h3><canvas id="histogramQ" aria-label="Histogram of Q sample amplitudes"></canvas></div></div><div class="stats-grid"><div id="statsI"></div><div id="statsQ"></div></div><p id="dcMagnitude" class="table-note muted">DC magnitude: —</p><div class="plot-footer"><span id="histogramRails">Common stream rail counts: —</span><span id="analysisCost">Worker: —</span></div></section>
 </div>

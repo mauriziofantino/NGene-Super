@@ -8,6 +8,7 @@
 #ifdef NGENE_EXPERIMENTAL_Q14_AVX2
 #include "dsp/x86/avx2_available.h"
 void NgFftQ14StageAvx2(int16_t *data, const int16_t *twiddles, size_t n, size_t width);
+void NgFftQ14RoundedStageAvx2(int16_t *data, const int16_t *twiddles, size_t size, size_t width);
 #endif
 
 /** @brief Immutable integer FFT permutation and Q14 twiddle tables shared by disjoint executions.
@@ -39,7 +40,7 @@ struct TNgFftPlan {
  * @brief Check the supported integer FFT size.
  *
  * @details
- * Accepts powers of two from 8 through 16384. Does not allocate or mutate plans.
+ * Accepts powers of two from 8 through 65536. Does not allocate or mutate plans.
  *
  * @param n Candidate complex transform size.
  *
@@ -113,16 +114,58 @@ static void ReferenceButterflies(int16_t *u, int16_t *v, const int16_t *tw, size
 }
 
 #if NG_SSE2
-/** @brief Round four signed Q15 values to nearest with even ties. */
-static __m128i RoundQ15Sse2(__m128i products)
+/** @brief Round four signed Q15 values to nearest with even ties.
+ * The floor quotient contributes one extra unit of bias only when it is odd.
+ * All Q14 butterfly numerators, including this bias, fit in signed 32 bits.
+ */
+static inline __m128i RoundQ15Sse2(__m128i products)
 {
-    const __m128i one = _mm_set1_epi32(1);
-    const __m128i half = _mm_set1_epi32(16384);
-    const __m128i quotient = _mm_srai_epi32(products, 15);
-    const __m128i remainder = _mm_and_si128(products, _mm_set1_epi32(32767));
-    const __m128i above = _mm_cmpgt_epi32(remainder, half);
-    const __m128i ties = _mm_and_si128(_mm_cmpeq_epi32(remainder, half), quotient);
-    return _mm_add_epi32(quotient, _mm_and_si128(_mm_or_si128(above, ties), one));
+    const __m128i parity = _mm_and_si128(_mm_srai_epi32(products, 15), _mm_set1_epi32(1));
+    return _mm_srai_epi32(_mm_add_epi32(products, _mm_add_epi32(_mm_set1_epi32(16383), parity)),
+                          15);
+}
+
+/** @brief Apply four complex rounded butterflies and saturate each stage result to int16. */
+static inline void RoundedVector(__m128i upper, __m128i lower, __m128i twiddleLo, __m128i twiddleHi,
+                                 __m128i *sum, __m128i *difference)
+{
+    const __m128i sign = _mm_srai_epi16(upper, 15);
+    const __m128i upperLo = _mm_slli_epi32(_mm_unpacklo_epi16(upper, sign), 14);
+    const __m128i upperHi = _mm_slli_epi32(_mm_unpackhi_epi16(upper, sign), 14);
+    const __m128i productLo = _mm_madd_epi16(_mm_unpacklo_epi32(lower, lower), twiddleLo);
+    const __m128i productHi = _mm_madd_epi16(_mm_unpackhi_epi32(lower, lower), twiddleHi);
+    *sum = _mm_packs_epi32(RoundQ15Sse2(_mm_add_epi32(upperLo, productLo)),
+                           RoundQ15Sse2(_mm_add_epi32(upperHi, productHi)));
+    *difference = _mm_packs_epi32(RoundQ15Sse2(_mm_sub_epi32(upperLo, productLo)),
+                                  RoundQ15Sse2(_mm_sub_epi32(upperHi, productHi)));
+}
+
+/** @brief Complete the first two rounded stages of two adjacent radix-4 groups in registers.
+ * The stage widths are two and four. Their only twiddles are 1 and -j. Stage two consumes
+ * the saturated nearest-even outputs of stage one, as in the unfused transform.
+ */
+static void RoundedFirstStages(int16_t *data, size_t size)
+{
+    const __m128i unity = _mm_setr_epi16(16384, 0, 0, 16384, 16384, 0, 0, 16384);
+    const __m128i quarter = _mm_setr_epi16(16384, 0, 0, 16384, 0, 16384, -16384, 0);
+    for (size_t base = 0; base < size; base += 8) {
+        int16_t *block = data + 2 * base;
+        const __m128i first = _mm_loadu_si128((const __m128i *)(const void *)block);
+        const __m128i second = _mm_loadu_si128((const __m128i *)(const void *)(block + 8));
+        const __m128i even = _mm_unpacklo_epi64(_mm_shuffle_epi32(first, _MM_SHUFFLE(2, 0, 2, 0)),
+                                                _mm_shuffle_epi32(second, _MM_SHUFFLE(2, 0, 2, 0)));
+        const __m128i odd = _mm_unpacklo_epi64(_mm_shuffle_epi32(first, _MM_SHUFFLE(3, 1, 3, 1)),
+                                               _mm_shuffle_epi32(second, _MM_SHUFFLE(3, 1, 3, 1)));
+        __m128i sum, difference;
+        RoundedVector(even, odd, unity, unity, &sum, &difference);
+        const __m128i firstGroup = _mm_unpacklo_epi32(sum, difference);
+        const __m128i secondGroup = _mm_unpackhi_epi32(sum, difference);
+        RoundedVector(_mm_unpacklo_epi64(firstGroup, secondGroup),
+                      _mm_unpackhi_epi64(firstGroup, secondGroup), quarter, quarter, &sum,
+                      &difference);
+        _mm_storeu_si128((__m128i *)(void *)block, _mm_unpacklo_epi64(sum, difference));
+        _mm_storeu_si128((__m128i *)(void *)(block + 8), _mm_unpackhi_epi64(sum, difference));
+    }
 }
 #endif
 
@@ -133,22 +176,14 @@ static void RoundedButterflies(int16_t *upper, int16_t *lower, const int16_t *tw
     size_t pair = 0;
 #if NG_SSE2
     for (; pair + 4 <= count; pair += 4) {
-        const __m128i first = _mm_loadu_si128((const __m128i *)(const void *)upper);
-        const __m128i second = _mm_loadu_si128((const __m128i *)(const void *)lower);
-        const __m128i sign = _mm_srai_epi16(first, 15);
-        const __m128i upperLo = _mm_slli_epi32(_mm_unpacklo_epi16(first, sign), 14);
-        const __m128i upperHi = _mm_slli_epi32(_mm_unpackhi_epi16(first, sign), 14);
-        const __m128i productLo = _mm_madd_epi16(_mm_unpacklo_epi32(second, second),
-                                              _mm_loadu_si128((const __m128i *)(const void *)twiddles));
-        const __m128i productHi = _mm_madd_epi16(
-            _mm_unpackhi_epi32(second, second),
-            _mm_loadu_si128((const __m128i *)(const void *)(twiddles + 8)));
-        _mm_storeu_si128((__m128i *)(void *)upper,
-                         _mm_packs_epi32(RoundQ15Sse2(_mm_add_epi32(upperLo, productLo)),
-                                         RoundQ15Sse2(_mm_add_epi32(upperHi, productHi))));
-        _mm_storeu_si128((__m128i *)(void *)lower,
-                         _mm_packs_epi32(RoundQ15Sse2(_mm_sub_epi32(upperLo, productLo)),
-                                         RoundQ15Sse2(_mm_sub_epi32(upperHi, productHi))));
+        __m128i sum, difference;
+        RoundedVector(_mm_loadu_si128((const __m128i *)(const void *)upper),
+                      _mm_loadu_si128((const __m128i *)(const void *)lower),
+                      _mm_loadu_si128((const __m128i *)(const void *)twiddles),
+                      _mm_loadu_si128((const __m128i *)(const void *)(twiddles + 8)), &sum,
+                      &difference);
+        _mm_storeu_si128((__m128i *)(void *)upper, sum);
+        _mm_storeu_si128((__m128i *)(void *)lower, difference);
         upper += 8;
         lower += 8;
         twiddles += 16;
@@ -169,6 +204,23 @@ static void RoundedButterflies(int16_t *upper, int16_t *lower, const int16_t *tw
     }
 }
 
+/** @brief Apply one rounded stage to independent power-of-two groups. */
+static void RoundedStage(const TNgFftPlan *plan, int16_t *data, size_t size, size_t width,
+                         const int16_t *twiddles)
+{
+#ifdef NGENE_EXPERIMENTAL_Q14_AVX2
+    if (width >= 16 && plan->avx2) {
+        NgFftQ14RoundedStageAvx2(data, twiddles, size, width);
+        return;
+    }
+#else
+    (void)plan;
+#endif
+    for (size_t base = 0; base < size; base += width) {
+        RoundedButterflies(data + 2 * base, data + 2 * base + width, twiddles, width / 2);
+    }
+}
+
 typedef enum { NG_FFT_NATIVE, NG_FFT_REFERENCE, NG_FFT_ROUNDED } TNgFftExecution;
 
 /**
@@ -179,7 +231,7 @@ typedef enum { NG_FFT_NATIVE, NG_FFT_REFERENCE, NG_FFT_ROUNDED } TNgFftExecution
  * operations only. Concurrent calls may share the plan with disjoint workspaces; destroy only
  * after all calls finish.
  *
- * Parameter maximumSize: Largest supported transform, a power of two in 8..16384.
+ * Parameter maximumSize: Largest supported transform, a power of two in 8..65536.
  * Parameter out: Receives caller-owned plan, or NULL on creation failure.
  * Parameter error: Optional error destination.
  *
@@ -192,7 +244,7 @@ int NgFftCreate(size_t maximumSize, TNgFftPlan **out, TNgError *error)
     size_t m;
     size_t offset = 0;
     if (out == NULL || PowerTwo(maximumSize) == 0) {
-        return NgFail(error, "FFT size must be a power of two from 8 to 16384");
+        return NgFail(error, "FFT size must be a power of two from 8 to 65536");
     }
     *out = NULL;
     p = calloc(1, sizeof(*p));
@@ -360,7 +412,27 @@ static int Execute(const TNgFftPlan *p, size_t n, const int16_t *a, int16_t *b, 
         }
         m = 2;
     }
+#if NG_SSE2
+    if (mode == NG_FFT_ROUNDED) {
+        const size_t block = n < 512 ? n : 512;
+        for (size_t chunk = 0; chunk < n; chunk += block) {
+            RoundedFirstStages(b + 2 * chunk, block);
+            offset = 12;
+            for (m = 8; m <= block; m *= 2) {
+                RoundedStage(p, b + 2 * chunk, block, m, p->twiddles + offset);
+                offset += 2 * m;
+            }
+        }
+        m = 2 * block;
+        offset = 4 * block - 4;
+    }
+#endif
     for (; m <= n; m *= 2) {
+        if (mode == NG_FFT_ROUNDED) {
+            RoundedStage(p, b, n, m, p->twiddles + offset);
+            offset += 2 * m;
+            continue;
+        }
 #ifdef NGENE_EXPERIMENTAL_Q14_AVX2
         if (mode == NG_FFT_NATIVE && m >= 16 && p->avx2) {
             NgFftQ14StageAvx2(b, p->twiddles + offset, n, m);
@@ -369,9 +441,6 @@ static int Execute(const TNgFftPlan *p, size_t n, const int16_t *a, int16_t *b, 
         }
 #endif
         for (base = 0; base < n; base += m) {
-            if (mode == NG_FFT_ROUNDED) {
-                RoundedButterflies(b + 2 * base, b + 2 * base + m, p->twiddles + offset, m / 2);
-            } else
 #ifdef NG_FFT_HAVE_KERNEL
             if (mode == NG_FFT_NATIVE) {
                 NgFftButterflies(b + 2 * base, b + 2 * base + m, p->twiddles + offset, m / 2);

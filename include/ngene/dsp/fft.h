@@ -12,7 +12,7 @@ typedef struct TNgFftPlan TNgFftPlan;
  * operations only. Concurrent calls may share the plan with disjoint workspaces; destroy only
  * after all calls finish.
  *
- * @param maximumSize Largest supported transform, a power of two in 8..16384.
+ * @param maximumSize Largest supported transform, a power of two in 8..65536.
  * @param out Receives caller-owned plan, or NULL on creation failure.
  * @param error Optional error destination.
  *

@@ -289,3 +289,56 @@ Release translation unit with the corresponding `ngene_dsp`,
 `ngene_platform` and `ngene_base` libraries and `bcrypt.lib`. Use the same
 MSVC `/MD /O2 /fp:precise` options as the other lab tools. The CSV includes
 batch extrema and median thread CPU time.
+
+### Q14 rounding A/B at identical short input and optimized Rounded
+
+Windows x64 Release, baseline `613c996`. The PSD lab compiled the existing
+analysis callback and changed only its Q14 FFT call. It checked the
+actual windowed input bytes at all Welch FFT calls. At 16384 points and
+four Hann segments, replay with the current gain gave the nominal DC
+group at -74.531 dBFS/bin in float, -74.539 in Rounded and -74.530 in native.
+The earlier replay artifact did not recur with the native kernel.
+
+The CI8 regression with opposite sample pairs in the range -3 through +3
+is independent of the frontend. Its nominal DC group with four Welch
+segments measured -119.347 dBFS/bin in float, -114.391 in Rounded and
+-89.708 in native. Native SIMD and its scalar, arithmetic-floor reference
+produced identical published PSD arrays and peak frequencies for every
+scenario, for both Windows builds. The native result exceeds the
+existing -105 dBFS/bin noise-guard threshold. In the two-tone scenario,
+the weak-tone group remained within 0.016 dB of float for both integer
+variants, while native raised nominal DC to -65.257 dBFS/bin.
+
+The optimized Rounded kernel fuses the first two stages while retaining
+the saturated nearest-even outputs between them. Later stages are
+cache-blocked and use the exact signed rounding bias in SSE2. The
+existing optional AVX2 backend now also provides a convergent stage
+kernel for widths of at least 16. The generic scalar fallback keeps the
+same arithmetic.
+
+The independent signed-quotient scalar oracle passed bit-for-bit for all
+12 FFT lengths from 8 to 16384, across five fixtures with random,
+near-rail and tie-sensitive values, with independently shifted input and
+output addresses. The complete optimized PSD also matched the previous
+Rounded build exactly on all audit spectra and peak frequencies. The
+FFT and analysis contracts passed on the standard and AVX2 Windows builds.
+
+| Windows x64, 16384 points, four Welch segments | Previous Rounded | Optimized Rounded | Native | Float |
+| --- | ---: | ---: | ---: | ---: |
+| Standard, full band | 3.194 ms | 1.582 ms | 1.125 ms | 0.707 ms |
+| Standard, Zoom x4 | 4.837 ms | 2.495 ms | 1.959 ms | 2.080 ms |
+| AVX2, full band | 3.167 ms | 1.530 ms | 1.132 ms | 0.698 ms |
+| AVX2, Zoom x4 | 4.237 ms | 1.750 ms | 1.341 ms | 1.582 ms |
+
+Times are wall-clock medians from seven interleaved batches on the same
+recorded window, with audit copies excluded. They cover complete PSD
+DSP and exclude UI, sample input and live GNSS scheduling. In the Windows
+paired run the reduction versus previous Rounded was 48-59%. Native
+Linux and macOS verification remains pending.
+
+Generate the audit translation unit with `generate_rounding_ab.cmake`
+and link as for the diagnostic budget. For the paired benchmark, compile
+the baseline `src/dsp/fft/fft.c` from the revision above as a separate unit,
+renaming its six public `NgFft*` definitions with the `NgPreviousFft` prefix.
+Use the same FFT backend flags for both units, add that object when linking,
+and define `NGENE_PSD_AB_PREVIOUS` for the audit unit.

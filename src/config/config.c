@@ -571,6 +571,17 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     UINT_KEY("analysis.zoom_factor", analysis.zoomFactor)
     REAL_KEY("analysis.zoom_offset_hz", analysis.zoomOffsetHz)
     UINT_KEY("analysis.wavelet_order", analysis.waveletOrder)
+    UINT_KEY("analysis.wavelet_pairs", analysis.waveletPairs)
+    UINT_KEY("analysis.wavelet_scales", analysis.waveletScales)
+    UINT_KEY("analysis.wavelet_times", analysis.waveletTimes)
+    REAL_KEY("analysis.wavelet_low_percent", analysis.waveletLow)
+    REAL_KEY("analysis.wavelet_high_percent", analysis.waveletHigh)
+    REAL_KEY("analysis.wavelet_rate_hz", analysis.waveletRate)
+    REAL_KEY("analysis.wavelet_morlet_shape", analysis.waveletShape)
+    REAL_KEY("analysis.wavelet_morse_gamma", analysis.waveletGamma)
+    if (strcmp(key, "analysis.wavelet_fft_mode") == 0) {
+        return ParseSearchFft(value, &c->analysis.waveletFftMode);
+    }
     if (strcmp(key, "analysis.wavelet_family") == 0) {
         c->analysis.waveletFamily = NgWaveletParse(value);
         return c->analysis.waveletFamily <= NG_WAVELET_SHANNON ? NG_OK : NG_ERROR;
@@ -1112,6 +1123,15 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
             config->analysis.zoomOffsetHz);
     fprintf(output, "wavelet_family=%s\nwavelet_order=%u\n",
             NgWaveletName(config->analysis.waveletFamily), config->analysis.waveletOrder);
+    fprintf(output, "wavelet_fft_mode=%s\n", SearchFftName(config->analysis.waveletFftMode));
+    fprintf(output, "wavelet_pairs=%u\n", config->analysis.waveletPairs);
+    fprintf(output, "wavelet_scales=%u\n", config->analysis.waveletScales);
+    fprintf(output, "wavelet_times=%u\n", config->analysis.waveletTimes);
+    fprintf(output, "wavelet_low_percent=%.17g\n", config->analysis.waveletLow);
+    fprintf(output, "wavelet_high_percent=%.17g\n", config->analysis.waveletHigh);
+    fprintf(output, "wavelet_rate_hz=%.17g\n", config->analysis.waveletRate);
+    fprintf(output, "wavelet_morlet_shape=%.17g\n", config->analysis.waveletShape);
+    fprintf(output, "wavelet_morse_gamma=%.17g\n", config->analysis.waveletGamma);
     return (ferror(output)) != 0 ? NgFail(error, "Config write failed") : NG_OK;
 }
 

@@ -5,6 +5,7 @@
 #include "ngene/calibration.h"
 #include "ngene/build.h"
 #include "ngene/dsp/fft.h"
+#include "ngene/limits.h"
 #include "ngene/dsp/sample_ops.h"
 #include <math.h>
 #include "platform/platform.h"
@@ -468,16 +469,14 @@ static int OsnmaRequest(TNgWebServer *server, struct mg_connection *connection, 
                  : JsonReply(connection, status, cJSON_CreateObject());
 }
 
-/**
- * @brief Serialize diagnostic settings to a new JSON object.
- *
- * @details
- * Includes discrete FFT, overlap/rates, pre/post choices and temporal settings.
- *
- * @param c Read-only diagnostic configuration.
- *
- * @return New caller-owned cJSON object; release with cJSON_Delete or JsonReply.
- */
+/** @brief Return the profile name for the selected FFT arithmetic. */
+static const char *AnalysisFftMode(TNgSearchFftMode mode)
+{
+    return mode == NG_SEARCH_FFT_INTEGER_PRECISE ? "integer_precise"
+           : mode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled" : "float";
+}
+
+/** @brief Serialize the active analysis settings. */
 static cJSON *AnalysisConfigJson(const TNgAnalysisConfig *c)
 {
     cJSON *o = cJSON_CreateObject();
@@ -488,10 +487,16 @@ static cJSON *AnalysisConfigJson(const TNgAnalysisConfig *c)
     Number(o, "zoom_offset_hz", c->zoomOffsetHz);
     String(o, "wavelet_family", NgWaveletName(c->waveletFamily));
     Number(o, "wavelet_order", c->waveletOrder);
-    String(o, "fft_mode",
-           c->fftMode == NG_SEARCH_FFT_INTEGER_PRECISE  ? "integer_precise"
-           : c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled"
-                                                        : "float");
+    Number(o, "wavelet_pairs", c->waveletPairs);
+    Number(o, "wavelet_scales", c->waveletScales);
+    Number(o, "wavelet_times", c->waveletTimes);
+    Number(o, "wavelet_low_percent", c->waveletLow);
+    Number(o, "wavelet_high_percent", c->waveletHigh);
+    Number(o, "wavelet_rate_hz", c->waveletRate);
+    Number(o, "wavelet_morlet_shape", c->waveletShape);
+    Number(o, "wavelet_morse_gamma", c->waveletGamma);
+    String(o, "wavelet_fft_mode", AnalysisFftMode(c->waveletFftMode));
+    String(o, "fft_mode", AnalysisFftMode(c->fftMode));
     String(o, "window", NgWindowName(c->window));
     Number(o, "overlap_percent", c->overlapPercent);
     Number(o, "averages", c->averages);
@@ -628,13 +633,16 @@ static cJSON *AnalysisJson(const TNgAnalysisSnapshot *s, unsigned mask)
         Counter(wavelet, "epoch", s->waveletEpoch);
         Counter(wavelet, "first_sample", s->waveletFirst);
         Number(wavelet, "sample_rate_hz", s->sampleRateHz);
-        Number(wavelet, "first_offset", NG_WAVELET_MARGIN);
-        Number(wavelet, "last_offset", NG_WAVELET_PAIRS - 1 - NG_WAVELET_MARGIN);
+        Number(wavelet, "first_offset", s->waveletMargin);
+        Number(wavelet, "last_offset", s->config.waveletPairs - 1 - s->waveletMargin);
+        Number(wavelet, "low_percent", s->config.waveletLow);
+        Number(wavelet, "high_percent", s->config.waveletHigh);
+        Number(wavelet, "gamma", s->config.waveletGamma);
         cJSON *columns = cJSON_AddArrayToObject(wavelet, "dbfs");
-        for (size_t timeIndex = 0; timeIndex < NG_WAVELET_TIMES; ++timeIndex) {
+        for (size_t timeIndex = 0; timeIndex < s->config.waveletTimes; ++timeIndex) {
             cJSON *column = cJSON_CreateArray();
             cJSON_AddItemToArray(columns, column);
-            for (size_t scaleIndex = 0; scaleIndex < NG_WAVELET_SCALES; ++scaleIndex) {
+            for (size_t scaleIndex = 0; scaleIndex < s->config.waveletScales; ++scaleIndex) {
                 cJSON_AddItemToArray(column,
                                      cJSON_CreateNumber(s->waveletDbfs[timeIndex][scaleIndex]));
             }
@@ -695,6 +703,14 @@ static int ReadAnalysisConfig(cJSON *body, TNgAnalysisConfig *out, TNgError *err
         UINT_FIELD("zoom_factor", zoomFactor)
         REAL_FIELD("zoom_offset_hz", zoomOffsetHz)
         UINT_FIELD("wavelet_order", waveletOrder)
+        UINT_FIELD("wavelet_pairs", waveletPairs)
+        UINT_FIELD("wavelet_scales", waveletScales)
+        UINT_FIELD("wavelet_times", waveletTimes)
+        REAL_FIELD("wavelet_low_percent", waveletLow)
+        REAL_FIELD("wavelet_high_percent", waveletHigh)
+        REAL_FIELD("wavelet_rate_hz", waveletRate)
+        REAL_FIELD("wavelet_morlet_shape", waveletShape)
+        REAL_FIELD("wavelet_morse_gamma", waveletGamma)
         UINT_FIELD("overlap_percent", overlapPercent)
         UINT_FIELD("averages", averages)
         UINT_FIELD("histogram_pairs", histogramPairs)
@@ -708,13 +724,15 @@ static int ReadAnalysisConfig(cJSON *body, TNgAnalysisConfig *out, TNgError *err
         if (cJSON_IsString(v) == 0) {
             return NgFail(error, "Expected string: %s", key);
         }
-        if (strcmp(key, "fft_mode") == 0) {
+        if (strcmp(key, "fft_mode") == 0 || strcmp(key, "wavelet_fft_mode") == 0) {
+            TNgSearchFftMode *mode = strcmp(key, "wavelet_fft_mode") == 0 ? &out->waveletFftMode
+                                                                       : &out->fftMode;
             if (strcmp(v->valuestring, "float") == 0) {
-                out->fftMode = NG_SEARCH_FFT_FLOAT;
+                *mode = NG_SEARCH_FFT_FLOAT;
             } else if (strcmp(v->valuestring, "integer_precise") == 0) {
-                out->fftMode = NG_SEARCH_FFT_INTEGER_PRECISE;
+                *mode = NG_SEARCH_FFT_INTEGER_PRECISE;
             } else if (strcmp(v->valuestring, "integer_scaled") == 0) {
-                out->fftMode = NG_SEARCH_FFT_INTEGER_SCALED;
+                *mode = NG_SEARCH_FFT_INTEGER_SCALED;
             } else {
                 return NgFail(error, "Invalid analysis FFT arithmetic");
             }
@@ -1675,7 +1693,7 @@ static int WaterfallReply(TNgWebServer *server, struct mg_connection *connection
         return JsonReply(connection, 200, cJSON_CreateObject());
     }
     if (!WaterfallNumber(body, "duration_ms", NG_WATERFALL_MAX_MS, &durationMs) ||
-        !WaterfallNumber(body, "fft_size", 16384, &fftSize) ||
+        !WaterfallNumber(body, "fft_size", NG_FFT_MAX_SIZE, &fftSize) ||
         !WaterfallNumber(body, "overlap_percent", 90, &overlap)) {
         return Failure(connection, 400, "Expected integer duration, FFT size and overlap");
     }

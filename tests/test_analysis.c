@@ -393,13 +393,13 @@ static double BandPower(const TNgAnalysisSnapshot *frame, double lowHz, double h
 }
 
 /** @brief Check low-level full-band noise for a false peak around DC. */
-static void FullBandScaledNoise(void)
+static void FullBandScaledNoise(size_t pairs)
 {
-    enum { PAIRS = 16384 };
+    enum { PAIRS = 65536 };
 
     static TNgIq8 samples[PAIRS];
     uint32_t randomState = 127;
-    for (size_t sampleIndex = 0; sampleIndex < PAIRS; sampleIndex += 2) {
+    for (size_t sampleIndex = 0; sampleIndex < pairs; sampleIndex += 2) {
         randomState = randomState * UINT32_C(1664525) + UINT32_C(1013904223);
         const int inPhase = (int)(randomState >> 24) % 7 - 3;
         const int quadrature = (int)((randomState >> 16) & 255) % 7 - 3;
@@ -413,9 +413,9 @@ static void FullBandScaledNoise(void)
     TNgError error = {{0}};
     TNgAnalysis *analysis;
     TNgIqView input = {samples, {0}, NG_FORMAT_CI8};
-    input.meta.count = PAIRS;
+    input.meta.count = pairs;
     NgAnalysisDefaults(&config);
-    config.fftSize = PAIRS;
+    config.fftSize = pairs;
     config.averages = 1;
     config.window = NG_WINDOW_HANN;
     config.histogramEnabled = 0;
@@ -566,10 +566,47 @@ static void WaterfallSnapshot(void)
     free(samples);
 }
 
+/** @brief Run the same stationary complex tone through both large snapshot FFTs. */
+static void LargeWaterfallSnapshot(void)
+{
+    enum { RATE = 1000000, PAIRS = 100000 };
+    static TNgIq8 samples[PAIRS];
+    static const TNgIq8 tone[] = {{64, 0}, {0, 64}, {-64, 0}, {0, -64}};
+    TNgWaterfallHistory *history = NULL;
+    TNgError error = {{0}};
+    TNgIqView view = {samples, {0}, NG_FORMAT_CI8};
+    view.meta.count = PAIRS;
+    for (size_t pair = 0; pair < PAIRS; ++pair) {
+        samples[pair] = tone[pair % 4];
+    }
+    CHECK(NgWaterfallHistoryCreate(&history, &error) == NG_OK);
+    CHECK(NgWaterfallHistoryArm(history, RATE, 1, &error) == NG_OK);
+    NgWaterfallHistoryOffer(history, &view);
+    for (unsigned points = 32768; points <= 65536; points *= 2) {
+        TNgWaterfallCapture capture = {0};
+        TNgWaterfallImage image = {0};
+        CHECK(NgWaterfallHistoryFreeze(history, 100, points, 50, &capture, &error) == NG_OK);
+        CHECK(NgWaterfallCompute(&capture, &image, &error) == NG_OK);
+        CHECK(image.frames == 1 + (PAIRS - points) / (points / 2));
+        unsigned peak = 0;
+        for (unsigned bin = 1; bin < image.bins; ++bin) {
+            if (image.levels[bin] > image.levels[peak]) {
+                peak = bin;
+            }
+        }
+        CHECK(abs((int)peak - (int)(3 * image.bins / 4)) <= 1);
+        free(image.levels);
+        free(capture.samples);
+    }
+    NgWaterfallHistoryDestroy(history);
+}
+
 int main(void)
 {
     ZoomCapture();
-    FullBandScaledNoise();
+    FullBandScaledNoise(16384);
+    FullBandScaledNoise(32768);
+    FullBandScaledNoise(65536);
     ZoomBroadbandCapture();
     TNgAnalysisConfig c;
     TNgAnalysis *a;
@@ -785,6 +822,7 @@ int main(void)
     FixedDcHistograms();
     WaveletCapture();
     WaterfallSnapshot();
+    LargeWaterfallSnapshot();
     puts("PASS: tone frequency/level, histogram totals/rails, gap reset and runtime "
          "reconfiguration, dormant capture cancellation");
     return 0;

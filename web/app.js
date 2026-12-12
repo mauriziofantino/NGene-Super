@@ -111,6 +111,8 @@ const analysisParameterHelp = {
 const interfaceParameterHelp = {
   "dbMin": "Lower spectrum power-axis limit in the selected spectral units.",
   "dbMax": "Upper spectrum power-axis limit in the selected spectral units.",
+  "waveletDbMin": "Power mapped to the low end of the colour scale and the 3D surface height.",
+  "waveletDbMax": "Power mapped to the high end of the colour scale and the 3D surface height.",
   "colourMin": "Power mapped to the low end of the shared waterfall colour scale.",
   "colourMax": "Power mapped to the high end of the shared waterfall colour scale.",
   "frequencyReference": "Reference for plot frequency labels. Choose ADC baseband, offset from the signal centre, or absolute RF.",
@@ -621,8 +623,8 @@ function controls() {
   const canEdit = draftEditable();
   const commandPending = httpBusy || pendingCommand !== null;
   const zoomDisabled = !connected() || commandPending || ['starting','stopping'].includes(status?.state);
-  $('waveletFamily').disabled = $('applyWavelet').disabled = zoomDisabled;
-  $('waveletOrder').disabled = zoomDisabled || $('waveletOrderField').hidden;
+  $('applyWavelet').disabled = zoomDisabled;
+  for (const [id] of waveletFields) $(id).disabled = zoomDisabled || Boolean($(id).closest('label').hidden);
   for (const control of document.querySelectorAll('#resetZoom, #zoomPowerUnits, .plot-reset-zoom')) {
     control.disabled = zoomDisabled;
   }
@@ -1141,7 +1143,7 @@ const analysisFields = [
   ['spectrum_enabled','Spectrum enabled',['true','false']],
   ['histogram_enabled','Histogram enabled',['true','false']],
   ['fft_mode','Spectrum FFT arithmetic',['float','integer_precise','integer_scaled']],
-  ['fft_size','FFT size',[256,512,1024,2048,4096,8192,16384]],
+  ['fft_size','FFT size',[256,512,1024,2048,4096,8192,16384,32768,65536]],
   ['window','Window',['rectangular','hann','hamming','blackman','blackman_harris']],
   ['overlap_percent','FFT overlap (%)',null,0,99,1],
   ['averages','Welch segments',null,1,64,1],
@@ -1179,14 +1181,18 @@ function acceptWavelet(frame,revision){
   const half=columns[0].values.length/2;
   const frequencies=columns[0].values.map((_,scale)=>{
     const band=scale>=half?scale-half:half-1-scale;
-    return (scale>=half?1:-1)*rate*2**(4*band/(half-1))/64;
+    const low = (frame.low_percent ?? 1.5625) / 100;
+    const high = (frame.high_percent ?? 25) / 100;
+    return (scale>=half?1:-1)*rate*low*(high/low)**(band/(half-1));
   });
-  waveletFrame={columns,times,rate,frequencies,family:frame.family || 'morlet',order:frame.order};
+  waveletFrame={columns,times,rate,frequencies,family:frame.family || 'morlet',order:frame.order,gamma:frame.gamma};
   waveletIdentity=identity;
   drawWavelets();
 }
 function drawWavelets(){
   if(!(diagnosticMask()&4))return;
+  const lo = waveletDbMin.valueAsNumber, hi = waveletDbMax.valueAsNumber;
+  if (!(lo < hi)) return;
   for(const id of waveletIds){
     if(!waveletToggle(id).checked)continue;
     const area=surface(id);
@@ -1194,10 +1200,10 @@ function drawWavelets(){
     const {ctx,left,top,bottom}=area,right=area.right-42;
     const family = waveletFrame?.family ?? analysisConfig?.wavelet_family ?? 'morlet';
     const order = waveletFrame?.order ?? analysisConfig?.wavelet_order ?? 4;
-    $(id+'Body').querySelector('[data-wavelet-family]').textContent = waveletLabel(family, order);
+    $(id+'Body').querySelector('[data-wavelet-family]').textContent = waveletLabel(family, order, waveletFrame?.gamma ?? analysisConfig?.wavelet_morse_gamma);
     if(!waveletFrame){delete $(id).dataset.wavelet;ctx.fillStyle='#8fa6ba';ctx.fillText('Waiting for I/Q',left,top+20);continue;}
     $(id).dataset.wavelet = family;
-    const {columns,times,rate,frequencies}=waveletFrame,lo=-80,hi=0;
+    const {columns,times,rate,frequencies}=waveletFrame;
     const width=right-left,height=bottom-top;
     let projection;
     if(id==='scalogram3D'){
@@ -1223,7 +1229,9 @@ function drawWavelets(){
     drawColourBar({...area,right},projection?reliefPalette:waterfallPalette,lo,hi,true);
     ctx.fillStyle='#a5bbce';
     ctx.textAlign='right';
-    for(const index of [0,7,15,16,24,31]){
+    const half = frequencies.length / 2;
+    const middle = Math.floor((half - 1) / 2);
+    for(const index of [0,middle,half-1,half,frequencies.length-1-middle,frequencies.length-1]){
       const axis=2*index/(frequencies.length-1)-1;
       const y=projection
         ? top+(1-projectSurfacePoint(axis,0,1,{matrix:projection}).y)*height/2
@@ -1369,8 +1377,7 @@ $('analysisForm').addEventListener('submit',async event=>{
   const body={revision,
     zoom_factor:Number(savedValues['analysis.zoom_factor'] ?? 1),
     zoom_offset_hz:Number(savedValues['analysis.zoom_offset_hz'] ?? 0),
-    wavelet_family:savedValues['analysis.wavelet_family'] ?? 'morlet',
-    wavelet_order:Number(savedValues['analysis.wavelet_order'] ?? 4)};
+    ...waveletParameters(false)};
   for (const name of ['spectrum_source','histogram_source']) {
     if (savedValues[analysisProfileKey(name)]) body[name]=savedValues[analysisProfileKey(name)];
   }
@@ -1496,45 +1503,72 @@ function frequencyRange() {
   const {center, span} = spectrumBand();
   return [displayFrequency(center - span / 2), displayFrequency(center + span / 2)];
 }
-function waveletLabel(family, order) {
-  if (family === 'morse') return `Morse (beta ${order}, gamma 3)`;
+function waveletLabel(family, order, gamma = 3) {
+  if (family === 'morse') return `Morse (beta ${order}, gamma ${gamma})`;
   if (family === 'paul') return `Paul (order ${order})`;
   return family === 'shannon' ? 'Shannon' : 'Morlet';
 }
 
+const waveletFields = [
+  ['waveletFamily', 'wavelet_family', 'morlet'],
+  ['waveletOrder', 'wavelet_order', 4],
+  ['waveletPairs', 'wavelet_pairs', 1024],
+  ['waveletFftMode', 'wavelet_fft_mode', 'float'],
+  ['waveletScales', 'wavelet_scales', 32],
+  ['waveletTimes', 'wavelet_times', 96],
+  ['waveletLow', 'wavelet_low_percent', 1.5625],
+  ['waveletHigh', 'wavelet_high_percent', 25],
+  ['waveletRate', 'wavelet_rate_hz', 4],
+  ['waveletShape', 'wavelet_morlet_shape', 6],
+  ['waveletGamma', 'wavelet_morse_gamma', 3]
+];
+
+function waveletParameters(readForm) {
+  return Object.fromEntries(waveletFields.map(([id, key, fallback]) => {
+    const value = readForm ? $(id).value : savedValues[`analysis.${key}`] ?? fallback;
+    return [key, typeof fallback === 'number' ? Number(value) : value];
+  }));
+}
+
 function syncWaveletOrder() {
   const family = $('waveletFamily').value;
-  $('waveletOrderField').hidden = family !== 'morse' && family !== 'paul';
-  $('waveletOrderField').classList.toggle('hidden', $('waveletOrderField').hidden);
+  const visibility = [
+    ['waveletOrderField', family === 'morse' || family === 'paul'],
+    ['waveletShapeField', family === 'morlet'],
+    ['waveletGammaField', family === 'morse']
+  ];
+  for (const [id, visible] of visibility) {
+    $(id).hidden = !visible;
+    $(id).classList.toggle('hidden', !visible);
+    $(id).querySelector('input').disabled = !visible || $('waveletFamily').disabled;
+  }
   $('waveletOrderLabel').textContent = family === 'morse' ? 'Morse beta' : 'Paul order';
-  $('waveletOrder').disabled = $('waveletOrderField').hidden || $('waveletFamily').disabled;
 }
 
 function syncWaveletControls() {
-  $('waveletFamily').value = savedValues['analysis.wavelet_family'] || 'morlet';
-  $('waveletOrder').value = savedValues['analysis.wavelet_order'] || '4';
+  const settings = waveletParameters(false);
+  for (const [id, key] of waveletFields) $(id).value = settings[key];
   syncWaveletOrder();
 }
 
 parameterHelp($('waveletFamily'), 'analysis.wavelet_family',
   'Choose the transform used by both scalograms. Morlet uses the original filter bank.');
 parameterHelp($('waveletOrder'), 'analysis.wavelet_order',
-  'Morse beta (with gamma fixed at 3) or Paul order. Higher values narrow the relative bandwidth.');
+  'Morse beta or Paul order. Higher values narrow the relative bandwidth.');
 $('waveletFamily').addEventListener('change', syncWaveletOrder);
 $('scalogramForm').addEventListener('submit', async event => {
   event.preventDefault();
   if ($('applyWavelet').disabled) return;
-  const family = $('waveletFamily').value;
-  const order = $('waveletOrder').valueAsNumber;
+  const settings = waveletParameters(true);
   const message = $('waveletSettingsStatus');
   httpBusy = true; controls();
   try {
     const current = await api('analysis/config');
     const result = await api('analysis/config', {revision:current.revision, ...current.analysis,
-      wavelet_family:family, wavelet_order:order});
+      ...settings});
     acceptAnalysisConfig(result);
     syncWaveletControls();
-    message.textContent = `${waveletLabel(result.analysis.wavelet_family, result.analysis.wavelet_order)} applied.`;
+    message.textContent = `${waveletLabel(result.analysis.wavelet_family, result.analysis.wavelet_order, result.analysis.wavelet_morse_gamma)} applied.`;
   } catch (error) {
     message.textContent = error.message;
   } finally { httpBusy = false; controls(); requestStatus(); }
@@ -2021,6 +2055,12 @@ function clearWaterfallHistory(){waterfallHistory=[];waterfallTime=-Infinity;wat
 $('clearWaterfall').addEventListener('click',clearWaterfallHistory);
 $('clearWaterfall3D').addEventListener('click',clearWaterfallHistory);
 $('waterfallRows').addEventListener('change',()=>{waterfallHistory.length=Math.min(waterfallHistory.length,historyRows());waterfallScroll.reset();drawAnalysis();});
+for (const id of ['waveletDbMin', 'waveletDbMax']) $(id).addEventListener('change', () => {
+  const minimum = $('waveletDbMin'), maximum = $('waveletDbMax');
+  maximum.setCustomValidity(minimum.valueAsNumber < maximum.valueAsNumber
+    ? '' : 'Scalogram maximum must be greater than minimum.');
+  if (minimum.reportValidity() && maximum.reportValidity()) drawWavelets();
+});
 for(const id of ['dbMin','dbMax','colourMin','colourMax','waterfallRate','histScale','histMax'])$(id).addEventListener('change',()=>{if(['dbMin','dbMax','colourMin','colourMax'].includes(id))displayRangeTouched=true;drawAnalysis();});
 $('configForm').addEventListener('submit', event => event.preventDefault());
 $('clearNavigationData').addEventListener('click', clearNavigationData);
@@ -2051,7 +2091,6 @@ async function startRx(module) {
     }
   }
   const mask = selectedAnalyses();
-  if (module === 'monitoring') showSelectedAnalyses(mask);
   const route = module === 'stream' ? 'stream/start/0' :
     module === 'receiver' ? 'modules/receiver/on' : 'modules/monitoring/' + mask;
   if (await command(route)) {
@@ -2080,15 +2119,7 @@ document.addEventListener('click', event => {
     else startRx('monitoring');
   }
 });
-function showSelectedAnalyses(mask) {
-  if ((mask & 1) && !anyPlotEnabled()) $('showSpectrum').checked = true;
-  if (mask & 2) $('showHistogram').checked = true;
-  if ((mask & 4) && !hasWavelet()) $('showScalogram').click();
-  syncHistogramVisibility();
-  syncPlotVisibility();
-}
-for (const [index, id] of analysisChoices.entries()) $(id).addEventListener('change', () => {
-  if ($(id).checked) showSelectedAnalyses(1 << index);
+for (const id of analysisChoices) $(id).addEventListener('change', () => {
   if (status?.monitor_requested && status.state === 'running') {
     command(`modules/monitoring/${selectedAnalyses()}`).then(applied => {
       if (!applied) analysisChoices.forEach((choice, index) => {

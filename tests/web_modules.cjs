@@ -370,14 +370,20 @@ histogram_update_hz=12
     await navigate('rf');
     await page.locator('#computeHistogram').check();
     await wait(s => count(s,'histogram_sequence') > 0n, 'histograms enabled').catch(async error => { const s = await status(); throw new Error(error.message + ' | ' + JSON.stringify({state:s.state, mask:s.monitor_mask, active:s.monitor_active_mask, message:s.message, writes, notice:await page.locator('#notice').textContent(), errors})); });
-    await page.locator('#showScalogram').check();
+    assert(await page.locator('#showScalogram').isChecked());
     await page.locator('#computeWavelet').check();
     await wait(s => s.monitor_active_mask === 7 && s.command_id === s.completed_command_id, 'wavelet lane enabled')
       .catch(async error => { const s = await status(); throw new Error(error.message + ' | ' + JSON.stringify({
         state:s.state, requested:s.monitor_mask, active:s.monitor_active_mask, writes, notice:await page.locator('#notice').textContent(), errors
       })); });
     await until(() => new Set(waves).size >= 2, 'wavelet frames');
-    await page.locator('#showScalogram3D').check();
+    assert(await page.locator('#showScalogram3D').isChecked());
+    await page.locator('#waveletPairs').selectOption('4096');
+    await page.locator('#waveletScales').fill('16');
+    await page.locator('#waveletTimes').fill('48');
+    await page.locator('#waveletLow').fill('2');
+    await page.locator('#waveletHigh').fill('20');
+    await page.locator('#waveletRate').fill('2');
     const waveletRun = (await status()).run_id;
     for (const family of ['morse', 'paul', 'shannon', 'morlet']) {
       await page.locator('#waveletFamily').selectOption(family);
@@ -389,8 +395,21 @@ histogram_update_hz=12
         'both scalograms render ' + family);
       const {analysis} = await get('analysis/config');
       assert.equal(analysis.wavelet_family, family);
+      assert.deepEqual([analysis.wavelet_pairs, analysis.wavelet_scales, analysis.wavelet_times,
+        analysis.wavelet_low_percent, analysis.wavelet_high_percent, analysis.wavelet_rate_hz], [4096, 16, 48, 2, 20, 2]);
       assert((await get('config')).ini.includes('wavelet_family=' + family));
       if (hasOrder) assert.equal(analysis.wavelet_order, 8);
+    }
+    for (const [points, mode] of [['32768', 'integer_precise'], ['65536', 'integer_scaled']]) {
+      await page.locator('#waveletPairs').selectOption(points);
+      await page.locator('#waveletFftMode').selectOption(mode);
+      const previous = waves.at(-1);
+      await page.locator('#applyWavelet').click();
+      await until(async () => (await get('analysis/config')).analysis.wavelet_pairs === Number(points), 'wavelet settings applied');
+      await until(() => waves.at(-1) !== previous, 'scalogram frame for ' + points + ' ' + mode);
+      const {analysis} = await get('analysis/config');
+      assert.equal(analysis.wavelet_pairs, Number(points));
+      assert.equal(analysis.wavelet_fft_mode, mode);
     }
     assert.equal((await status()).run_id, waveletRun);
     await page.locator('#showScalogram3D').uncheck();
