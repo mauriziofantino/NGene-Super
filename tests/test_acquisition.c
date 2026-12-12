@@ -19,6 +19,7 @@
         }                                                                                          \
     } while (0)
 static TNgSearchFftMode testFftMode;
+static unsigned testCoherentPeriods;
 
 /** Deterministic independent uniform noise source. */
 static double Noise(uint32_t *state)
@@ -71,6 +72,7 @@ static int Scenario(uint32_t rate, int64_t digitalIf, int square, int xorSigns, 
     config.squareCarrier = square;
     config.xorCorrelation = xorSigns;
     config.fftMode = testFftMode;
+    config.refinementCoherentPeriods = testCoherentPeriods;
     CHECK(NgAcquisitionCreate(&config, &stream, &acquisition, &channel, &error) == NG_OK);
     NgAcquisitionObserve(acquisition, 7);
     window.samples = samples;
@@ -196,6 +198,7 @@ static int GalileoScenario(uint32_t rate, int64_t digitalIf, int square, int xor
     config.squareCarrier = square;
     config.xorCorrelation = xorSigns;
     config.fftMode = testFftMode;
+    config.refinementCoherentPeriods = testCoherentPeriods;
     config.fftSize = fftSize;
     CHECK(NgAcquisitionCreateGalileo(&config, &stream, &acquisition, &channel, &error) == NG_OK);
     NgAcquisitionObserve(acquisition, 7);
@@ -752,6 +755,7 @@ static int BeidouScenario(const char *replayPath)
     capture.origin.epoch = 9;
     capture.origin.firstSample = 8173921;
     NgAcquisitionDefaults(&config);
+    config.refinementCoherentPeriods = testCoherentPeriods;
     CHECK(NgAcquisitionBeidouWorkspace(&capture.stream, &workspace, &error) == NG_OK);
     CHECK(ngBeidouAcquisitionStrategy.search(workspace, &capture, prn, &config, NeverCancel, NULL,
                                              &result, &error) == NG_OK);
@@ -787,6 +791,15 @@ int main(int argc, char **argv)
 {
     if (argc == 3 && strcmp(argv[1], "--write-beidou-replay") == 0) {
         return BeidouScenario(argv[2]);
+    }
+    if (argc == 2 && strcmp(argv[1], "--verify-coherent") == 0) {
+        for (testCoherentPeriods = 2; testCoherentPeriods <= 4; testCoherentPeriods *= 2) {
+            CHECK(Scenario(2400000, 0, 0, 0, 1, 0) == 0);
+            CHECK(GalileoScenario(4096000, 0, 0, 0, 1, 0, 0, 0) == 0);
+            CHECK(BeidouScenario(NULL) == 0);
+        }
+        puts("Coherent refinement passed for GPS, Galileo and BeiDou");
+        return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--verify-beidou") == 0) {
         return BeidouScenario(NULL);

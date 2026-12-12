@@ -87,6 +87,8 @@ const {setTimeout: delay} = require('node:timers/promises');
       const page = await browser.newPage();
       await page.goto(base);
       await page.locator('[data-view="record"]').click();
+      await page.getByRole('button',{name:'Schedule a recording'}).click();
+      assert(await page.locator('#scheduleStart').evaluate(input=>document.activeElement===input));
       await page.getByText('Completed', {exact:true}).first().waitFor();
       const fillLocal = (id, value) => page.locator(id).evaluate((element, minutes) => {
         const date = new Date(Date.now()+minutes*60000);

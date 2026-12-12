@@ -26,6 +26,7 @@ typedef struct {
                            second; 0 disables.
                            Scheduling only: it delays searches, never changes their decisions.
                            A linked GPS/Galileo pool uses the GPS value. Default 1. */
+    unsigned refinementCoherentPeriods; /**< Primary periods per coherent refinement group. */
     unsigned fftSize; /**< Galileo coarse points per 4-ms period; GPS ignores it. 0 automatic:
                            16384 (8192 below 4.096 Msps) with a BOC(1,1) replica. 4096 is the
                            Classic sizing: the subcarrier is removed at the native rate with a

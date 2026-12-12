@@ -868,6 +868,27 @@
           "note": "GPS L1 C/A: coarse Â±5 kHz / 667 Hz, eight 1-ms periods, Doppler refinement 10 Hz, native-sample code refinement, confirmation 3 of 4. Tracking has separate operational settings.",
           "fields": [
             {
+              "key": "acquisition.coherent_refinement_periods",
+              "label": "Coherent integration per refinement group",
+              "type": "select",
+              "default": "1",
+              "options": [
+                {
+                  "value": "1",
+                  "label": "1 code period (1 ms L1 C/A / 10 ms L1C)"
+                },
+                {
+                  "value": "2",
+                  "label": "2 code periods (2 ms L1 C/A / 20 ms L1C)"
+                },
+                {
+                  "value": "4",
+                  "label": "4 code periods (4 ms L1 C/A / 40 ms L1C)"
+                }
+              ],
+              "hint": "Applies to Doppler and code refinement. The coarse search and confirmation keep their original integration."
+            },
+            {
               "key": "acquisition.first_prn",
               "hint": "Inclusive lower satellite PRN searched for this constellation. Narrowing the span excludes candidates.",
               "label": "First GPS PRN",
@@ -986,6 +1007,27 @@
           "topic": "acquisition",
           "note": "Galileo E1-B uses a BOC(1,1) replica, Doppler and code refinement, and 3-of-4 confirmation.",
           "fields": [
+            {
+              "key": "galileo_acquisition.coherent_refinement_periods",
+              "label": "Coherent integration per refinement group",
+              "type": "select",
+              "default": "1",
+              "options": [
+                {
+                  "value": "1",
+                  "label": "4 ms"
+                },
+                {
+                  "value": "2",
+                  "label": "8 ms"
+                },
+                {
+                  "value": "4",
+                  "label": "16 ms"
+                }
+              ],
+              "hint": "Applies to Doppler and code refinement. The coarse search and confirmation keep their original integration."
+            },
             {
               "key": "galileo_acquisition.first_prn",
               "hint": "Inclusive lower satellite PRN searched for this constellation. Narrowing the span excludes candidates.",
@@ -1119,6 +1161,27 @@
           "title": "BeiDou B1C acquisition",
           "topic": "acquisition",
           "fields": [
+            {
+              "key": "beidou_acquisition.coherent_refinement_periods",
+              "label": "Coherent integration per refinement group",
+              "type": "select",
+              "default": "1",
+              "options": [
+                {
+                  "value": "1",
+                  "label": "10 ms"
+                },
+                {
+                  "value": "2",
+                  "label": "20 ms"
+                },
+                {
+                  "value": "4",
+                  "label": "40 ms"
+                }
+              ],
+              "hint": "Applies to Doppler and code refinement. The coarse search and confirmation keep their original integration."
+            },
             {
               "key": "beidou_acquisition.first_prn",
               "hint": "Inclusive lower satellite PRN searched for this constellation. Narrowing the span excludes candidates.",

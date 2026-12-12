@@ -1,5 +1,21 @@
 # Galileo E1-B acquisition API and common noise policy
 
+## Coherent refinement setting
+
+The acquisition groups for GPS, Galileo and BeiDou expose
+`coherent_refinement_periods` in their respective INI sections. The options
+are one, two or four primary periods. One preserves the legacy default.
+For E1-B the intervals are 4, 8 and 16 ms. For B1C and GPS L1C they are
+10, 20 and 40 ms. For GPS L1 C/A they are 1, 2 and 4 ms.
+
+Doppler and code refinement still use eight primary periods per candidate.
+Within each group the receiver combines complex prompts before taking power
+and tests relative polarity hypotheses to accommodate unknown data and
+secondary-code signs. It sums the maximum group powers noncoherently.
+The coarse search, noise probes and M-of-N confirmation retain their
+original one-primary coherent integration and decision thresholds.
+An extended refinement dwell needs separate RF qualification.
+
 ## Scope
 
 `NgAcquisitionCreateGalileo` registers an independent acquisition worker with the

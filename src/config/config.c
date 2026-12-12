@@ -393,6 +393,7 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     REAL_KEY("tracking.spacing_chips", tracking.spacingChips)
     REAL_KEY("acquisition.pfa", acquisition.falseAlarmProbability)
 
+    UINT_KEY("acquisition.coherent_refinement_periods", acquisition.refinementCoherentPeriods)
     UINT_KEY("acquisition.first_prn", acquisition.firstPrn)
     UINT_KEY("acquisition.last_prn", acquisition.lastPrn)
     BOOL_KEY("acquisition.square_carrier", acquisition.squareCarrier)
@@ -411,6 +412,8 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
         int legacy;
         return ParseBool(value, &legacy);
     }
+    UINT_KEY("beidou_acquisition.coherent_refinement_periods",
+             beidouAcquisition.refinementCoherentPeriods)
     UINT_KEY("beidou_acquisition.first_prn", beidouAcquisition.firstPrn)
     UINT_KEY("beidou_acquisition.last_prn", beidouAcquisition.lastPrn)
     REAL_KEY("beidou_acquisition.pfa", beidouAcquisition.falseAlarmProbability)
@@ -418,6 +421,8 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     BOOL_KEY("dsp.beidou_xor_correlation", beidouAcquisition.xorCorrelation)
     REAL_KEY("galileo_acquisition.pfa", galileoAcquisition.falseAlarmProbability)
 
+    UINT_KEY("galileo_acquisition.coherent_refinement_periods",
+             galileoAcquisition.refinementCoherentPeriods)
     UINT_KEY("galileo_acquisition.first_prn", galileoAcquisition.firstPrn)
     UINT_KEY("galileo_acquisition.last_prn", galileoAcquisition.lastPrn)
     UINT_KEY("galileo_acquisition.fft_size", galileoAcquisition.fftSize)
@@ -1072,12 +1077,24 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
     fprintf(output, "\n[acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\ncpu_budget=%.17g\n",
             config->acquisition.firstPrn, config->acquisition.lastPrn,
             config->acquisition.falseAlarmProbability, config->acquisition.cpuBudget);
+    fprintf(output, "coherent_refinement_periods=%u\n",
+            config->acquisition.refinementCoherentPeriods
+                ? config->acquisition.refinementCoherentPeriods
+                : 1);
     fprintf(output, "\n[beidou_acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\n",
             config->beidouAcquisition.firstPrn, config->beidouAcquisition.lastPrn,
             config->beidouAcquisition.falseAlarmProbability);
+    fprintf(output, "coherent_refinement_periods=%u\n",
+            config->beidouAcquisition.refinementCoherentPeriods
+                ? config->beidouAcquisition.refinementCoherentPeriods
+                : 1);
     fprintf(output, "\n[galileo_acquisition]\nfirst_prn=%u\nlast_prn=%u\npfa=%.17g\nfft_size=%u\n",
             config->galileoAcquisition.firstPrn, config->galileoAcquisition.lastPrn,
             config->galileoAcquisition.falseAlarmProbability, config->galileoAcquisition.fftSize);
+    fprintf(output, "coherent_refinement_periods=%u\n",
+            config->galileoAcquisition.refinementCoherentPeriods
+                ? config->galileoAcquisition.refinementCoherentPeriods
+                : 1);
     fprintf(output,
             "\n[dsp]\ntracking_fast_carrier=%s\ntracking_square_carrier=%s\n"
             "tracking_xor_correlation=%s\ntracking_mixer_bits=%u\n"

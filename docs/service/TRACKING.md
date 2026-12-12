@@ -295,6 +295,13 @@ conditions does not validate those coefficients. Keep the current formula as
 a compatibility baseline until the filter design is qualified.
 
 GPS can extend PLL and DLL coherent integration to 2, 4, 5, 10 or 20 ms.
+The Galileo and BeiDou sections expose `tracking.galileo_coherent_ms`
+(4–20 ms in steps of 4) and `tracking.beidou_coherent_ms` (10–40 ms in steps
+of 10). These settings default to one primary period. Longer intervals use
+prompt polarity decisions after PLL lock before summing the primary I/Q
+correlations. The decoder and lock supervision continue at primary cadence.
+BeiDou completes its initial main-peak check at primary cadence as well.
+These options apply to tracking. Acquisition dwell remains to be exposed.
 The loops first acquire at 1 ms and extend only over aligned groups within a
 synchronized LNAV bit. Demodulation and observations retain their original
 1-ms cadence. The default remains 1 ms. The optional C/N0 cutoff uses valid

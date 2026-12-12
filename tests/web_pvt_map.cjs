@@ -81,6 +81,30 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   assert.equal(await page.locator('[data-pvt-sky] circle').count(), 0, 'Fresh receiver starts without a fix');
   await page.evaluate(() => window.geometryWorkspace.update(window.geometrySnapshot));
   assert.equal(await page.locator('[data-pvt-sky] circle').count(), 5);
+  await page.evaluate(() => {
+    const snapshot=window.geometrySnapshot;
+    snapshot.status.pvt={...snapshot.status.pvt,sample:'20',latitude_deg:45.001};
+    window.geometryWorkspace.update(snapshot);
+  });
+  await until(page,()=>document.querySelector('[data-pvt-map] canvas').dataset.latitude==='45.001');
+  await page.evaluate(() => {
+    const snapshot=window.geometrySnapshot;
+    snapshot.status.pvt={...snapshot.status.pvt,sample:'30',latitude_deg:46,motion_inconsistent:true};
+    window.geometryWorkspace.update(snapshot);
+  });
+  await until(page,()=>document.querySelector('[data-pvt-map] [data-map-status]').textContent.includes('Latest fix withheld'));
+  assert.equal(await page.locator('[data-pvt-map] canvas').getAttribute('data-latitude'),'45.001');
+  await page.evaluate(() => {
+    const snapshot=window.geometrySnapshot;
+    snapshot.status.pvt={...snapshot.status.pvt,sample:'40',latitude_deg:45.002,motion_inconsistent:false};
+    window.geometryWorkspace.update(snapshot);
+  });
+  await until(page,()=>document.querySelector('[data-pvt-map] canvas').dataset.latitude==='45.002');
+  await page.evaluate(() => {
+    const snapshot=window.geometrySnapshot;
+    snapshot.status.pvt={...snapshot.status.pvt,sample:'10',latitude_deg:45};
+    window.geometryWorkspace.update(snapshot);
+  });
   const layout=await page.evaluate(()=>{
    const overview=document.querySelector('.pvt-overview'),summary=overview.children[0].getBoundingClientRect(),sky=overview.children[1].getBoundingClientRect();
    return {summaryTop:summary.top,skyTop:sky.top,overviewBottom:overview.getBoundingClientRect().bottom,mapTop:document.querySelector('[data-pvt-map]').parentElement.getBoundingClientRect().top,skyplotWidth:document.querySelector('.pvt-skyplot').getBoundingClientRect().width};
@@ -140,11 +164,13 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
    const snapshot=window.geometrySnapshot;
    const t=snapshot.status.tracking[1];
    const side={offset_chips:0.25,i:0.01,q:0.02};
-   const first={...t,sample_rate_hz:1000,first_sample:'29996',end_sample:'30000',code_rate_hz:1023000,loop_coherent_ms:4,
+   const first={...t,sample_rate_hz:1000,first_sample:'69996',end_sample:'70000',code_rate_hz:1023000,loop_coherent_ms:4,
     taps:[{...side,offset_chips:-0.25},{offset_chips:0,i:0.002,q:0.06},side]};
+   snapshot.status.tracking[1]={...first,first_sample:'39996',end_sample:'40000',cn0_db_hz:40,doppler_hz:1251};
+   window.geometryWorkspace.update(snapshot);
    snapshot.status.tracking[1]=first;
    window.geometryWorkspace.update(snapshot);
-   snapshot.status.tracking[1]={...first,first_sample:'30000',end_sample:'30004',doppler_hz:1249.5,cn0_valid:false,taps:[first.taps[0],{offset_chips:0,i:0.003,q:-0.06},side]};
+   snapshot.status.tracking[1]={...first,first_sample:'70000',end_sample:'70004',doppler_hz:1249.5,cn0_valid:false,taps:[first.taps[0],{offset_chips:0,i:0.003,q:-0.06},side]};
    window.geometryWorkspace.update(snapshot);
   });
   await page.evaluate(()=>window.geometryWorkspace.setView('tracking'));
@@ -152,8 +178,8 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   await page.getByRole('heading',{name:'Signed prompt correlator versus time'}).waitFor();
   const cn0Chart=page.locator('[data-tracking-cn0]');
   const dopplerChart=page.locator('[data-tracking-doppler]');
-  assert.deepEqual(await cn0Chart.locator('circle').evaluateAll(dots=>dots.map(dot=>Number(dot.dataset.value))),[42.5]);
-  assert.deepEqual(await dopplerChart.locator('circle').evaluateAll(dots=>dots.map(dot=>Number(dot.dataset.value))),[1250,1249.5]);
+  assert.deepEqual(await cn0Chart.locator('circle').evaluateAll(dots=>dots.map(dot=>Number(dot.dataset.value))),[40,42.5]);
+  assert.deepEqual(await dopplerChart.locator('circle').evaluateAll(dots=>dots.map(dot=>Number(dot.dataset.value))),[1251,1250,1249.5]);
   const cn0Bounds=await cn0Chart.boundingBox(),dopplerBounds=await dopplerChart.boundingBox();
   assert.equal(cn0Bounds.y,dopplerBounds.y);
   assert(cn0Bounds.y<(await page.locator('[data-tracking-scatter]').boundingBox()).y);

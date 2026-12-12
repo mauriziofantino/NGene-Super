@@ -157,7 +157,7 @@ function renderSkyplot(pvt) {
 function recordingMarkup() {
   return heading('STAGE 07 / RECORDING & REPLAY', 'Keep the signal, revisit the session',
     'Record common signed I/Q on the receiver computer, transfer closed captures and select an existing file as the input source.',
-    `${settingsButton('recording', 'Capture settings')}<button type="button" data-browse-replay data-workspace-replay>Choose recorded I/Q</button>${settingsButton('source', 'RX settings')}`) +
+    `<button type="button" id="openRecordingSchedule">Schedule a recording</button>${settingsButton('recording', 'Capture settings')}<button type="button" data-browse-replay data-workspace-replay>Choose recorded I/Q</button>${settingsButton('source', 'RX settings')}`) +
     `<div class="workspace-kpis">${kpi('CAPTURE STATE', field('recordingState'), field('recordingName'))}${kpi('CAPTURE POINT', field('capturePoint'), 'Original or conditioned I/Q')}${kpi('NATIVE FORMAT', field('format'), field('sampleRate'))}${kpi('REPLAY INPUT', field('replayState'), field('replayDetail'))}</div>` +
     `<div class="workspace-callout">Start and stop recording with the receiver controls above. Stopping capture drains the writer queue. Shared RX stays open while a processing module needs it. Selecting a replay file prepares a profile draft and does not start reception.</div>`;
 }
@@ -282,6 +282,10 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
       off.classList.toggle('hidden', toggle.checked);
     });
   }
+  document.getElementById('openRecordingSchedule').addEventListener('click', () => {
+    document.getElementById('recordScheduleForm').scrollIntoView({block:'center'});
+    document.getElementById('scheduleStart').focus({preventScroll:true});
+  });
   const panels = Object.entries(ROUTES).map(([name, info]) => [name, document.getElementById(info.id)]);
   const nav = [...document.querySelectorAll('[data-view]')];
   const crumb = document.getElementById('workspaceCrumb');
@@ -413,7 +417,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     const pvtState = document.querySelector('[data-pvt-state]');
     pvtMap.setVisible(selected === 'pvt');
     generatorMap.setVisible(selected === 'generator');
-    pvtMap.update(pvt?.motion_inconsistent ? null : pvt, receiverRunning ? `${live.run_id}:${live.receiver_generation ?? 0}` : null,
+    pvtMap.update(pvt, receiverRunning ? `${live.run_id}:${live.receiver_generation ?? 0}` : null,
       receiverRunning);
     renderSkyplot(pvt);
     pvtState.textContent=pvt?.available?'Broadcast least-squares solution':'No solution available';
@@ -523,6 +527,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
 const trackingHistory = new Map();
 const trackingRanges = new Map();
 const trackingWindowSeconds = 20;
+const trackingMetricWindowSeconds = 60;
 let trackingRun;
 
 function acquisitionResult(channel, status) {
@@ -577,7 +582,7 @@ function updateTracking(channels, run, status) {
     if(history.length && (history.at(-1).prn!==t.prn || history.at(-1).constellation!==t.constellation || history.at(-1).epoch!==t.epoch || history.at(-1).tracking_start_sample!==t.tracking_start_sample))history=[];
     const last=history.at(-1);
     if(!last || last.epoch!==t.epoch || last.end_sample!==t.end_sample){history.push(t);}
-    const cutoff=Number(t.end_sample)-trackingWindowSeconds*t.sample_rate_hz;
+    const cutoff=Number(t.end_sample)-trackingMetricWindowSeconds*t.sample_rate_hz;
     while(history.length>1 && Number(history[0].end_sample)<cutoff)history.shift();
     trackingHistory.set(key,history);
   }
@@ -708,12 +713,14 @@ function renderTracking(t,history,status) {
   const limit=(samples)=>1.15*samples.reduce((max,h)=>
     h.taps.reduce((peak,p)=>Math.max(peak,Math.hypot(p.i,p.q)),max),1e-6);
   const shapeRange=manual>0 && Number.isFinite(manual)?manual:limit([t]);
-  const range=manual>0 && Number.isFinite(manual)?manual:limit(history);
+  const correlatorHistory=history.filter(h=>
+    Number(t.end_sample)-Number(h.end_sample)<=trackingWindowSeconds*t.sample_rate_hz);
+  const range=manual>0 && Number.isFinite(manual)?manual:limit(correlatorHistory);
   document.querySelector('[data-tracking-range]').value=Number(shapeRange.toPrecision(4));
   const element=(svg,tag,attrs,text)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,String(v));if(text)e.textContent=text;svg.append(e);return e;};
   const colors=['#60a5fa','#34d399','#fb923c','#c084fc','#f472b6'];
   const points=trackingPlotPoints(t,component,shapeRange);
-  const recent=history.filter(h=>h.epoch===t.epoch&&h.prn===t.prn&&h.taps.length>0&&h.taps.length===points.length);
+  const recent=correlatorHistory.filter(h=>h.taps.length>0&&h.taps.length===points.length);
   const mid=points.length>>1,colour=colors[mid%colors.length];
   const promptComponent=trackingPromptComponent(recent,mid);
   const center=(t.code_delay_chips||0)*(t.constellation===2?2:1);
@@ -741,7 +748,8 @@ function renderTracking(t,history,status) {
   for(const d of[center-extent,center,center+extent])element(shape,'text',{x:x(d),y:240,fill:'currentColor','font-size':10},d.toFixed(2));
   if(!recent.length||!t.sample_rate_hz)return;
   const end=Number(t.end_sample)/t.sample_rate_hz;
-  const signalX=h=>625-580*(Number(t.end_sample)-Number(h.end_sample))/t.sample_rate_hz/trackingWindowSeconds;
+  const signalX=(h,windowSeconds=trackingWindowSeconds)=>
+    625-580*(Number(t.end_sample)-Number(h.end_sample))/t.sample_rate_hz/windowSeconds;
   const plot=(svg,value,colour)=>{
     let path='',previous;
     for(const h of recent){
@@ -757,7 +765,7 @@ function renderTracking(t,history,status) {
     plot(time,h=>225-200*Math.hypot(h.taps[n].i,h.taps[n].q)/range,colors[n%colors.length]);
   plot(prompt,h=>125-100*h.taps[mid][promptComponent]/range,colour);
   const plotMetric=(svg,read,unit,color,minimumSpan)=>{
-    const samples=recent.filter(h=>signalX(h)>=45);
+    const samples=history.filter(h=>signalX(h,trackingMetricWindowSeconds)>=45);
     const value=h=>h.state===3?null:read(h);
     const values=samples.map(value).filter(Number.isFinite);
     element(svg,'path',{d:'M45 25V225H625',stroke:'#64748b',fill:'none'});
@@ -778,7 +786,7 @@ function renderTracking(t,history,status) {
     for(const sample of samples){
       const metric=value(sample);
       if(!Number.isFinite(metric)){connected=false;continue;}
-      const x=signalX(sample),y=125-200*(metric-center)/span;
+      const x=signalX(sample,trackingMetricWindowSeconds),y=125-200*(metric-center)/span;
       const dot=element(svg,'circle',{cx:x,cy:y,r:2.5,fill:color,'data-value':metric});
       element(dot,'title',{},`${metric.toFixed(2)} ${unit}`);
       path+=`${connected?'L':'M'}${x} ${y} `;
@@ -789,7 +797,8 @@ function renderTracking(t,history,status) {
   plotMetric(cn0Chart,cn0Value,'dB-Hz','#34d399',2);
   plotMetric(dopplerChart,h=>h.doppler_hz,'Hz','#60a5fa',2);
   for(const svg of [time,cn0Chart,dopplerChart,prompt])for(let n=0;n<=4;n++){
-    const seconds=end-(4-n)*trackingWindowSeconds/4;
+    const windowSeconds=svg===cn0Chart||svg===dopplerChart?trackingMetricWindowSeconds:trackingWindowSeconds;
+    const seconds=end-(4-n)*windowSeconds/4;
     if(seconds>=0)element(svg,'text',{x:45+145*n,y:240,'text-anchor':n===4?'end':'start',fill:'currentColor','font-size':10},seconds.toFixed(2));
   }
   element(scatter,'path',{d:'M220 125H420 M320 25V225',stroke:'#64748b',fill:'none'});

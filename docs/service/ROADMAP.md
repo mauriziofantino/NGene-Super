@@ -8,6 +8,14 @@ The [digital signal generator study](GENERATORE_GNSS.md) proposes a separate EVO
 
 ## Accepted requirements
 
+Every supported receiver setting must be editable in the GUI and persist
+through the receiver profile. Expose settings for each supported constellation,
+including acquisition, tracking and navigation. Use a single control for
+settings shared by the signal chain. Compatibility aliases use the control
+for their canonical key. When a setting is specific to a signal or stage,
+label it there and validate values against that signal's processing contract.
+
+
 C11 for NGene; Windows/Linux/macOS; Intel/AMD and ARM targets; frontends through native libraries. HackRF first, then bladeRF, Pluto, and RTL-SDR. No SoapySDR and no C++ engine.
 
 The engine is the sole logical consumer of the GNSS ring: all channels receive the same stream portion. Conditioning is separate and can be disabled. FFTs, correlations, and other DSP building blocks are internal libraries, with appropriate SIMD/NEON backends and no FFTW. FAST XOR may retain controlled approximations; PRECISE will use SIMD products. Historical CPU utilization figures are not mandatory thresholds.

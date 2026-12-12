@@ -327,9 +327,12 @@ static void MixGrid(TNgGpsSearch *search, unsigned startMs, double doppler, int 
 
 /** Prompt power on grid, including physical Doppler's code-rate correction. */
 static double GridPower(TNgGpsSearch *search, unsigned prn, unsigned startMs, double doppler,
-                        double phase, int xorSigns)
+                        double phase, const TNgAcquisitionConfig *config)
 {
     double power = 0;
+    const unsigned group =
+        config->refinementCoherentPeriods ? config->refinementCoherentPeriods : 1;
+    double inPhase[4], quadrature[4];
     double codeRate = NG_GPS_CA_RATE_HZ * (1 + doppler / NG_GPS_L1_HZ);
     unsigned ms;
     for (ms = 0; ms < NG_GPS_SUMS; ++ms) {
@@ -338,9 +341,14 @@ static double GridPower(TNgGpsSearch *search, unsigned prn, unsigned startMs, do
         NgSearchCode(search->code, search->size, search->chips[prn - 1],
                      (double)search->size * 1000, codeRate,
                      phase + (startMs + ms) * codeRate / 1000);
-        NgSearchCorrelate(search->signal + ms * search->size, search->code, search->size, xorSigns,
-                          &i, &q);
-        power += i * i + q * q;
+        NgSearchCorrelate(search->signal + ms * search->size, search->code, search->size,
+                          config->xorCorrelation, &i, &q);
+        const unsigned slot = (ms) % group;
+        inPhase[slot] = i;
+        quadrature[slot] = q;
+        if (slot + 1 == group) {
+            power += NgRefinementPower(inPhase, quadrature, group);
+        }
     }
     return power;
 }
@@ -348,9 +356,11 @@ static double GridPower(TNgGpsSearch *search, unsigned prn, unsigned startMs, do
 /** Native-rate coherent prompt; carrier and code share exact capture-relative sample origin. */
 static double NativePower(TNgGpsSearch *search, const TNgAcquisitionCapture *capture, unsigned prn,
                           unsigned startMs, double doppler, double phase,
-                          const TNgAcquisitionConfig *config, double *noise, double carrierOffset)
+                          const TNgAcquisitionConfig *config, double *noise, double carrierOffset,
+                          unsigned group)
 {
     double power = 0;
+    double inPhase[4], quadrature[4];
     double rate = (double)capture->stream.sampleRateHz;
     double frequency = (double)capture->stream.digitalIfHz + doppler + carrierOffset;
     double codeRate = NG_GPS_CA_RATE_HZ * (1 + doppler / NG_GPS_L1_HZ);
@@ -380,7 +390,12 @@ static double NativePower(TNgGpsSearch *search, const TNgAcquisitionCapture *cap
             energy += ri * ri + rq * rq;
         }
         NgSearchCorrelate(search->native, search->code, count, config->xorCorrelation, &i, &q);
-        power += i * i + q * q;
+        const unsigned slot = (ms - startMs) % group;
+        inPhase[slot] = i;
+        quadrature[slot] = q;
+        if (slot + 1 == group) {
+            power += NgRefinementPower(inPhase, quadrature, group);
+        }
         *noise += energy / NG_GPS_SUMS;
     }
     return power;
@@ -473,7 +488,9 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     if (best <= threshold) {
         return NG_OK;
     }
-    /* Doppler refinement: +/-667 Hz, 10 Hz step, eight noncoherent periods. */
+    const unsigned coherentPeriods =
+        config->refinementCoherentPeriods ? config->refinementCoherentPeriods : 1;
+    /* Doppler refinement: +/-667 Hz, 10 Hz step, eight primary periods. */
     {
         double coarseDoppler = doppler;
         best = 0;
@@ -486,10 +503,11 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
             if (config->squareCarrier) {
                 /* Squared oscillators do not compose across IF and Doppler. Refine
                  * with the complete native-rate carrier, as used in confirmation. */
-                power = NativePower(search, capture, prn, 8, frequency, phase, config, &noise, 0);
+                power = NativePower(search, capture, prn, 8, frequency, phase, config, &noise, 0,
+                                    coherentPeriods);
             } else {
                 MixGrid(search, 8, frequency, 0);
-                power = GridPower(search, prn, 8, frequency, phase, config->xorCorrelation);
+                power = GridPower(search, prn, 8, frequency, phase, config);
             }
             if (power > best) {
                 best = power;
@@ -510,7 +528,8 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
             if (cancel(cancelContext)) {
                 return NG_END;
             }
-            power = NativePower(search, capture, prn, 16, doppler, test, config, &noise, 0);
+            power = NativePower(search, capture, prn, 16, doppler, test, config, &noise, 0,
+                                coherentPeriods);
             if (power > best) {
                 best = power;
                 phase = test;
@@ -532,14 +551,14 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
         if (cancel(cancelContext)) {
             return NG_END;
         }
-        power = NativePower(search, capture, prn, startMs, doppler, phase, config, &noise, 0);
+        power = NativePower(search, capture, prn, startMs, doppler, phase, config, &noise, 0, 1);
         for (reference = 0; reference < 8; ++reference) {
             double offset = AcquisitionNoiseOffset(reference);
             if (cancel(cancelContext)) {
                 return NG_END;
             }
-            referenceNoise +=
-                NativePower(search, capture, prn, startMs, doppler, phase, config, &noise, offset);
+            referenceNoise += NativePower(search, capture, prn, startMs, doppler, phase, config,
+                                          &noise, offset, 1);
         }
         referenceNoise /= (double)(8 * NG_GPS_SUMS);
         if (referenceNoise > 0 && power > referenceNoise * factor) {

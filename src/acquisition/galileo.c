@@ -373,9 +373,12 @@ static void MixGrid(TNgGalileoSearch *search, unsigned startMs, double doppler, 
 
 /** Prompt power on grid, including physical Doppler's code-rate correction. */
 static double GridPower(TNgGalileoSearch *search, unsigned prn, unsigned startMs, double doppler,
-                        double phase, int xorSigns)
+                        double phase, const TNgAcquisitionConfig *config)
 {
     double power = 0;
+    const unsigned group =
+        config->refinementCoherentPeriods ? config->refinementCoherentPeriods : 1;
+    double inPhase[4], quadrature[4];
     double codeRate = 1023000.0 * (1 + doppler / NG_GAL_E1_HZ);
     unsigned ms;
     for (ms = 0; ms < NG_GAL_SUMS; ++ms) {
@@ -385,9 +388,14 @@ static double GridPower(TNgGalileoSearch *search, unsigned prn, unsigned startMs
                         (double)search->size * search->periodsPerSecond, codeRate,
                         phase + (startMs + ms) * codeRate / search->periodsPerSecond,
                         !search->wipe && !search->dataSideband, search->periodChips);
-        NgSearchCorrelate(search->signal + ms * search->size, search->code, search->size, xorSigns,
-                          &i, &q);
-        power += i * i + q * q;
+        NgSearchCorrelate(search->signal + ms * search->size, search->code, search->size,
+                          config->xorCorrelation, &i, &q);
+        const unsigned slot = (ms) % group;
+        inPhase[slot] = i;
+        quadrature[slot] = q;
+        if (slot + 1 == group) {
+            power += NgRefinementPower(inPhase, quadrature, group);
+        }
     }
     return power;
 }
@@ -395,9 +403,11 @@ static double GridPower(TNgGalileoSearch *search, unsigned prn, unsigned startMs
 /** Native-rate coherent prompt; carrier and code share exact capture-relative sample origin. */
 static double NativePower(TNgGalileoSearch *search, const TNgAcquisitionCapture *capture,
                           unsigned prn, unsigned startMs, double doppler, double phase,
-                          const TNgAcquisitionConfig *config, double *noise, double carrierOffset)
+                          const TNgAcquisitionConfig *config, double *noise, double carrierOffset,
+                          unsigned group)
 {
     double power = 0;
+    double inPhase[4], quadrature[4];
     double rate = (double)capture->stream.sampleRateHz;
     double frequency = (double)capture->stream.digitalIfHz + doppler + carrierOffset;
     double codeRate = 1023000.0 * (1 + doppler / NG_GAL_E1_HZ);
@@ -440,7 +450,12 @@ static double NativePower(TNgGalileoSearch *search, const TNgAcquisitionCapture 
             energy += ri * ri + rq * rq;
         }
         NgSearchCorrelate(search->native, search->code, count, config->xorCorrelation, &i, &q);
-        power += i * i + q * q;
+        const unsigned slot = (ms - startMs) % group;
+        inPhase[slot] = i;
+        quadrature[slot] = q;
+        if (slot + 1 == group) {
+            power += NgRefinementPower(inPhase, quadrature, group);
+        }
         *noise += energy / NG_GAL_SUMS;
     }
     return power;
@@ -505,7 +520,7 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
                 }
                 double hypothesis = seed->codePhaseChips + 1023.0 * epoch + delta * 0.25;
                 double power =
-                    NativePower(search, capture, prn, 0, doppler, hypothesis, config, &noise, 0);
+                    NativePower(search, capture, prn, 0, doppler, hypothesis, config, &noise, 0, 1);
                 if (power > best) {
                     best = power;
                     phase = hypothesis;
@@ -580,7 +595,9 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
             return NG_OK;
         }
     }
-    /* Doppler refinement: +/-667 Hz, 10 Hz step, eight noncoherent periods. */
+    const unsigned coherentPeriods =
+        config->refinementCoherentPeriods ? config->refinementCoherentPeriods : 1;
+    /* Doppler refinement: +/-667 Hz, 10 Hz step, eight primary periods. */
     {
         double coarseDoppler = doppler;
         best = 0;
@@ -596,10 +613,11 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
             if (search->dataSideband || config->squareCarrier) {
                 /* Squared oscillators do not compose across IF and Doppler. Refine
                  * with the complete native-rate carrier, as used in confirmation. */
-                power = NativePower(search, capture, prn, 8, frequency, phase, config, &noise, 0);
+                power = NativePower(search, capture, prn, 8, frequency, phase, config, &noise, 0,
+                                    coherentPeriods);
             } else {
                 MixGrid(search, 8, frequency, 0);
-                power = GridPower(search, prn, 8, frequency, phase, config->xorCorrelation);
+                power = GridPower(search, prn, 8, frequency, phase, config);
             }
             if (power > best) {
                 best = power;
@@ -620,7 +638,8 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
             if (cancel(cancelContext)) {
                 return NG_END;
             }
-            power = NativePower(search, capture, prn, 16, doppler, test, config, &noise, 0);
+            power = NativePower(search, capture, prn, 16, doppler, test, config, &noise, 0,
+                                coherentPeriods);
             if (power > best) {
                 best = power;
                 phase = test;
@@ -637,8 +656,8 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
                 return NG_END;
             }
             double frequency = center + offset;
-            double power =
-                NativePower(search, capture, prn, 8, frequency, phase, config, &noise, 0);
+            double power = NativePower(search, capture, prn, 8, frequency, phase, config, &noise, 0,
+                                       coherentPeriods);
             if (power > best) {
                 best = power;
                 doppler = frequency;
@@ -660,14 +679,14 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
         if (cancel(cancelContext)) {
             return NG_END;
         }
-        power = NativePower(search, capture, prn, startMs, doppler, phase, config, &noise, 0);
+        power = NativePower(search, capture, prn, startMs, doppler, phase, config, &noise, 0, 1);
         for (reference = 0; reference < 8; ++reference) {
             double offset = AcquisitionNoiseOffset(reference);
             if (cancel(cancelContext)) {
                 return NG_END;
             }
-            referenceNoise +=
-                NativePower(search, capture, prn, startMs, doppler, phase, config, &noise, offset);
+            referenceNoise += NativePower(search, capture, prn, startMs, doppler, phase, config,
+                                          &noise, offset, 1);
         }
         referenceNoise /= (double)(8 * NG_GAL_SUMS);
         if (referenceNoise > 0 && power > referenceNoise * factor) {

@@ -7,6 +7,7 @@ export function createPvtMap(root, onWaypoint) {
   root.innerHTML='<div class="pvt-map-controls"><button type="button" data-map-in aria-label="Zoom map in">+</button><button type="button" data-map-out aria-label="Zoom map out">−</button><button type="button" data-map-follow aria-pressed="true">Follow receiver</button><span data-map-status>No position solution available</span></div><div class="pvt-map-frame"><canvas tabindex="0" aria-label="Receiver position map. Arrow keys pan, plus and minus zoom."></canvas><a class="pvt-map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a></div><p class="muted">Online street map · drag to pan, scroll to zoom. The track contains receiver solutions. Map tiles require internet access.</p>';
   const canvas=root.querySelector('canvas'),ctx=canvas.getContext('2d'),label=root.querySelector('[data-map-status]');
   const followButton=root.querySelector('[data-map-follow]'),tiles=new Map();
+  let withheld=false;
   let visible=false,zoom=16,center=null,position=null,history=[],run=null,lastKey='',following=true,queued=false,drag=null,current=false,tileError=false;
   function schedule() {
     if(queued||!visible)return;
@@ -32,6 +33,7 @@ export function createPvtMap(root, onWaypoint) {
     canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.scale(dpr,dpr);
     ctx.fillStyle='#102537';ctx.fillRect(0,0,w,h);
     if(!center||!position) {
+      label.textContent=withheld?'Fix withheld: code position disagrees with Doppler':'No position solution available';
       ctx.fillStyle='#a9c5d7';ctx.font='15px system-ui';ctx.textAlign='center';
       ctx.fillText('Waiting for a calculated PVT position',w/2,h/2);return;
     }
@@ -57,6 +59,7 @@ export function createPvtMap(root, onWaypoint) {
     const v=point(position);ctx.beginPath();ctx.arc(...v,8,0,Math.PI*2);
     ctx.fillStyle=current?'#0878da':'#8494a0';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();
     label.textContent=`${current?'Position':'Last position'}: ${position.latitude_deg.toFixed(7)}°, ${position.longitude_deg.toFixed(7)}° · zoom ${zoom}${tileError?' · Map background unavailable':''}`;
+    if(withheld)label.textContent+=' · Latest fix withheld (code/Doppler disagreement)';
     canvas.dataset.latitude=String(position.latitude_deg);canvas.dataset.longitude=String(position.longitude_deg);
     canvas.dataset.points=String(history.length);
   }
@@ -113,8 +116,9 @@ export function createPvtMap(root, onWaypoint) {
       schedule();
     },
     update(solution,runId,running) {
-      if(run!==runId){run=runId;position=center=null;history=[];lastKey='';segment=0;wasAvailable=false;label.textContent='No position solution available';for(const key of ['latitude','longitude','points'])delete canvas.dataset[key];}
-      const valid=!!solution?.available&&Number.isFinite(solution.latitude_deg)&&Math.abs(solution.latitude_deg)<=90&&Number.isFinite(solution.longitude_deg)&&Math.abs(solution.longitude_deg)<=180;
+      if(run!==runId){follow(true);run=runId;position=center=null;history=[];lastKey='';segment=0;wasAvailable=false;label.textContent='No position solution available';for(const key of ['latitude','longitude','points'])delete canvas.dataset[key];}
+      withheld=Boolean(solution?.available&&solution.motion_inconsistent);
+      const valid=!withheld&&!!solution?.available&&Number.isFinite(solution.latitude_deg)&&Math.abs(solution.latitude_deg)<=90&&Number.isFinite(solution.longitude_deg)&&Math.abs(solution.longitude_deg)<=180;
       current=valid&&running;
       if(valid) {
         const key=`${solution.epoch}:${solution.sample}`;

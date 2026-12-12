@@ -565,6 +565,9 @@ static int ValidateForConstellation(const TNgAcquisitionConfig *config,
         config->fftMode < NG_SEARCH_FFT_FLOAT || config->fftMode > NG_SEARCH_FFT_INTEGER_SCALED) {
         return NgFail(error, "Invalid acquisition PRN range or mode");
     }
+    if (config->refinementCoherentPeriods > 4 || config->refinementCoherentPeriods == 3) {
+        return NgFail(error, "Acquisition coherent refinement requires 1, 2 or 4 primary periods");
+    }
     if (config->fftSize != 0 && config->fftSize != 4096 && config->fftSize != 8192 &&
         config->fftSize != 16384) {
         return NgFail(error,

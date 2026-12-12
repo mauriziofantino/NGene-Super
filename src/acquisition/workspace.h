@@ -23,4 +23,26 @@ int NgAcquisitionSearchL1c(void *context, const TNgAcquisitionCapture *capture, 
 /** Copy the coarse display map from a Galileo or BeiDou workspace. */
 void NgAcquisitionGalileoSearchSpace(void *context, TNgAcquisitionSearchSpace *space);
 
+/** Maximize coherent power over the unknown signs of the primary prompts.
+ * Fix the first sign positive since global inversion leaves power unchanged.
+ * Count is 1, 2 or 4. Only refinement uses this statistic, with no noise test. */
+static inline double NgRefinementPower(const double *inPhase, const double *quadrature,
+                                       unsigned count)
+{
+    double best = 0;
+    for (unsigned hypothesis = 0; hypothesis < (1u << (count - 1)); ++hypothesis) {
+        double sumI = inPhase[0], sumQ = quadrature[0];
+        for (unsigned period = 1; period < count; ++period) {
+            const double sign = hypothesis & (1u << (period - 1)) ? -1 : 1;
+            sumI += sign * inPhase[period];
+            sumQ += sign * quadrature[period];
+        }
+        const double power = sumI * sumI + sumQ * sumQ;
+        if (power > best) {
+            best = power;
+        }
+    }
+    return best;
+}
+
 #endif
