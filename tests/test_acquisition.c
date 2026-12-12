@@ -561,8 +561,8 @@ static int GridGeometryContract(void)
         {"BeiDou B1C", 10, 1638399, 16384, 0},  {"BeiDou B1C", 10, 1638400, 16384, 1},
         {"BeiDou B1C", 10, 2048000, 16384, 1},  {"BeiDou B1C", 10, 8183800, 16384, 1},
         {"BeiDou B1C", 10, 2048000, 20480, 0},  {"BeiDou B1C", 10, 8183800, 32768, 0},
-        {"BeiDou B1C", 10, 8183800, 81838, 0},  {"BeiDou B1C", 10, 8183800, 0, 0},
-        {"BeiDou B1C", 0, 8183800, 16384, 0},
+        {"BeiDou B1C", 10, 8183800, 65536, 0},  {"BeiDou B1C", 10, 8183800, 81838, 0},
+        {"BeiDou B1C", 10, 8183800, 0, 0},      {"BeiDou B1C", 0, 8183800, 16384, 0},
     };
 
     for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k) {

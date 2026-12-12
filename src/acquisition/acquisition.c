@@ -533,9 +533,9 @@ int NgAcquisitionValidateGrid(const char *signal, uint32_t rateHz, unsigned peri
     if (periodMs == 0) {
         return NgFail(error, "%s acquisition code period must be positive", signal);
     }
-    if (!NgSearchFftSupportsSize(size)) {
-        return NgFail(error, "%s acquisition FFT size %zu is unsupported by the search FFT", signal,
-                      size);
+    if (size > NG_ACQUISITION_MAX_FFT_SIZE || !NgSearchFftSupportsSize(size)) {
+        return NgFail(error, "%s acquisition FFT size %zu is unsupported (maximum %u)", signal,
+                      size, NG_ACQUISITION_MAX_FFT_SIZE);
     }
     /* The compression boundaries are floor(k * Fs * periodMs / (1000 * N)).
      * If the step is below one, the first cell is empty even when a rounded-up

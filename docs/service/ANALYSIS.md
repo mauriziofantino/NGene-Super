@@ -118,6 +118,9 @@ invalidates earlier bursts and results. **Apply analysis settings** changes the 
 session/profile. **Apply & save** while stopped persists it. INI export includes runtime
 changes.
 
+The diagnostic FFT limit is 65536 points. GNSS coarse acquisition grids use
+an independent limit of 16384 points.
+
 ## Scalogram wavelets
 
 The controls above the scalograms apply to both views. The settings are saved
