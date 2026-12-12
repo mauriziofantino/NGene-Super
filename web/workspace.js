@@ -454,7 +454,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
       description.textContent = pvt.provisional_codes > 0
         ? 'Provisional (' + pvt.provisional_codes + ' code measurements awaiting TOW)'
         : pvt.motion_inconsistent
-        ? 'Degraded (code jump inconsistent with Doppler, omitted from map)'
+        ? 'Degraded (code jump inconsistent with Doppler, omitted from track)'
         : pvt.code_degrees_of_freedom === 0
         ? 'Degraded (no redundant code measurements)'
         : pvt.rejected_codes > 0

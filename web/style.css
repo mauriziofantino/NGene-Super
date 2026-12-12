@@ -161,6 +161,9 @@ h2{font-weight:730}
 .workspace-hero p{color:#a1b4c7;max-width:850px;font-size:12px;line-height:1.7;margin:0}
 .workspace-actions,.workspace-view-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .workspace-actions{flex-shrink:0;max-width:430px}
+#recordingView .workspace-hero{flex-direction:column;align-items:flex-start}
+#recordingView .workspace-hero .workspace-actions{max-width:100%;flex-wrap:nowrap;overflow-x:auto}
+#recordingView .workspace-hero .workspace-actions button{flex:none;white-space:nowrap}
 .workspace-view-actions{margin-bottom:18px}
 .diagnostic-toolbar{margin:16px 0 17px;gap:16px;font-size:11px}
 .diagnostic-toolbar span{font-size:10px;color:#7695ad}

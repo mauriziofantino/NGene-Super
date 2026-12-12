@@ -92,8 +92,8 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
     snapshot.status.pvt={...snapshot.status.pvt,sample:'30',latitude_deg:46,motion_inconsistent:true};
     window.geometryWorkspace.update(snapshot);
   });
-  await until(page,()=>document.querySelector('[data-pvt-map] [data-map-status]').textContent.includes('Latest fix withheld'));
-  assert.equal(await page.locator('[data-pvt-map] canvas').getAttribute('data-latitude'),'45.001');
+  await until(page,()=>document.querySelector('[data-pvt-map] [data-map-status]').textContent.includes('Omitted from track'));
+  assert.equal(await page.locator('[data-pvt-map] canvas').getAttribute('data-latitude'),'46');
   await page.evaluate(() => {
     const snapshot=window.geometrySnapshot;
     snapshot.status.pvt={...snapshot.status.pvt,sample:'40',latitude_deg:45.002,motion_inconsistent:false};
@@ -105,6 +105,7 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
     snapshot.status.pvt={...snapshot.status.pvt,sample:'10',latitude_deg:45};
     window.geometryWorkspace.update(snapshot);
   });
+  assert.match(await page.locator('[data-pvt-map] [data-map-status]').textContent(),/zoom 19/);
   const layout=await page.evaluate(()=>{
    const overview=document.querySelector('.pvt-overview'),summary=overview.children[0].getBoundingClientRect(),sky=overview.children[1].getBoundingClientRect();
    return {summaryTop:summary.top,skyTop:sky.top,overviewBottom:overview.getBoundingClientRect().bottom,mapTop:document.querySelector('[data-pvt-map]').parentElement.getBoundingClientRect().top,skyplotWidth:document.querySelector('.pvt-skyplot').getBoundingClientRect().width};
@@ -208,7 +209,7 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   await page.evaluate(()=>window.testMap.update({available:false},'1',true));
   await until(page,()=>document.querySelector('[data-map-status]').textContent.startsWith('Last position'));
   assert.equal(await page.locator('canvas').getAttribute('data-points'),'2');
-  await page.locator('[data-map-in]').click();await page.locator('canvas').focus();await page.keyboard.press('ArrowRight');
+  await page.locator('[data-map-out]').click();await page.locator('canvas').focus();await page.keyboard.press('ArrowRight');
   assert.equal(await page.locator('[data-map-follow]').getAttribute('aria-pressed'),'false');
   await page.locator('[data-map-follow]').click();
   assert.equal(await page.locator('[data-map-follow]').getAttribute('aria-pressed'),'true');
