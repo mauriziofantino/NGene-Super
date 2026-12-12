@@ -916,6 +916,11 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         cJSON_AddBoolToObject(p, "available", s->available);
         cJSON_AddBoolToObject(p, "velocity_available", s->velocityAvailable);
         cJSON_AddNumberToObject(p, "startup_assistance", s->startupAssistance);
+        cJSON_AddBoolToObject(p, "motion_inconsistent", s->motionInconsistent);
+        cJSON_AddBoolToObject(p, "code_qualified", NgPvtCodeQualified(s));
+        cJSON_AddNumberToObject(p, "provisional_codes", s->provisionalCodes);
+        cJSON_AddNumberToObject(p, "confirmed_codes", s->confirmedCodes);
+        cJSON_AddNumberToObject(p, "rejected_codes", s->rejectedCodes);
         Number(p, "satellites", s->satellites);
         Number(p, "gps", s->gps);
         Number(p, "galileo", s->galileo);
@@ -933,6 +938,9 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         for (unsigned k = 0; k < s->skyCount; ++k) {
             cJSON *satellite = cJSON_CreateObject();
             Number(satellite, "prn", s->sky[k].prn);
+            Number(satellite, "code_residual_m", s->sky[k].codeResidual);
+            Number(satellite, "ionosphere_m", s->sky[k].ionosphere);
+            Number(satellite, "troposphere_m", s->sky[k].troposphere);
             Number(satellite, "constellation", s->sky[k].constellation);
             Number(satellite, "gps_signal", s->sky[k].gpsSignal);
             Number(satellite, "azimuth_deg", s->sky[k].azimuth * 57.29577951308232);
@@ -1124,6 +1132,10 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
     Number(object, "wall_seconds", status->receiver.wallSeconds);
     Number(object, "actual_bandwidth_hz", status->actualBandwidthHz);
     Counter(object, "received_samples", status->receiver.frontend.receivedSamples);
+    if (status->receiver.frontend.firstTransferSamples) {
+        Counter(object, "first_transfer_samples", status->receiver.frontend.firstTransferSamples);
+        Number(object, "first_transfer_seconds", status->receiver.frontend.firstTransferSeconds);
+    }
     Counter(object, "processed_samples", status->receiver.processedSamples);
     Counter(object, "windows", status->receiver.windows);
     Counter(object, "gap_events", status->receiver.gapEvents);

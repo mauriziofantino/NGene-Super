@@ -30,7 +30,7 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
     {channel_id:1,state:0,constellation:0,prn:0,active:false,cn0_valid:false,taps:[]},
     {channel_id:2,state:2,constellation:2,prn:7,active:true,pll:true,cn0_valid:true,cn0_db_hz:42.5,doppler_hz:1250,integrations:'1',epoch:'1',taps:[]}
    ],pvt:{available:true,code_degrees_of_freedom:0,latitude_deg:45,longitude_deg:8,height_m:100,residual_rms_m:2,tow_seconds:100,epoch:'1',sample:'10',satellites:4,gps:2,galileo:2,dop_available:true,gdop:2.4,hdop:1.2,vdop:1.8,sky:[
-    {constellation:1,gps_signal:1,prn:1,azimuth_deg:0,elevation_deg:30},
+    {constellation:1,gps_signal:1,prn:1,azimuth_deg:0,elevation_deg:30,ionosphere_m:0,troposphere_m:4.7,code_residual_m:-1.25},
     {constellation:2,prn:7,azimuth_deg:90,elevation_deg:60}
    ]}}};
    window.geometryWorkspace.setView('pvt');window.geometryWorkspace.update(window.geometrySnapshot);
@@ -38,12 +38,26 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   assert.equal(await page.locator('[data-pvt-sky] circle').count(),5,'Three elevation rings and two real satellites');
   assert(Math.abs(Number(await page.locator('[data-pvt-sky] circle').nth(3).getAttribute('cy'))-80)<1e-10,'North is up');
   assert.equal(await page.locator('[data-pvt-sky] circle').nth(3).getAttribute('fill'),'#91aaff');
-  assert.match(await page.locator('[data-pvt-sky] circle').nth(3).locator('title').textContent(),/GPS L1C/);
+  const hover=await page.locator('[data-pvt-sky] circle').nth(3).locator('title').textContent();
+  assert.match(hover,/GPS L1C/);
+  assert.match(hover,/Ionosphere 0\.00 m\nTroposphere 4\.70 m\nCode residual -1\.25 m/);
   assert(Math.abs(Number(await page.locator('[data-pvt-sky] circle').nth(4).getAttribute('cx'))-230)<1e-10,'East is right');
   assert.match(await page.locator('[data-pvt-values]').textContent(),/GDOP2\.40HDOP1\.20VDOP1\.80/);
   assert.match(await page.locator('[data-pvt-values]').textContent(), /Degraded \(no redundant code measurements\)/);
   await page.evaluate(() => {
+    window.geometrySnapshot.status.pvt.provisional_codes = 5;
+    window.geometryWorkspace.update(window.geometrySnapshot);
+  });
+  assert.match(await page.locator('[data-pvt-values]').textContent(), /Provisional .*5 code measurements awaiting TOW/);
+  await page.evaluate(() => {
+    window.geometrySnapshot.status.pvt.provisional_codes = 0;
     window.geometrySnapshot.status.pvt.code_degrees_of_freedom = 2;
+    window.geometrySnapshot.status.pvt.code_qualified = false;
+    window.geometryWorkspace.update(window.geometrySnapshot);
+  });
+  assert.match(await page.locator('[data-pvt-values]').textContent(), /Degraded \(geometry or code residuals\)/);
+  await page.evaluate(() => {
+    window.geometrySnapshot.status.pvt.code_qualified = true;
     window.geometryWorkspace.update(window.geometrySnapshot);
   });
   assert.match(await page.locator('[data-pvt-values]').textContent(), /Code residual check passed \(2 degrees of freedom\)/);
@@ -126,16 +140,24 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
    const snapshot=window.geometrySnapshot;
    const t=snapshot.status.tracking[1];
    const side={offset_chips:0.25,i:0.01,q:0.02};
-   const first={...t,sample_rate_hz:1000,first_sample:'29996',end_sample:'30000',code_rate_hz:1023000,
+   const first={...t,sample_rate_hz:1000,first_sample:'29996',end_sample:'30000',code_rate_hz:1023000,loop_coherent_ms:4,
     taps:[{...side,offset_chips:-0.25},{offset_chips:0,i:0.002,q:0.06},side]};
    snapshot.status.tracking[1]=first;
    window.geometryWorkspace.update(snapshot);
-   snapshot.status.tracking[1]={...first,first_sample:'30000',end_sample:'30004',taps:[first.taps[0],{offset_chips:0,i:0.003,q:-0.06},side]};
+   snapshot.status.tracking[1]={...first,first_sample:'30000',end_sample:'30004',doppler_hz:1249.5,cn0_valid:false,taps:[first.taps[0],{offset_chips:0,i:0.003,q:-0.06},side]};
    window.geometryWorkspace.update(snapshot);
   });
   await page.evaluate(()=>window.geometryWorkspace.setView('tracking'));
   await channelRows.nth(1).getByRole('link').click();
   await page.getByRole('heading',{name:'Signed prompt correlator versus time'}).waitFor();
+  const cn0Chart=page.locator('[data-tracking-cn0]');
+  const dopplerChart=page.locator('[data-tracking-doppler]');
+  assert.deepEqual(await cn0Chart.locator('circle').evaluateAll(dots=>dots.map(dot=>Number(dot.dataset.value))),[42.5]);
+  assert.deepEqual(await dopplerChart.locator('circle').evaluateAll(dots=>dots.map(dot=>Number(dot.dataset.value))),[1250,1249.5]);
+  const cn0Bounds=await cn0Chart.boundingBox(),dopplerBounds=await dopplerChart.boundingBox();
+  assert.equal(cn0Bounds.y,dopplerBounds.y);
+  assert(cn0Bounds.y<(await page.locator('[data-tracking-scatter]').boundingBox()).y);
+  assert.match(await page.locator('[data-tracking-detail]').textContent(),/Coherent integration 4 ms/);
   const signedPrompt=page.locator('[data-tracking-prompt]');
   assert.match(await signedPrompt.textContent(),/Prompt Q \(ADC units\/sample\)/);
   const y=await signedPrompt.locator('circle').evaluateAll(dots=>dots.map(dot=>Number(dot.getAttribute('cy'))));

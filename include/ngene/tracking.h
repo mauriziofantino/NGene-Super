@@ -31,7 +31,7 @@ typedef struct {
 enum { NG_LOOP_DLL, NG_LOOP_FLL, NG_LOOP_PLL, NG_LOOP_COUNT };
 
 /** Navigation assistance policy for a newly started live receiver. */
-typedef enum { NG_START_COLD, NG_START_WARM, NG_START_ASSISTED } TNgStartMode;
+typedef enum { NG_START_COLD, NG_START_WARM, NG_START_ASSISTED, NG_START_HOT_LOCAL } TNgStartMode;
 
 /** GPS code used to form a tracking observation. */
 
@@ -40,6 +40,8 @@ typedef struct {
     TNgLoopSettings loops[NG_TRACKING_EGNOS_SIGNAL]
                          [NG_LOOP_COUNT]; /**< GPS, Galileo, BeiDou and EGNOS. */
     unsigned gpsCoherentMs, gpsTransitionChecks;
+    unsigned galileoCoherentMs; /**< Galileo E1 PLL/DLL coherent interval in milliseconds. */
+    unsigned beidouCoherentMs;  /**< BeiDou B1C PLL/DLL coherent interval in milliseconds. */
     unsigned fllDecisionUpdates, fllDecisionIntervalMs;
     double fllTransitionHz;
     unsigned channelCount;      /**< Total shared receiver slots, 1..64. */

@@ -35,6 +35,14 @@
 static const char *const methodNames[] = {"lms", "weighted_lms", "kalman_static", "kalman_dynamic",
                                           "factor_graph"};
 
+int NgPvtCodeQualified(const TNgPvtSnapshot *solution)
+{
+    return solution && solution->available && solution->codeDegreesOfFreedom &&
+           solution->dopAvailable && solution->gdop > 0 && solution->gdop <= 10 &&
+           solution->residualRms >= 0 && solution->residualRms <= 15 &&
+           !solution->motionInconsistent && !solution->rejectedCodes && !solution->provisionalCodes;
+}
+
 const char *NgPvtMethodName(TNgPvtMethod method)
 {
     return (unsigned)method < NG_PVT_METHOD_COUNT ? methodNames[method] : "invalid";
@@ -666,6 +674,8 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
             if (applyWeights) {
                 weights[k] = sqrt(ObservationWeight(&channels[channelIndices[k]], elevation));
             }
+            solution->sky[k].ionosphere = iono;
+            solution->sky[k].troposphere = tropo;
             rhs[k] = code[k] + NG_C * clocks[k] - range - pos[clockIndex] - tropo - iono;
         }
         memcpy(design, matrix, n * sizeof(design[0]));
@@ -785,6 +795,7 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
             double up = -matrix[k][0] * cos(solution->latitude) * cos(solution->longitude) -
                         matrix[k][1] * cos(solution->latitude) * sin(solution->longitude) -
                         matrix[k][2] * sin(solution->latitude);
+            view->codeResidual = residuals[k];
             view->prn = prns[k];
             view->constellation = systems[k];
             view->gpsSignal = gpsSignals[k];

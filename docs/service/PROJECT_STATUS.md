@@ -1,7 +1,7 @@
 # Project status and implementation principles
 
-Last reviewed: 2026-11-16
-Repository baseline: `062ecdc` (`PVT test 2`), plus the current scheduling and validation changes
+Last reviewed: 2026-12-12
+Repository baseline: `70c7352` plus the current TTFF and tracking changes
 
 This is the concise, current project handoff for contributors. The roadmap contains
 the accepted direction; subsystem documents contain detailed contracts and evidence.
@@ -210,18 +210,25 @@ slots. Static module-status dots have been removed.
 Classic GPS LNAV parity and Galileo I/NAV deinterleaving/Viterbi/CRC decoding feed
 per-satellite consistent broadcast caches. Common-epoch code/Doppler observations
 feed a double-precision C pivoted-QR broadcast least-squares PVT, with separate
-GPS/Galileo biases, Earth rotation and Hopfield troposphere. The PVT view includes
-numerical coordinates, a map, GDOP/HDOP/VDOP and an actual satellite skyplot. This
-is **partial Classic PVT integration**: per-satellite carrier smoothing and GPS LNAV
-Klobuchar corrections are present; full weighted/adaptive Kalman processing,
-Galileo/EGNOS ionosphere and integrity/outlier qualification remain pending.
+GPS, Galileo and BeiDou biases, Earth rotation and Hopfield troposphere.
+Tracking dispatches nominal 1 ms windows. One worker solves the sampled
+navigation epoch separately, including the constellation-specific atmospheric
+models. A gap prevents publication of a result from the old generation.
+The PVT skyplot shows each applied slant delay and the unfiltered code residual
+on hover. A gross code displacement inconsistent with Doppler is flagged and
+omitted from map history. Robustness under motion and full integrity
+qualification remain open.
 
-Live startup offers [Cold, Warm and Assisted (A-GNSS)](STARTUP_ASSISTANCE.md).
+Live startup offers [Cold, Warm, Hot (local) and Assisted (A-GNSS)](STARTUP_ASSISTANCE.md).
 Warm and Assisted share local navigation data and native C11 RINEX refresh. The receiver no longer launches an interpreter. HTTP(S) and NTRIP use libcurl, and compressed RINEX uses libarchive when available.
 Assisted can also use configured NTRIP/RTCM and SNTP providers.
-The PVT still uses measured channel transmit time. The Windows build and
-loopback tests exercise provider ingestion. RF TTFF and real-time qualification,
-code-phase narrowing, and native Linux and macOS verification remain open.
+Hot and Assisted can use a parity-checked GPS HOW with bounded prior
+position and measured code phase for provisional LMS or weighted LMS.
+Conventional time validation and fallback remain independent. Pilot peak
+checks at B1C handover corrected the historical C32 and C12 discrepancies.
+Windows live TTFF and fixed-site replay results are documented separately.
+A hard 1 ms deadline, unanchored UTC starts and native Linux and macOS
+qualification remain open. [TTFF validation](validation/TTFF_HACKRF_2026-12-12.md).
 
 PLL power qualification and bounded loss/reacquisition now release failed slots;
 parsed broadcast data survives reacquisition, but fresh decoding must establish

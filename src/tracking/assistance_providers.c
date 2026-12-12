@@ -462,7 +462,7 @@ void NgNativeProvidersDestroy(TNgNativeProviders *state)
 
 /** @brief Check profile settings and refresh due native providers. */
 int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgStartMode mode,
-                          TNgAtomicInt *stop, TNgAssistance *cache)
+                          TNgAtomicInt *stop, TNgAssistance *cache, int timeOnly)
 {
     static const char defaults[] =
         "{\"version\":1,\"providers\":[{\"name\":\"IGS/BKG rapid broadcast\",\"enabled\":true,"
@@ -540,6 +540,9 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
                 continue;
             }
             const int sntp = strcmp(protocol, "sntp") == 0;
+            if (timeOnly && !sntp) {
+                continue;
+            }
             if (now >= state->due[index]) {
                 const double interval = NumberValue(provider, "interval_seconds", 900, 1, 86400);
                 const char *error;
@@ -587,7 +590,7 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
             }
         }
     }
-    if (!NgAtomicGet(stop)) {
+    if (!timeOnly && !NgAtomicGet(stop)) {
         static const char *const systems[] = {"GPS", "Galileo", "BeiDou"};
         cJSON *counts = cJSON_AddObjectToObject(status, "valid_orbits");
         const double current = NgAssistanceNow(cache, (double)time(NULL));

@@ -268,6 +268,8 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
             c->tracking.startMode = NG_START_COLD;
         } else if (strcmp(value, "warm") == 0) {
             c->tracking.startMode = NG_START_WARM;
+        } else if (strcmp(value, "hot_local") == 0) {
+            c->tracking.startMode = NG_START_HOT_LOCAL;
         } else if (strcmp(value, "assisted") == 0 || strcmp(value, "hot") == 0) {
             c->tracking.startMode = NG_START_ASSISTED;
         } else {
@@ -347,6 +349,8 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     REAL_KEY("tracking.egnos_spacing_chips", tracking.egnosSpacingChips)
     REAL_KEY("tracking.cn0_cutoff_db_hz", tracking.cn0CutoffDbHz)
     UINT_KEY("tracking.gps_coherent_ms", tracking.gpsCoherentMs)
+    UINT_KEY("tracking.galileo_coherent_ms", tracking.galileoCoherentMs)
+    UINT_KEY("tracking.beidou_coherent_ms", tracking.beidouCoherentMs)
     UINT_KEY("tracking.gps_transition_checks", tracking.gpsTransitionChecks)
     UINT_KEY("tracking.fll_decision_updates", tracking.fllDecisionUpdates)
     UINT_KEY("tracking.fll_decision_interval_ms", tracking.fllDecisionIntervalMs)
@@ -782,7 +786,7 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
         return NgFail(error, "Invalid position estimator");
     }
     if (config->tracking.startMode < NG_START_COLD ||
-        config->tracking.startMode > NG_START_ASSISTED ||
+        config->tracking.startMode > NG_START_HOT_LOCAL ||
         !(config->tracking.assistanceDopplerHz >= 0 &&
           config->tracking.assistanceDopplerHz <= 5000) ||
         !(config->tracking.assistanceLatitudeDeg >= -90 &&
@@ -1031,6 +1035,8 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
                     settings.gain);
         }
     }
+    fprintf(output, "galileo_coherent_ms=%u\nbeidou_coherent_ms=%u\n",
+            config->tracking.galileoCoherentMs, config->tracking.beidouCoherentMs);
     fprintf(output, "gps_coherent_ms=%u\ngps_transition_checks=%u\n",
             config->tracking.gpsCoherentMs, config->tracking.gpsTransitionChecks);
     fprintf(output,
@@ -1044,9 +1050,10 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
             config->tracking.broadcastIonosphere ? "true" : "false");
     fprintf(output, "pvt_method=%s\n", NgPvtMethodName(config->tracking.pvtMethod));
     fprintf(output, "gps_pvt_signal=%s\n", config->tracking.preferGpsL1c ? "l1c" : "l1ca");
-    const char *startMode = config->tracking.startMode == NG_START_ASSISTED ? "assisted"
-                            : config->tracking.startMode == NG_START_WARM   ? "warm"
-                                                                            : "cold";
+    const char *startMode = config->tracking.startMode == NG_START_HOT_LOCAL  ? "hot_local"
+                            : config->tracking.startMode == NG_START_ASSISTED ? "assisted"
+                            : config->tracking.startMode == NG_START_WARM     ? "warm"
+                                                                              : "cold";
     fprintf(output, "start_mode=%s\nassistance_doppler_hz=%.17g\n", startMode,
             config->tracking.assistanceDopplerHz);
     fprintf(output,

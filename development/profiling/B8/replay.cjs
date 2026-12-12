@@ -151,7 +151,10 @@ async function replay(executable, profile, capture, directory, seconds, loop, re
     } while (Date.now() < deadline);
     assert.equal(status.state, 'stopped', 'Replay did not stop');
     const wallSeconds = Number(process.hrtime.bigint() - startWall) / 1e9;
-    const receiverCpu = ticks ? cpuSeconds(child.pid, ticks) - startCpu : null;
+    const receiverCpu = ticks ? cpuSeconds(child.pid, ticks) - startCpu : process.platform === 'win32'
+      ? Number(execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-Process -Id ' + child.pid +
+        ').CPU.ToString([Globalization.CultureInfo]::InvariantCulture)'], {encoding: 'utf8', windowsHide:true}).trim())
+      : null;
     assert.equal(status.actual_sample_rate_hz, rate, 'Unexpected source sample rate');
     if (loop) {
       assert(stoppedLoop && Number(status.gap_events) === 1, 'Expected one loop discontinuity');

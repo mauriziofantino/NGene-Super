@@ -14,12 +14,13 @@ void NgNativeProvidersDestroy(TNgNativeProviders *state);
  * @param state Worker-owned provider schedule.
  * @param directory Absolute receiver profile path.
  * @param mode Active receiver start mode.
+ * @param timeOnly Nonzero to poll SNTP alone during the initial UTC pass.
  * @param stop Atomic cancellation flag, retained until the worker joins.
  * @param cache Worker-owned import cache.
  * @return Nonzero if at least one orbit was added or updated.
  */
 int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgStartMode mode,
-                          TNgAtomicInt *stop, TNgAssistance *cache);
+                          TNgAtomicInt *stop, TNgAssistance *cache, int timeOnly);
 /** @brief Import supported broadcast orbit and clock records from NUL-terminated RINEX.
  * @param cache Worker-owned destination.
  * @param input Borrowed RINEX text.

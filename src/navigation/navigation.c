@@ -79,13 +79,27 @@ void NgNavigationGpsBit(TNgNavigation *navigation, unsigned bit, uint64_t endSam
     }
     navigation->wordBits = 0;
     if (!NgNavigationGpsParity(&navigation->shift)) {
+        navigation->snapshot.howValid = 0;
         navigation->snapshot.parityErrors++;
         navigation->collecting = 0;
         navigation->wordCount = 0;
         return;
     }
     navigation->words[navigation->wordCount++] = navigation->shift;
+    if (navigation->wordCount == 2 && !anchored) {
+        /* HOW is the next subframe boundary. At the end of word two there
+         * are eight 600 ms words left. Keep this separate from full TOW. */
+        const unsigned count = (navigation->words[1] >> 13) & 0x1ffffu;
+        const unsigned id = (navigation->words[1] >> 8) & 7u;
+        if (((navigation->words[0] >> 22) & 255u) == 0x8bu && count < 100800u &&
+            id == (count + 4u) % 5u + 1u) {
+            navigation->snapshot.howValid = 1;
+            navigation->snapshot.howNextTow = count * 6u;
+            navigation->snapshot.howElapsedMs = 0;
+        }
+    }
     if (navigation->wordCount == 10) {
+        navigation->snapshot.howValid = 0;
         unsigned tow = ((navigation->words[1] >> 13) & 0x1ffffu) * 6u;
         unsigned id = (navigation->words[1] >> 8) & 7u;
         const unsigned elapsedSubframes = navigation->sinceValidBits / NG_GPS_LNAV_SUBFRAME_BITS;
@@ -123,6 +137,9 @@ void NgNavigationGpsPromptWithChecks(TNgNavigation *navigation, double i, double
         return;
     }
     navigation->epochs++;
+    if (navigation->snapshot.howValid) {
+        ++navigation->snapshot.howElapsedMs;
+    }
     navigation->inPhasePower = 0.99 * navigation->inPhasePower + 0.01 * i * i;
     navigation->quadPower = 0.99 * navigation->quadPower + 0.01 * q * q;
     {

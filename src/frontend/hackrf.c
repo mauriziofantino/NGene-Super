@@ -29,6 +29,8 @@ typedef struct {
     int started;
     /** One-run guard: a stopped ring must never be restarted. */
     int hasRun;
+    /** Monotonic host timestamp captured before starting asynchronous RX. */
+    double requestSeconds;
     /** Nonzero when this instance owes a matching hackrf_exit call. */
     int libraryInitialized;
     /** Copied device serial retained after enumeration resources are released. */
@@ -64,6 +66,15 @@ static int OnSamples(hackrf_transfer *transfer)
     view.format = NG_FORMAT_CI8;
     view.meta.firstSample = source->ingress.received;
     view.meta.count = (size_t)transfer->valid_length / 2u;
+    if (!view.meta.firstSample) {
+        /* A callback observes a filled USB buffer. Its arrival cannot serve
+         * as UTC of the first ADC sample. Publish the measured interval once. */
+        const double elapsed = NgMonotonicSeconds() - source->requestSeconds;
+        NgMutexLock(&source->ingress.mutex);
+        source->ingress.published.firstTransferSamples = view.meta.count;
+        source->ingress.published.firstTransferSeconds = elapsed;
+        NgMutexUnlock(&source->ingress.mutex);
+    }
     return NgIngressSubmit(&source->ingress, &view) == NG_OK ? 0 : -1;
 }
 
@@ -97,6 +108,7 @@ static int Start(void *context, TNgError *error)
                           hackrf_error_name((enum hackrf_error)code));
         }
     }
+    s->requestSeconds = NgMonotonicSeconds();
     code = hackrf_start_rx(s->device, OnSamples, s);
     if (code != HACKRF_SUCCESS) {
         NgIngressTransportError(&s->ingress);

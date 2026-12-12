@@ -95,6 +95,21 @@ int main(void)
         }
         CHECK(!n.snapshot.towValid); /* A stale HOW never remains current indefinitely. */
     }
+    /* At week rollover HOW points to zero. A damaged third word revokes the
+     * independent two-word anchor without ever publishing a full subframe. */
+    NgNavigationReset(&n);
+    for (unsigned wordIndex = 0; wordIndex < 3; ++wordIndex) {
+        const uint32_t data = wordIndex == 0 ? 0x8b0000u : wordIndex == 1 ? 5u << 2 : 0u;
+        uint32_t word = Word(data, n.shift & 3u);
+        if (wordIndex == 2) {
+            word ^= 1u;
+        }
+        for (unsigned bitIndex = 30; bitIndex > 0; --bitIndex) {
+            NgNavigationGpsBit(&n, (word >> (bitIndex - 1)) & 1u, bitIndex);
+        }
+        CHECK(n.snapshot.howValid == (wordIndex == 1));
+        CHECK(!n.snapshot.towValid && !n.snapshot.howNextTow);
+    }
     NgNavigationReset(&n);
     n.snapshot.bitSynchronized = 1;
     Frame(&n, 0, 1, 12345u, 2u);

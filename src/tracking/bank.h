@@ -13,6 +13,8 @@ int NgTrackingBankCreate(const TNgTrackingConfig *config, const TNgStreamInfo *s
 void NgTrackingBankRead(TNgTrackingBank *bank, TNgTrackingSnapshot snapshots[32]);
 /** Copy the unified receiver slot pool, including automatic reservations. */
 void NgTrackingBankReadAll(TNgTrackingBank *bank, TNgTrackingSnapshot snapshots[64]);
+/** Drain the final submitted epoch after receiver processing stops. */
+void NgTrackingBankFinishPvt(TNgTrackingBank *bank);
 /** Copy the last common-epoch broadcast solution on the receiver owner thread. */
 void NgTrackingBankReadPvt(TNgTrackingBank *bank, TNgPvtSnapshot *snapshot);
 /** Load profile-local live assistance after linking all subscription banks. */

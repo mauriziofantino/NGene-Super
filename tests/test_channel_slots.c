@@ -238,6 +238,10 @@ int main(void)
     CHECK(slots[2].channelId == 3 && slots[2].state == 2 && slots[2].epoch == 2 &&
           slots[2].constellation == 2);
     CHECK(slots[3].channelId == 0);
+    TNgPvtSnapshot solution;
+    NgTrackingBankFinishPvt(bank);
+    NgTrackingBankReadPvt(galileoBank, &solution);
+    CHECK(solution.epoch == 2 && solution.sample > 0 && !solution.available);
     NgTrackingBankDestroy(bank);
     NgTrackingBankDestroy(galileoBank);
     NgAcquisitionDestroy(acquisition);

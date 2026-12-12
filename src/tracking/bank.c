@@ -6,20 +6,42 @@
 #include "platform/platform.h"
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include <limits.h>
 
-/** Signal batched per tracking dispatch. Tracking accepts arbitrary window splits, so this
- * changes only how often workers meet at the barrier (250 instead of 1000 times a second)
- * and adds at most this latency to slot admission and PVT. */
-#define NG_BANK_BATCH_MS 4u
+/** Spread tracking over nominal 1 ms windows. Integration boundaries remain
+ * channel-local. Avoid concentrating four windows at one worker barrier. */
+#define NG_BANK_BATCH_MS 1u
+
+/** One immutable input epoch per worker. Only the worker touches estimator
+ * history between publication and completion. No sample buffer is retained. */
+typedef struct {
+    TNgThread thread;               /**< Joined before the owner releases the cache. */
+    TNgMutex mutex;                 /**< Protects handoff flags only, never held during PVT. */
+    TNgCondition wake;              /**< One consumer and a shutdown-only completion waiter. */
+    int started, stop, ready, done; /**< Lifecycle and handoff, protected by mutex after startup. */
+    uint64_t generation;            /**< Local gap serial, even if a source reuses its epoch. */
+    uint64_t epoch, expected;       /**< Exact common sample in the source generation. */
+    double sampleRate, now;   /**< Sample rate and live cache timestamp, zero time in replay. */
+    TNgTrackingConfig config; /**< Frozen profile. */
+    const TNgAssistance *assistance; /**< Owner pins the cache while the job is in flight. */
+    TNgTrackingSnapshot slots[64];   /**< Snapshot after the worker barrier. */
+    TNgTrackingSnapshot aided[64];   /**< Private candidate copy. */
+    TNgSbasCorrections sbas;         /**< Copy of corrections valid at submission. */
+    unsigned egnosPrn;               /**< Augmentation assignment at submission. */
+    int haveSbas;                    /**< A correction bank was available. */
+    TNgPvtEstimator estimator;       /**< Worker-private filter history. */
+    TNgCodeHistory codeHistory;      /**< Worker-private ambiguity and motion history. */
+    TNgPvtSnapshot solution;         /**< Published only for the current generation. */
+} TNgPvtJob;
 
 /** Receiver-owned pool. All allocation/assignment happens outside DSP jobs. */
 typedef struct {
     TNgEgnos *egnos;               /**< Optional GPS L1 augmentation channel. */
-    TNgPvtEstimator estimator;     /**< PVT history confined to this receiver pool. */
-    TNgPvtSnapshot pvt;            /**< Last common-epoch code/Doppler solve. */
-    TNgAssistance assistance;      /**< Profile-local aid, enabled only for live sources. */
-    TNgTrackingSnapshot aided[64]; /**< Private common-epoch PVT candidates. */
+    TNgPvtJob navigation;          /**< One bounded PVT worker per linked pool. */
+    int inFlight;                  /**< Only the owner changes submission state. */
+    uint64_t generation;           /**< Incremented on every continuity loss. */
+    TNgPvtSnapshot pvt;            /**< Last published solution. */
+    TNgAssistance assistance;      /**< Pinned until the job completes. */
     double sampleRate;             /**< Actual source pairs per second. */
     uint64_t lastPvtSample;        /**< Last periodic solver invocation. */
     TNgTrackingConfig config;      /**< Frozen total capacity and reservations. */
@@ -140,7 +162,7 @@ static int Frame(TNgChannelPool *pool, const TNgIqView *window, TNgError *error)
          (window->meta.flags & NG_BLOCK_GAP))) {
         /* Active slots see the gap in this window and stop themselves (TRACKING to
          * HOLDOVER); Refresh then returns them to ACQUISITION after the barrier. */
-        memset(&pool->estimator, 0, sizeof(pool->estimator));
+        ++pool->generation;
         memset(&pool->pvt, 0, sizeof(pool->pvt));
         pool->lastPvtSample = 0;
     }
@@ -399,12 +421,76 @@ static int Accumulate(TNgChannelPool *pool, const TNgIqView *window, TNgError *e
 }
 
 /** Solve one common sample using the selected tracking observations and live corrections. */
-static void ComputePoolPvt(TNgChannelPool *pool, const TNgTrackingSnapshot channels[64],
-                           TNgPvtSnapshot *solution)
+static void ComputePoolPvt(TNgPvtJob *job)
 {
-    NgPvtComputeEstimated(&pool->estimator, pool->config.pvtMethod, channels, pool->epoch,
-                          pool->expected, pool->sampleRate, pool->config.broadcastIonosphere,
-                          pool->config.preferGpsL1c, NgEgnosCorrections(pool->egnos), solution);
+    const TNgAssistance *assistance = job->assistance;
+    const int assisted = assistance->path[0] && job->config.startMode != NG_START_COLD &&
+                         !job->config.assistanceRadioOrbitOnly;
+    const TNgTrackingSnapshot *channels = job->slots;
+    const TNgSbasCorrections *corrections = job->haveSbas ? &job->sbas : NULL;
+    TNgPvtSnapshot *solution = &job->solution;
+    int broadcastAssisted = 0;
+    if (assisted) {
+        memcpy(job->aided, job->slots, sizeof(job->aided));
+        broadcastAssisted =
+            NgAssistanceApplyBroadcast(assistance, job->aided, job->epoch, job->now);
+        NgAssistanceApplyIono(assistance, job->aided, job->now);
+        channels = job->aided;
+    }
+    NgPvtComputeEstimated(&job->estimator, job->config.pvtMethod, channels, job->epoch,
+                          job->expected, job->sampleRate, job->config.broadcastIonosphere,
+                          job->config.preferGpsL1c, corrections, solution);
+    if (solution->available && broadcastAssisted) {
+        solution->startupAssistance = 1u;
+    }
+    NgAssistanceValidateCodes(&job->codeHistory, job->slots, job->sampleRate, solution);
+    if (assisted && job->config.startMode != NG_START_WARM && !solution->available) {
+        NgAssistanceResolveCodes(assistance, &job->codeHistory, job->aided, &job->config,
+                                 job->sampleRate, job->now, corrections, solution);
+    }
+    solution->egnosPrn = job->egnosPrn;
+    solution->egnosFrames = corrections ? corrections->frameCount : 0;
+}
+
+/** Keep NeQuick integration, QR and temporal estimation off the tracking barrier. */
+static void PvtWorker(void *context)
+{
+    TNgPvtJob *job = context;
+    NgMutexLock(&job->mutex);
+    for (;;) {
+        while (!job->ready && !job->stop) {
+            NgConditionWait(&job->wake, &job->mutex, UINT_MAX);
+        }
+        if (job->stop) {
+            NgMutexUnlock(&job->mutex);
+            return;
+        }
+        job->ready = 0;
+        NgMutexUnlock(&job->mutex);
+        ComputePoolPvt(job);
+        NgMutexLock(&job->mutex);
+        job->done = 1;
+        NgConditionSignal(&job->wake);
+    }
+}
+
+/** Allocate the handoff once before processing any RF samples. */
+static int StartPvt(TNgPvtJob *job)
+{
+    if (NgMutexInit(&job->mutex) != 0) {
+        return 0;
+    }
+    if (NgConditionInit(&job->wake) != 0) {
+        NgMutexDestroy(&job->mutex);
+        return 0;
+    }
+    if (NgThreadStart(&job->thread, PvtWorker, job) != 0) {
+        NgConditionDestroy(&job->wake);
+        NgMutexDestroy(&job->mutex);
+        return 0;
+    }
+    job->started = 1;
+    return 1;
 }
 
 /** Schedule visible satellites and publish their uncertainty-aware first-pass bounds. */
@@ -433,6 +519,95 @@ static void ApplyAcquisitionAssistance(TNgChannelPool *pool, double hostUnix)
     }
 }
 
+/** Publish a complete result on the owner thread. A discontinuity cancels
+ * publication and invalidates worker history before the next submission. */
+static void CollectPvt(TNgChannelPool *pool, int drain)
+{
+    TNgPvtJob *job = &pool->navigation;
+    if (!pool->inFlight) {
+        return;
+    }
+    if (drain) {
+        NgMutexLock(&job->mutex);
+        while (!job->done) {
+            NgConditionWait(&job->wake, &job->mutex, UINT_MAX);
+        }
+    } else if (!NgMutexTryLock(&job->mutex)) {
+        return;
+    }
+    const int done = job->done;
+    NgMutexUnlock(&job->mutex);
+    if (!done) {
+        return;
+    }
+    pool->inFlight = 0;
+    if (job->generation != pool->generation) {
+        return;
+    }
+    pool->pvt = job->solution;
+    if (NgPvtCodeQualified(&pool->pvt) && pool->assistance.path[0]) {
+        const int hadLivePosition = pool->assistance.livePosition;
+        NgAssistanceUpdate(&pool->assistance, NULL, &pool->pvt, job->now);
+        if (!drain && !hadLivePosition && pool->config.startMode != NG_START_COLD) {
+            ApplyAcquisitionAssistance(pool, NgAssistanceHostTime());
+        }
+    }
+}
+
+/** Submit at most one snapshot per second of signal. Never queue work behind
+ * a stalled solver. The provider only writes its private feed until our next poll. */
+static void SchedulePvt(TNgChannelPool *pool)
+{
+    CollectPvt(pool, 0);
+    if (!pool->haveWindow || pool->inFlight ||
+        (pool->lastPvtSample && pool->expected >= pool->lastPvtSample &&
+         (double)(pool->expected - pool->lastPvtSample) < pool->sampleRate)) {
+        return;
+    }
+    TNgPvtJob *job = &pool->navigation;
+    if (!NgMutexTryLock(&job->mutex)) {
+        return;
+    }
+    if (job->generation != pool->generation) {
+        memset(&job->estimator, 0, sizeof(job->estimator));
+        memset(&job->codeHistory, 0, sizeof(job->codeHistory));
+    }
+    const double hostUnix = pool->assistance.path[0] ? NgAssistanceHostTime() : 0;
+    if (pool->assistance.path[0] && pool->config.startMode != NG_START_COLD &&
+        NgAssistancePollFeed(&pool->assistance)) {
+        ApplyAcquisitionAssistance(pool, hostUnix);
+    }
+    job->now = NgAssistanceNow(&pool->assistance, hostUnix);
+    NgAssistanceUpdate(&pool->assistance, pool->slots, NULL, job->now);
+    job->assistance = &pool->assistance;
+    job->config = pool->config;
+    job->epoch = pool->epoch;
+    job->generation = pool->generation;
+    job->expected = pool->expected;
+    job->sampleRate = pool->sampleRate;
+    memcpy(job->slots, pool->slots, sizeof(job->slots));
+    job->egnosPrn = NgEgnosPrn(pool->egnos);
+    const TNgSbasCorrections *corrections = NgEgnosCorrections(pool->egnos);
+    job->haveSbas = corrections != NULL;
+    if (corrections) {
+        job->sbas = *corrections;
+    }
+    pool->inFlight = 1;
+    pool->lastPvtSample = pool->expected;
+    job->ready = 1;
+    job->done = 0;
+    NgConditionSignal(&job->wake);
+    NgMutexUnlock(&job->mutex);
+}
+
+/** Wait only after the last receiver window, before the final status copy. */
+void NgTrackingBankFinishPvt(TNgTrackingBank *bank)
+{
+    if (bank) {
+        CollectPvt(bank->pool, 1);
+    }
+}
+
 /** Every signal observes one common frame, followed by its own bounded capture copy. */
 static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
                    const TNgIqView *window, TNgChannelState *next, TNgError *error)
@@ -442,42 +617,7 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
     if (Accumulate(bank->pool, window, error) != NG_OK) {
         return NG_ERROR;
     }
-    if (bank->pool->haveWindow &&
-        (bank->pool->pvt.epoch != bank->pool->epoch || !bank->pool->lastPvtSample ||
-         bank->pool->expected < bank->pool->lastPvtSample ||
-         (double)(bank->pool->expected - bank->pool->lastPvtSample) >= bank->pool->sampleRate)) {
-        TNgChannelPool *pool = bank->pool;
-        const int useAssistance =
-            pool->assistance.path[0] && pool->config.startMode != NG_START_COLD;
-        const int assistanceChanged = useAssistance && NgAssistancePollFeed(&pool->assistance);
-        const double hostUnix = useAssistance ? NgAssistanceHostTime() : (double)time(NULL);
-        const double now = NgAssistanceNow(&pool->assistance, hostUnix);
-        if (assistanceChanged) {
-            ApplyAcquisitionAssistance(pool, hostUnix);
-        }
-        NgAssistanceUpdate(&pool->assistance, pool->slots, NULL, now);
-        int broadcastAssisted = 0;
-        const int useOrbitAssistance = useAssistance && !pool->config.assistanceRadioOrbitOnly;
-        if (useOrbitAssistance) {
-            memcpy(pool->aided, pool->slots, sizeof(pool->aided));
-            broadcastAssisted =
-                NgAssistanceApplyBroadcast(&pool->assistance, pool->aided, pool->epoch, now);
-            NgAssistanceApplyIono(&pool->assistance, pool->aided, now);
-        }
-        ComputePoolPvt(pool, useOrbitAssistance ? pool->aided : pool->slots, &pool->pvt);
-        if (pool->pvt.available && broadcastAssisted) {
-            pool->pvt.startupAssistance = 1u;
-        }
-        const int hadLivePosition = pool->assistance.livePosition;
-        NgAssistanceUpdate(&pool->assistance, NULL, &pool->pvt, now);
-        if (useAssistance && !hadLivePosition && pool->assistance.livePosition) {
-            ApplyAcquisitionAssistance(pool, hostUnix);
-        }
-        bank->pool->pvt.egnosPrn = NgEgnosPrn(bank->pool->egnos);
-        const TNgSbasCorrections *corrections = NgEgnosCorrections(bank->pool->egnos);
-        bank->pool->pvt.egnosFrames = corrections ? corrections->frameCount : 0;
-        bank->pool->lastPvtSample = bank->pool->expected;
-    }
+    SchedulePvt(bank->pool);
     return capture->ops->process(capture->context, id, state, window, next, error);
 }
 
@@ -485,7 +625,7 @@ static int Process(void *context, const TNgChannelId *id, TNgChannelState state,
 static const TNgChannelOps bankOps = {
     Process, (1u << NG_FORMAT_CI8) | (1u << NG_FORMAT_CI16) | (1u << NG_FORMAT_SC16_Q11), NULL, 0};
 
-/** Warm and Assisted share local navigation and the same provider manager. */
+/** Hot reads only local RF cache. Warm and Assisted also start the provider manager. */
 void NgTrackingBankAssistance(TNgTrackingBank *bank, const char *profileDirectory)
 {
     if (!bank || !bank->ownsPool || !profileDirectory || !*profileDirectory) {
@@ -493,7 +633,11 @@ void NgTrackingBankAssistance(TNgTrackingBank *bank, const char *profileDirector
     }
     TNgChannelPool *pool = bank->pool;
     const int usePrevious = pool->config.startMode != NG_START_COLD;
-    NgAssistanceOpen(&pool->assistance, profileDirectory, usePrevious);
+    if (pool->config.startMode == NG_START_HOT_LOCAL) {
+        NgAssistanceOpenLocal(&pool->assistance, profileDirectory);
+    } else {
+        NgAssistanceOpen(&pool->assistance, profileDirectory, usePrevious);
+    }
     if (usePrevious) {
         NgAssistanceSetPosition(&pool->assistance, &pool->config);
         NgAssistanceStartFeed(&pool->assistance, profileDirectory, pool->config.startMode);
@@ -506,6 +650,17 @@ static void DestroyPool(TNgChannelPool *pool)
 {
     if (!pool) {
         return;
+    }
+    TNgPvtJob *job = &pool->navigation;
+    if (job->started) {
+        CollectPvt(pool, 1);
+        NgMutexLock(&job->mutex);
+        job->stop = 1;
+        NgConditionSignal(&job->wake);
+        NgMutexUnlock(&job->mutex);
+        NgThreadJoin(job->thread);
+        NgConditionDestroy(&job->wake);
+        NgMutexDestroy(&job->mutex);
     }
     NgAssistanceStopFeed(&pool->assistance);
     if (pool->config.startMode == NG_START_COLD) {
@@ -580,6 +735,10 @@ int NgTrackingBankCreate(const TNgTrackingConfig *config, const TNgStreamInfo *s
     }
     for (k = 0; k < config->channelCount; ++k) {
         pool->order[k] = k;
+    }
+    if (!StartPvt(&pool->navigation)) {
+        NgTrackingBankDestroy(bank);
+        return NgFail(error, "Could not start the navigation worker");
     }
     NgChannelDispatchSetOrder(pool->dispatch, pool->order);
     Refresh(pool);

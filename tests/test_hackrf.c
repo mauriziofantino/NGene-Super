@@ -464,6 +464,7 @@ int main(void)
     CHECK(f.ops->stop(f.context, &e) == NG_OK);
     f.ops->stats(f.context, &stats);
     CHECK(stats.receivedSamples == 13 && stats.droppedSamples == 2);
+    CHECK(stats.firstTransferSamples == 10 && stats.firstTransferSeconds >= 0);
     f.ops->destroy(f.context);
     CHECK(initialized == 0);
     c.overflowPolicy = NG_OVERFLOW_STOP;

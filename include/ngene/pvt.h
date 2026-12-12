@@ -11,28 +11,36 @@ typedef struct {
     TNgGpsSignal gpsSignal; /**< GPS observation selected for this PRN. */
     double azimuth;         /**< Azimuth clockwise from north in radians. */
     double elevation;       /**< Elevation above the local horizon in radians. */
+    double codeResidual;    /**< Post-fit code residual in metres before temporal filtering. */
+    double ionosphere;      /**< Slant code delay subtracted in the final iteration [m]. */
+    double
+        troposphere; /**< Slant neutral atmosphere delay subtracted in the final iteration [m]. */
 } TNgPvtSatelliteView;
 
 /** Copied solution; availability is an estimation result, not an integrity guarantee. */
 typedef struct {
-    TNgPvtMethod method;               /**< Selected position estimator. */
-    int available;                     /**< Position/clock iteration converged with full rank. */
-    unsigned startupAssistance;        /**< 1 when cached broadcast data assists the fix. */
-    int velocityAvailable;             /**< Doppler velocity/drift solve has full rank. */
-    unsigned satellites;               /**< Total admitted observations. */
-    unsigned gps;                      /**< Admitted GPS observations. */
-    unsigned galileo;                  /**< Admitted Galileo observations. */
-    uint64_t epoch;                    /**< Receiver continuity generation. */
-    uint64_t sample;                   /**< Receiver observation index within the stream. */
-    double towSeconds;                 /**< Nominal receiver TOW before constellation bias. */
-    double ecef[3];                    /**< Receiver ECEF position in metres. */
-    double velocity[3];                /**< Receiver ECEF velocity in metres per second. */
-    double latitude;                   /**< WGS84 geodetic latitude in radians. */
-    double longitude;                  /**< WGS84 longitude in radians. */
-    double height;                     /**< WGS84 ellipsoidal height in metres. */
-    double clockGps;                   /**< GPS code clock bias in metres. */
-    double clockGalileo;               /**< Galileo code clock bias in metres. */
-    double clockDrift;                 /**< Common receiver drift in metres per second. */
+    TNgPvtMethod method;        /**< Selected position estimator. */
+    int available;              /**< Position/clock iteration converged with full rank. */
+    int motionInconsistent;     /**< Code displacement disagrees with recent Doppler velocity. */
+    unsigned provisionalCodes;  /**< Used code periods still awaiting full RF TOW validation. */
+    unsigned confirmedCodes;    /**< Earlier provisional code periods confirmed by RF this epoch. */
+    unsigned rejectedCodes;     /**< Previous ambiguous periods contradicted by measured RF time. */
+    unsigned startupAssistance; /**< 1 when cached broadcast data assists the fix. */
+    int velocityAvailable;      /**< Doppler velocity/drift solve has full rank. */
+    unsigned satellites;        /**< Total admitted observations. */
+    unsigned gps;               /**< Admitted GPS observations. */
+    unsigned galileo;           /**< Admitted Galileo observations. */
+    uint64_t epoch;             /**< Receiver continuity generation. */
+    uint64_t sample;            /**< Receiver observation index within the stream. */
+    double towSeconds;          /**< Nominal receiver TOW before constellation bias. */
+    double ecef[3];             /**< Receiver ECEF position in metres. */
+    double velocity[3];         /**< Receiver ECEF velocity in metres per second. */
+    double latitude;            /**< WGS84 geodetic latitude in radians. */
+    double longitude;           /**< WGS84 longitude in radians. */
+    double height;              /**< WGS84 ellipsoidal height in metres. */
+    double clockGps;            /**< GPS code clock bias in metres. */
+    double clockGalileo;        /**< Galileo code clock bias in metres. */
+    double clockDrift;          /**< Common receiver drift in metres per second. */
     unsigned codeDegreesOfFreedom;     /**< Redundant code rows in the accepted position fit. */
     double residualRms;                /**< Post-fit code residual RMS [m]. */
     int dopAvailable;                  /**< Geometry has full rank. */
@@ -49,6 +57,12 @@ typedef struct {
     unsigned beidou;                   /**< Admitted B1C measurements. */
     double clockBeidou;                /**< Independent B1C receiver code bias [m]. */
 } TNgPvtSnapshot;
+
+/** @brief Check code redundancy, geometry and residuals for reuse of a conventional fix.
+ * @param[in] solution Current epoch result, including any ambiguity decisions.
+ * @return One if suitable for aiding. This check is not a protection level.
+ */
+int NgPvtCodeQualified(const TNgPvtSnapshot *solution);
 
 /** Raw common-epoch code and Doppler observables, before broadcast corrections. */
 typedef struct {

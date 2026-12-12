@@ -40,10 +40,16 @@ function(ngene_stage_runtime target)
     string(REPLACE ";" "|" search "${search}")
     string(REPLACE ";" "|" release_crt "${release_crt}")
     string(REPLACE ";" "|" debug_crt "${debug_crt}")
+    # Keep path lists and their pipe delimiters out of Ninja's nested cmd.exe quotes.
+    set(stage "${CMAKE_CURRENT_BINARY_DIR}/stage-${target}-$<CONFIG>.cmake")
+    file(GENERATE OUTPUT "${stage}" CONTENT
+"set(executable [==[$<TARGET_FILE:${target}>]==])
+set(search [==[${search}]==])
+set(tool [==[${NGENE_DUMPBIN}]==])
+set(crt [==[$<IF:$<CONFIG:Debug>,${debug_crt},${release_crt}>]==])
+include([==[${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageRuntime.cmake]==])
+" TARGET ${target})
     add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" "-Dexecutable=$<TARGET_FILE:${target}>"
-            "-Dsearch=${search}" "-Dtool=${NGENE_DUMPBIN}"
-            "-Dcrt=$<IF:$<CONFIG:Debug>,${debug_crt},${release_crt}>"
-            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageRuntime.cmake"
+        COMMAND "${CMAKE_COMMAND}" -P "${stage}"
         VERBATIM COMMENT "Collect native runtime DLL dependencies for ${target}")
 endfunction()

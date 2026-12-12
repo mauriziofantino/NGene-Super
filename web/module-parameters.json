@@ -325,8 +325,36 @@
         {
           "title": "Galileo loop filters",
           "topic": "tracking",
-          "note": "Coefficients are recalculated for the coherent period when the channel is assigned.",
+          "note": "The FLL and navigation use one primary code period. Longer coherent sums start after PLL lock.",
           "fields": [
+            {
+              "key": "tracking.galileo_coherent_ms",
+              "label": "Coherent loop integration (ms)",
+              "type": "select",
+              "default": "4",
+              "options": [
+                {
+                  "value": "4",
+                  "label": "4"
+                },
+                {
+                  "value": "8",
+                  "label": "8"
+                },
+                {
+                  "value": "12",
+                  "label": "12"
+                },
+                {
+                  "value": "16",
+                  "label": "16"
+                },
+                {
+                  "value": "20",
+                  "label": "20"
+                }
+              ]
+            },
             {
               "key": "tracking.galileo_dll_bandwidth_hz",
               "hint": "Loop bandwidth in Hz for code delay. It adjusts the response to input dynamics and noise.",
@@ -386,8 +414,32 @@
         {
           "title": "BeiDou B1C loop filters",
           "topic": "tracking",
-          "note": "BeiDou scales its 10-ms loop coefficients relative to the nominal bandwidth settings.",
+          "note": "The FLL and navigation use one primary code period. Longer coherent sums start after PLL lock.",
           "fields": [
+            {
+              "key": "tracking.beidou_coherent_ms",
+              "label": "Coherent loop integration (ms)",
+              "type": "select",
+              "default": "10",
+              "options": [
+                {
+                  "value": "10",
+                  "label": "10"
+                },
+                {
+                  "value": "20",
+                  "label": "20"
+                },
+                {
+                  "value": "30",
+                  "label": "30"
+                },
+                {
+                  "value": "40",
+                  "label": "40"
+                }
+              ]
+            },
             {
               "key": "tracking.beidou_dll_bandwidth_hz",
               "hint": "Loop bandwidth in Hz for code delay. It adjusts the response to input dynamics and noise.",
@@ -641,12 +693,13 @@
             {
               "key": "navigation.start_mode",
               "label": "Receiver start",
-              "hint": "Cold starts from radio data. Warm and Assisted reuse saved navigation data and can refresh RINEX when online. Assisted can also use NTRIP and SNTP.",
+              "hint": "Cold uses radio data. Warm reuses local data and refreshes RINEX. Hot uses local data only. Hot and Assisted can resolve code periods with a bounded position. Assisted also supports RINEX, NTRIP and SNTP.",
               "type": "select",
               "default": "cold",
               "options": [
                 {"value": "cold", "label": "Cold"},
                 {"value": "warm", "label": "Warm"},
+                {"value": "hot_local", "label": "Hot (local)"},
                 {"value": "assisted", "label": "Assisted (A-GNSS)"}
               ]
             },

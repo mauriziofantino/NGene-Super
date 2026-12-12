@@ -81,6 +81,7 @@ struct TNgTracking {
     double holdoverPromptPower, holdoverEarlyPower, holdoverLatePower; /**< Code peak test. */
     double sideI[2], sideQ[2]; /**< Half-chip BOC qualification coherent sums. */
     double peakPower[3];       /**< 100-ms accumulated left/prompt/right powers. */
+    int b1cSide;               /**< Signed B1C phase correction supported by the first 100 ms. */
     unsigned peakMs;           /**< Signal-time age of the qualification sums. */
     unsigned system;           /**< Constellation. */
     unsigned period;           /**< Code length in chips. */
@@ -157,6 +158,8 @@ void NgTrackingDefaults(TNgTrackingConfig *config)
     config->fllTransitionHz = 1.0;
     config->channelCount = 16;
     config->gpsCoherentMs = 1;
+    config->galileoCoherentMs = 4;
+    config->beidouCoherentMs = 10;
     config->gpsTransitionChecks = 5;
     config->galileoSpacingChips = 0.2;
     config->gpsChannels = 0;
@@ -185,6 +188,9 @@ int NgTrackingValidate(const TNgTrackingConfig *config, TNgError *error)
         config->beidouSpacingChips >= 1.0 / 3.0 || config->galileoChannels > 32 ||
         config->beidouChannels > NG_SATELLITE_MAX_PRN ||
         config->autoPriority > NG_CONSTELLATION_COUNT || !config->gpsCoherentMs ||
+        !config->galileoCoherentMs || config->galileoCoherentMs > 20 ||
+        config->galileoCoherentMs % 4 || !config->beidouCoherentMs ||
+        config->beidouCoherentMs > 40 || config->beidouCoherentMs % 10 ||
         20u % config->gpsCoherentMs != 0 || config->gpsTransitionChecks < 1 ||
         config->gpsTransitionChecks > 100 || config->fllDecisionUpdates < 1 ||
         config->fllDecisionUpdates > 1000 || config->fllDecisionIntervalMs < 4 ||
@@ -290,6 +296,7 @@ int NgTrackingSeed(TNgTracking *tracking, const TNgAcquisitionResult *result, TN
     memset(&tracking->bcnv1, 0, sizeof(tracking->bcnv1));
     memset(&tracking->bdt, 0, sizeof(tracking->bdt));
     tracking->bdtPeriods = tracking->beidouStable = 0;
+    tracking->b1cSide = 0;
     tracking->beidouDataI = 0;
     tracking->bcnv1Frames = 0;
     tracking->transmitTimeValid = 0;
@@ -439,6 +446,40 @@ static void QualifyGalileoPeak(TNgTracking *tracking, double promptInPhase, doub
     tracking->peakMs = 0;
 }
 
+/**
+ * @brief Disambiguate BOC(1,1) at handover, before the first navigation frame.
+ * @details A stable side lock can pass the carrier test. Compare independent
+ * 100 ms sums of coherent pilot powers at the prompt and +/- 2/3 chip, where
+ * the alternate DLL equilibrium was observed. Require the same probe to beat
+ * both alternatives by 3 dB twice. Slew the replica over one primary period
+ * so no sample, symbol boundary or code period is skipped. The normal DLL
+ * resumes at the following integration. Never steer from a position residual.
+ */
+static void CheckB1cHandover(TNgTracking *tracking, double promptI, double promptQ)
+{
+    const unsigned periods = (unsigned)tracking->snapshot.integrations;
+    for (unsigned side = 0; side < 2; ++side) {
+        tracking->peakPower[2 * side] += tracking->sideI[side] * tracking->sideI[side] +
+                                         tracking->sideQ[side] * tracking->sideQ[side];
+        tracking->sideI[side] = tracking->sideQ[side] = 0;
+    }
+    tracking->peakPower[1] += promptI * promptI + promptQ * promptQ;
+    if (periods % 10 != 0) {
+        return;
+    }
+    const double plus = tracking->peakPower[0];
+    const double prompt = tracking->peakPower[1];
+    const double minus = tracking->peakPower[2];
+    const int side = plus > 2 * fmax(prompt, minus) ? 1 : minus > 2 * fmax(prompt, plus) ? -1 : 0;
+    memset(tracking->peakPower, 0, sizeof(tracking->peakPower));
+    tracking->snapshot.mainPeakVerified = prompt > fmax(plus, minus);
+    if (periods == 10) {
+        tracking->b1cSide = side;
+    } else if (periods == 20 && side && side == tracking->b1cSide) {
+        tracking->snapshot.codeRateHz += (double)side * (2.0 / 3.0) / 0.010;
+    }
+}
+
 /** Convert a complete B1C data prompt to a symbol and update BDT observations. */
 static void BeidouPrompt(TNgTracking *tracking, double prompt)
 {
@@ -462,7 +503,7 @@ static void BeidouPrompt(TNgTracking *tracking, double prompt)
     if (tracking->bdt.prn) {
         double chips = (double)tracking->bdtPeriods * NG_BEIDOU_B1C_LENGTH + tracking->codePhase;
         NgBcnv1Navigation(&tracking->bdt, tracking->seed.epoch, tracking->expected, chips,
-                          NG_BEIDOU_B1C_DATA, &tracking->snapshot.navigation);
+                          NG_BEIDOU_B1C_PILOT, &tracking->snapshot.navigation);
     }
     tracking->snapshot.navigation.validSubframes = tracking->bcnv1Frames;
 }
@@ -474,7 +515,7 @@ static void BeidouLoops(TNgTracking *tracking, double promptInPhase, double prom
                         double *reportedError)
 {
     const double tau = 6.2831853071795864769;
-    const double duration = 0.01;
+    const double duration = tracking->snapshot.loopCoherentMs / 1000.0;
     const double phase =
         0.5 *
         atan2(2 * promptInPhase * promptQuadrature,
@@ -936,6 +977,47 @@ static int RecoverGpsCarrierStep(TNgTracking *tracking, double promptI, double p
     return 1;
 }
 
+/** Accumulate primary prompts after PLL lock. Use the Costas polarity decision
+ * on each primary to wipe the data or secondary-code sign before summing I/Q.
+ * Navigation, lock supervision and the handover tests retain the raw prompts. */
+static int MultiPeriodLoop(TNgTracking *tracking, unsigned promptTap, unsigned interval,
+                           double *promptI, double *promptQ, double *early, double *late)
+{
+    const unsigned primary = tracking->period / 1023u;
+    if (!tracking->snapshot.pll || interval == primary ||
+        (tracking->system == NG_CONSTELLATION_BEIDOU && tracking->snapshot.integrations < 30)) {
+        tracking->coherentPrompts = 0;
+        if (tracking->snapshot.loopCoherentMs != primary) {
+            CalculateLoopCoefficients(tracking, primary);
+        }
+        return 1;
+    }
+    const double sign = *promptI < 0 ? -1 : 1;
+    if (!tracking->coherentPrompts) {
+        memset(tracking->coherentI, 0, sizeof(tracking->coherentI));
+        memset(tracking->coherentQ, 0, sizeof(tracking->coherentQ));
+    }
+    for (unsigned tap = 0; tap < 3; ++tap) {
+        tracking->coherentI[tap] += sign * tracking->sumI[promptTap + tap - 1];
+        tracking->coherentQ[tap] += sign * tracking->sumQ[promptTap + tap - 1];
+    }
+    if (++tracking->coherentPrompts < interval / primary) {
+        return 0;
+    }
+    tracking->coherentPrompts = 0;
+    if (tracking->snapshot.loopCoherentMs != interval) {
+        CalculateLoopCoefficients(tracking, interval);
+    }
+    const int beidou = tracking->system == NG_CONSTELLATION_BEIDOU;
+    *promptI = beidou ? tracking->coherentQ[1] : tracking->coherentI[1];
+    *promptQ = beidou ? -tracking->coherentI[1] : tracking->coherentQ[1];
+    *early = tracking->coherentI[0] * tracking->coherentI[0] +
+             tracking->coherentQ[0] * tracking->coherentQ[0];
+    *late = tracking->coherentI[2] * tracking->coherentI[2] +
+            tracking->coherentQ[2] * tracking->coherentQ[2];
+    return 1;
+}
+
 /** Update tracking loops and supervision after a coherent integration. */
 static void Complete(TNgTracking *tracking)
 {
@@ -964,12 +1046,24 @@ static void Complete(TNgTracking *tracking)
                            (earlyPower + latePower)
                      : 0;
     double loopI = promptInPhase, loopQ = promptQuadrature;
+    const int galileo = tracking->system == NG_CONSTELLATION_GALILEO;
+    double loopEarly = earlyPower, loopLate = latePower;
+    const int updateLoop =
+        (!beidou && !galileo) || MultiPeriodLoop(tracking, promptTap,
+                                                 beidou ? tracking->config.beidouCoherentMs
+                                                        : tracking->config.galileoCoherentMs,
+                                                 &loopI, &loopQ, &loopEarly, &loopLate);
+    if ((beidou || galileo) && updateLoop &&
+        tracking->snapshot.loopCoherentMs > tracking->period / 1023u && loopEarly + loopLate > 0) {
+        dll = (loopEarly - loopLate) / (6 * (loopEarly + loopLate));
+    }
     if (beidou) {
-        BeidouLoops(tracking, promptInPhase, promptQuadrature, dll * 6, earlyPower, latePower,
-                    &error);
+        if (updateLoop) {
+            BeidouLoops(tracking, loopI, loopQ, dll * 6, loopEarly, loopLate, &error);
+        }
     } else if (l1c) {
         error = L1cLoops(tracking, promptInPhase, promptQuadrature, earlyPower, latePower);
-    } else if (GpsLoopPrompt(tracking, promptTap, &loopI, &loopQ, &dll)) {
+    } else if (updateLoop && GpsLoopPrompt(tracking, promptTap, &loopI, &loopQ, &dll)) {
         if (tracking->snapshot.pll) {
             if (loopI != 0) {
                 error = -atan(loopQ / loopI) / 6.2831853071795864769;
@@ -1017,6 +1111,10 @@ static void Complete(TNgTracking *tracking)
     tracking->cn0PromptI = tracking->cn0PromptQ = 0;
     if (tracking->system == 2) {
         QualifyGalileoPeak(tracking, promptInPhase, promptQuadrature);
+    } else if (beidou) {
+        if (tracking->snapshot.integrations <= 30) {
+            CheckB1cHandover(tracking, promptInPhase, promptQuadrature);
+        }
     } else if (!l1c) {
         tracking->snapshot.mainPeakVerified = 1;
     }
@@ -1257,13 +1355,16 @@ int NgTrackingProcess(TNgTracking *tracking, const TNgIqView *window, TNgError *
                                     &quadrature);
             tracking->beidouDataI += inPhase;
         }
-        if (tracking->system == 2) {
+        const int checkB1c =
+            tracking->system == NG_CONSTELLATION_BEIDOU && tracking->snapshot.integrations < 30;
+        if (tracking->system == NG_CONSTELLATION_GALILEO || checkB1c) {
+            const double probe = checkB1c ? 2.0 / 3.0 : 0.5;
             for (unsigned side = 0; side < 2; ++side) {
                 double inPhase, quadrature;
                 NgTrackingCorrelateRuns(
                     tracking->prefix, count, tracking->codePhase, tracking->snapshot.codeRateHz,
                     tracking->stream.sampleRateHz, tracking->chips, tracking->period,
-                    side == 0 ? -0.5 : 0.5, 1, &inPhase, &quadrature);
+                    side == 0 ? -probe : probe, 1, &inPhase, &quadrature);
                 tracking->sideI[side] += inPhase;
                 tracking->sideQ[side] += quadrature;
             }

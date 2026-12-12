@@ -36,6 +36,10 @@ typedef struct {
     TNgDiagnosticState deviceContinuityState;
     /** Hardware-only loss cannot be inferred from zero software loss. */
     TNgDiagnosticState hardwareLossState;
+    /** First nonempty transport transfer size, in pairs. Zero when not measured. */
+    uint64_t firstTransferSamples;
+    /** Host RX start to first callback in seconds, including transfer fill time. */
+    double firstTransferSeconds;
 } TNgFrontendStats;
 
 /** @brief Verified device gain allocation; unknown/no-op devices cannot calibrate. */

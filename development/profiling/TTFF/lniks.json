@@ -1,0 +1,9 @@
+{
+  "position": {
+    "latitude_deg": 45.0653871667,
+    "longitude_deg": 7.6593234722,
+    "height_m": 311.9349
+  },
+  "survey_ecef_m": [4472408.2645, 601460.4508, 4492704.5849],
+  "source": "LNIKS antenna WGS84 coordinates supplied by the user"
+}

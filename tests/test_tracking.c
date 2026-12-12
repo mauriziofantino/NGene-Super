@@ -1,6 +1,7 @@
 /** @file test_tracking.c @brief Deterministic coherent epoch, arithmetic and gap contracts. */
 #include "ngene/tracking.h"
 #include "ngene/dsp/gps_ca.h"
+#include "ngene/dsp/beidou_b1c.h"
 #include "ngene/dsp/tracking_replica.h"
 #include "ngene/dsp/search.h"
 #include <string.h>
@@ -108,7 +109,11 @@ static void Convergence(unsigned system, int inverted, int offsetSign, double co
     unsigned period = system == 1 ? 1023u : 4092u;
     double codeRate = 1023000.0 * (1.0 + 350.0 / 1575420000.0) + codeDrift;
     NgTrackingDefaults(&config);
-    config.gpsCoherentMs = coherentMs;
+    if (system == NG_CONSTELLATION_GPS) {
+        config.gpsCoherentMs = coherentMs;
+    } else {
+        config.galileoCoherentMs = coherentMs > 4 ? coherentMs : 4;
+    }
     stream.sampleRateHz = 2048000;
     stream.digitalIfHz = -210000;
     stream.spectrumInverted = inverted;
@@ -154,6 +159,8 @@ static void Convergence(unsigned system, int inverted, int offsetSign, double co
     CHECK(snapshot.active && snapshot.pll);
     if (system == NG_CONSTELLATION_GPS) {
         CHECK(snapshot.loopCoherentMs == coherentMs);
+    } else {
+        CHECK(snapshot.loopCoherentMs == config.galileoCoherentMs);
     }
     CHECK(fabs(snapshot.dopplerHz - 350) < 0.5);
     CHECK(fabs(snapshot.dllError) < 0.05);
@@ -563,9 +570,57 @@ static void HoldoverContract(int restore, int discontinuity, int carrierStep, in
     NgTrackingDestroy(tracking);
 }
 
-/** Compare arbitrary window splits and independent sign-XOR selection. */
+/** Recover the same measured pilot phase from both side equilibria and the main peak. */
+static void B1cHandover(double seedError, unsigned coherentMs)
+{
+    TNgTrackingConfig profile;
+    TNgStreamInfo stream = {0};
+    TNgTracking *tracker;
+    TNgTrackingSnapshot state;
+    TNgAcquisitionResult seed = {0};
+    TNgError error = {{0}};
+    int8_t chips[NG_BEIDOU_B1C_LENGTH];
+    TNgIq8 samples[2400];
+    TNgIqView window = {0};
+    NgTrackingDefaults(&profile);
+    profile.beidouCoherentMs = coherentMs;
+    stream.sampleRateHz = 2400000;
+    seed.prn = 32;
+    seed.confirmed = 1;
+    seed.codePhaseChips = 3212.5 + seedError;
+    CHECK(NgBeidouB1cGenerate(32, NG_BEIDOU_B1C_PILOT, chips, &error) == NG_OK);
+    CHECK(NgTrackingCreate(&profile, &stream, NG_CONSTELLATION_BEIDOU, &tracker, &error) == NG_OK);
+    CHECK(NgTrackingSeed(tracker, &seed, &error) == NG_OK);
+    window.samples = samples;
+    window.meta.count = 2400;
+    for (unsigned block = 0; block < 500; ++block) {
+        window.meta.firstSample = block * 2400;
+        for (unsigned index = 0; index < 2400; ++index) {
+            const double phase =
+                fmod(3212.5 + (block * 2400 + index) * 1023000.0 / 2400000.0, NG_BEIDOU_B1C_LENGTH);
+            const int boc = phase - floor(phase) < 0.5 ? 1 : -1;
+            samples[index].i = 0;
+            samples[index].q = (int8_t)(50 * boc * chips[(unsigned)phase]);
+        }
+        CHECK(NgTrackingProcess(tracker, &window, &error) == NG_OK);
+    }
+    NgTrackingRead(tracker, &state);
+    CHECK(state.active && state.pll && state.mainPeakVerified);
+    CHECK(state.loopCoherentMs == coherentMs);
+    CHECK(fabs(remainder(state.codePhaseChips - 3212.5 -
+                             (double)state.endSample * 1023000.0 / 2400000.0,
+                         NG_BEIDOU_B1C_LENGTH)) < 0.08);
+    NgTrackingDestroy(tracker);
+}
+
+/** Run tracker regression fixtures. */
 int main(void)
 {
+    B1cHandover(0, 10);
+    B1cHandover(-2.0 / 3.0, 10);
+    B1cHandover(2.0 / 3.0, 10);
+    B1cHandover(0, 20);
+    Convergence(2, 0, 1, 0.05, 2, 0, 8);
     TNgTrackingSnapshot a = Run(0, 0, 20480, 1), b = Run(0, 1, 37, 1), c = Run(1, 1, 103, 1),
                         d = Run(1, 0, 211, 1);
     TNgTrackingConfig config;

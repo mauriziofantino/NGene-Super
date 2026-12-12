@@ -36,8 +36,50 @@ typedef struct {
     int dirty;                 /**< A live observation changed the persisted state. */
 } TNgAssistance;
 
+/** Per-slot integer history for independent validation on arrival of measured TOW. */
+typedef struct {
+    uint64_t start;   /**< First sample for this assignment. */
+    uint64_t periods; /**< Number of integrated primaries at the provisional epoch. */
+    double boundary;  /**< GPST of the primary boundary, excluding fractional phase. */
+    unsigned prn;     /**< One-based identity, zero when no decision is pending. */
+    unsigned system;  /**< Constellation of the candidate. */
+} TNgCodeDecision;
+
+/** Bounded, receiver-owned state. Never persisted or shared with the navigation decoder. */
+typedef struct {
+    TNgCodeDecision pending[64]; /**< Decisions waiting for measured time. */
+    TNgPvtSnapshot trusted;      /**< Latest redundant, conventional code and Doppler epoch. */
+    int blocked; /**< Contradiction inhibits further assistance until conventional recovery. */
+} TNgCodeHistory;
+
+/** @brief Check earlier integer decisions against independent decoded time.
+ * @param history Receiver-local state cleared on gaps.
+ * @param channels Original tracking snapshots, never assisted.
+ * @param sampleRate Rate of contiguous complex samples in Hz.
+ * @param solution Current conventional solution, receives validation counts.
+ */
+void NgAssistanceValidateCodes(TNgCodeHistory *history, const TNgTrackingSnapshot channels[64],
+                               double sampleRate, TNgPvtSnapshot *solution);
+
+/** @brief Attempt a provisional GPS C/A and Galileo E1 fix using measured code phase.
+ * @param assistance Current profile-local broadcast data and position prior.
+ * @param history Receiver-local validation and measured clock state.
+ * @param channels Private copy with the conventional broadcast selection, modified in place.
+ * @param config Receiver settings, including the selected epoch solver.
+ * @param sampleRate Native samples per second.
+ * @param now Current UTC used only for cache freshness.
+ * @param corrections Borrowed optional augmentation state.
+ * @param solution Conventional result, replaced only on successful validation.
+ */
+void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *history,
+                              TNgTrackingSnapshot channels[64], const TNgTrackingConfig *config,
+                              double sampleRate, double now, const TNgSbasCorrections *corrections,
+                              TNgPvtSnapshot *solution);
+
 /** Load the local cache and a separately imported navigation file from one profile. */
 void NgAssistanceOpen(TNgAssistance *assistance, const char *directory, int usePrevious);
+/** Load only the profile-local navigation cache, without provider imports. */
+void NgAssistanceOpenLocal(TNgAssistance *assistance, const char *directory);
 /** Merge persisted RF data at cold shutdown, preserving any fresher generations. */
 void NgAssistanceKeepDiskCache(TNgAssistance *assistance);
 /** @brief Start the profile provider worker before live processing begins.

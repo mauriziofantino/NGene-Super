@@ -4,12 +4,81 @@
 | --- | --- |
 | Cold | Parte via radio senza caricare la cache e senza connessioni ai provider. |
 | Warm | Riusa l'ultima posizione e i dati broadcast validi nel profilo. Quando la rete è disponibile, aggiorna RINEX in background. Senza dati utili, procede via radio. |
+| Hot (local) | Legge la cache di navigazione del profilo senza caricare l'import dei provider o contattare la rete. Può usare la prima HOW con una posizione approssimata e un raggio di incertezza. |
 | Assisted (A-GNSS) | Usa la stessa cache e gli stessi download RINEX di Warm. Attiva anche i provider NTRIP e SNTP abilitati. Se un provider non risponde, usa i dati validi disponibili e continua la ricezione via radio. |
 
 In **Navigation & PVT**, impostare **Receiver start** e salvare il profilo.
 I profili precedenti con `start_mode=hot` vengono migrati ad `assisted`.
 La modalità è disponibile anche da CLI nella sezione `[navigation]`.
 Il replay usa solo i dati della registrazione e non avvia il gestore.
+
+## Primo fix con una HOW
+
+Il valore INI della nuova opzione Hot è `start_mode=hot_local`. La vecchia
+chiave `hot` mantiene la migrazione ad Assisted. Per provare il percorso
+rapido selezionare Hot (local) o Assisted e LMS o LMS pesato. Specificare
+`assistance_latitude_deg`, `assistance_longitude_deg`, `assistance_height_m`
+e `assistance_position_radius_m` nella sezione `[navigation]`. Il raggio
+deve includere l'errore tridimensionale della posizione e l'eventuale movimento.
+Un raggio nullo disabilita l'avvio anticipato basato su posizione manuale.
+La sola posizione salvata senza raggio resta utile per la ricerca dei PRN.
+
+La soluzione convenzionale ha precedenza. Se manca, il ricevitore tenta
+un fix provvisorio con codice GPS L1 C/A e Galileo E1 e con effemeridi valide.
+La prima coppia TLM/HOW con parità e identificativo coerenti fornisce
+il tempo al termine della seconda parola, 4,8 s prima del TOW annunciato.
+Il decoder continua a richiedere dieci parole per dichiarare valido il TOW.
+Una parità errata revoca la HOW provvisoria. Il riferimento nominale del solver
+resta il tempo di trasmissione più recente più 70 ms.
+
+Per ogni canale il modello di range con clock satellite e rotazione terrestre
+seleziona solo il numero intero di periodi. La fase e il rate restano quelli
+misurati, riferiti allo stesso campione. Lo scarto rispetto al periodo scelto
+deve rientrare nel margine di due raggi più 1 km e, sommato al margine, restare
+sotto mezzo periodo. Il candidato richiede ridondanza, velocità risolta, GDOP
+al massimo 10, RMS dei residui al massimo 15 m e posizione entro il raggio.
+Sono criteri ingegneristici per l'avvio provvisorio. La qualifica statistica
+dell'integrità rimane aperta.
+
+Il fix provvisorio non aggiorna la posizione in cache o la storia dei filtri.
+Il controllo successivo confronta i periodi integrati con il TOW ricevuto
+sulla stessa assegnazione. Un disaccordo blocca il percorso rapido fino a una
+soluzione convenzionale ridondante con Doppler e DOP disponibili. La perdita
+del tracking annulla le verifiche pendenti del canale senza contare una
+conferma. Un gap cancella l'intera storia degli interi.
+L'API espone `provisional_codes`, `confirmed_codes` e `rejected_codes` per epoca.
+Il residuo di codice per satellite `code_residual_m` precede i filtri temporali.
+`ionosphere_m` e `troposphere_m` indicano i metri sottratti a ogni riga
+nell'ultima iterazione. Lo skyplot visualizza questi valori al passaggio
+del puntatore. Il valore zero può indicare modello assente o disabilitato.
+L'età dei coefficienti si verifica separatamente dall'età dell'orbita.
+
+`code_qualified` richiede un fix convenzionale, ridondanza, GDOP positivo
+fino a 10, RMS dei residui fino a 15 m e assenza di contraddizioni.
+Solo questi fix aggiornano la posizione di assistenza. Per riusare il clock
+serve anche Doppler valido. Nei 3,1 s dopo un fix qualificato con velocità,
+uno spostamento ECEF che differisce di oltre 100 m dall'integrale trapezoidale
+della velocità Doppler attiva `motion_inconsistent`. L'API conserva il
+risultato grezzo, la mappa interrompe la traccia e il fix è degradato.
+Il controllo si azzera al gap e non può qualificare da solo il primo fix.
+I limiti sono controlli ingegneristici da verificare su traiettorie dinamiche.
+
+Per un'interruzione breve dopo una soluzione convenzionale ridondante, la
+propagazione di bias e deriva sul contatore di campioni può fornire un nuovo
+riferimento fino a 2,5 s. Il margine di posizione usato è 1 km più 500 m/s
+per il tempo trascorso. Senza un riferimento radio precedente e senza un
+vincolo UTC fisico dei campioni, il percorso senza HOW resta disabilitato.
+
+In Assisted il worker interroga SNTP prima dei trasferimenti di navigazione.
+La preparazione attende fino a 250 ms il primo risultato. Una misura tardiva
+rimane utilizzabile per l'aggiornamento periodico. Il riferimento corregge
+l'UTC interno. La HackRF pubblica la dimensione del primo trasferimento e
+l'intervallo monotono tra richiesta RX e primo callback con
+`first_transfer_samples` e `first_transfer_seconds`. Questo intervallo include
+il riempimento del buffer, il trasporto e lo scheduling. La sola latenza USB
+e l'UTC del primo campione rimangono sconosciuti.
+
+[Prove di avvio, integrità e replay](validation/TTFF_HACKRF_2026-12-12.md).
 
 ## Provider
 
@@ -133,7 +202,7 @@ flowchart LR
    ristretto la ricerca successiva usa la griglia completa. Nessun satellite
    è eliminato dall'ordine di ricerca.
    La richiesta della mappa coarse mantiene la griglia completa per il PRN osservato.
-5. Il solver PVT può riusare i record importati quando ogni canale partecipante
+5. Il percorso convenzionale può riusare i record importati quando ogni canale partecipante
    ha il suo tempo di trasmissione misurato via radio. La stima UTC non risolve
    le ambiguità dei periodi di codice dei campioni I/Q. Si può isolare il
    contributo delle effemeridi o della priorità tramite
@@ -238,7 +307,7 @@ misure RF. È una dipendenza del futuro adattamento dell'offset.
 | --- | --- |
 | M0–M3 | Baseline Windows, cache/gestore, import RINEX 3/4, NTRIP v1/v2 e RTCM 1019/1046. |
 | M4–M5 | UTC host/SNTP, posizione manuale o precedente, priorità e prima finestra Doppler con fallback. PPS con ancoraggio RF e stima adattiva dell'offset RF restano aperti. |
-| M6–M8 | Decodifica ARP/MSM e integrazione PVT con transmit time misurato. Da misurare il beneficio della stazione sul Doppler. Code phase e PVT con ambiguità risolte restano in attesa di un contratto di temporizzazione e validazione RF. |
+| M6–M8 | Decodifica ARP/MSM e integrazione PVT con transmit time misurato. Da misurare il beneficio della stazione sul Doppler. Il percorso provvisorio con una HOW è disponibile con i vincoli riportati sopra. Resta aperto l'avvio da UTC senza ancoraggio RF. |
 | M9–M10 | Configurazione e diagnostica nel profilo web e test automatici; servono benchmark A/B su RF/replay, caster reali con accesso e build native Linux e macOS. |
 | M11 | SUPL, LPP e RRLP restano estensioni. Valutare interoperabilità, identità richieste dai server e licenze prima della loro attivazione. |
 

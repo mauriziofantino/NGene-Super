@@ -44,6 +44,11 @@ controlla i modelli broadcast GPS, Galileo e BeiDou. Il profilo INI salva
 `navigation.broadcast_ionosphere`, attivo anche per i profili precedenti che
 omettono il campo. La pagina PVT mostra i conteggi effettivi per soluzione.
 La correzione troposferica Hopfield continua sul percorso separato.
+Le osservabili B1C operative ricevono il tempo dalla replica pilot.
+SF1 è decodificata sui dati e l'ISC della componente dati non si applica
+alla misura pilot. Per i risultati a campione comune di C32, i ritardi
+atmosferici e le prove a posizione nota vedere la
+[validazione del 12 dicembre](validation/TTFF_HACKRF_2026-12-12.md).
 
 Su Windows x64 Release, il replay RTL-SDR da 75 a 175 s ha elaborato
 240 milioni di coppie in 100,18 s, con zero gap e zero campioni persi.

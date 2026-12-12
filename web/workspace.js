@@ -69,6 +69,7 @@ function trackingMarkup() {
     '<section data-satellite-view hidden><div class="card tracking-panel"><button type="button" data-channel-back>Back to Channel</button><h2 data-satellite-title>Satellite</h2><p data-satellite-stages></p><div class="caf-controls"><label>Channel <select data-tracking-channel aria-label="Tracking channel"></select></label><label>Vertical range (ADC units) <input data-tracking-range type="number" min="0.000001" step="any" aria-label="Correlator vertical range"></label><button type="button" data-tracking-autoscale>Automatic range</button></div><p data-tracking-detail></p><p data-satellite-acquisition></p></div>' +
     '<section class="card tracking-panel"><h2>Acquisition of this satellite</h2><div data-channel-search-space></div></section>' +
     '<div class="workspace-grid"><section class="card tracking-panel"><h2>Measured correlators</h2><p>Magnitude in ADC units per sample, with a range fitted to the channel.</p><svg data-tracking-shape viewBox="0 0 640 260" role="img" aria-label="Measured correlation points"></svg></section><section class="card tracking-panel"><h2>Correlators versus signal time</h2><p>Magnitude over a rolling 20 s window.</p><svg data-tracking-history viewBox="0 0 640 260" role="img" aria-label="Correlation history in signal seconds"></svg></section></div>' +
+    '<div class="workspace-grid"><section class="card tracking-panel"><h2>C/N₀ versus signal time</h2><svg data-tracking-cn0 viewBox="0 0 640 260" role="img" aria-label="Carrier-to-noise density in dB-Hz"></svg></section><section class="card tracking-panel"><h2>Smoothed Doppler versus signal time</h2><svg data-tracking-doppler viewBox="0 0 640 260" role="img" aria-label="Smoothed carrier Doppler in Hz"></svg></section></div>' +
     '<div class="workspace-grid"><section class="card tracking-panel"><h2>Prompt I/Q scatter</h2><p>In-phase and quadrature prompt over the displayed window.</p><svg data-tracking-scatter viewBox="0 0 640 260" role="img" aria-label="Prompt I versus Q"></svg></section><section class="card tracking-panel"><h2>Signed prompt correlator versus time</h2><p>Dominant I/Q component over the displayed window.</p><svg data-tracking-prompt viewBox="0 0 640 260" role="img" aria-label="Signed prompt correlator in signal seconds"></svg></section></div></section>';
 }
 function navigationMarkup() {
@@ -142,7 +143,12 @@ function renderSkyplot(pvt) {
     if(!system)continue;
     const colour=system.colour,label=system.prefix+String(sat.prn).padStart(2,'0');
     const dot=add('circle',{cx:x,cy:y,r:7,fill:colour});
-    const title=document.createElementNS(ns,'title');title.textContent=`${label} (${system.name}): azimuth ${sat.azimuth_deg.toFixed(1)}°, elevation ${sat.elevation_deg.toFixed(1)}°`;dot.append(title);
+    const title=document.createElementNS(ns,'title');title.textContent=`${label} (${system.name}): azimuth ${sat.azimuth_deg.toFixed(1)}°, elevation ${sat.elevation_deg.toFixed(1)}°`;
+    for (const [name, value] of [['Ionosphere', sat.ionosphere_m], ['Troposphere', sat.troposphere_m],
+                                 ['Code residual', sat.code_residual_m]]) {
+      if (Number.isFinite(value)) title.textContent += '\n' + name + ' ' + value.toFixed(2) + ' m';
+    }
+    dot.append(title);
     add('text',{x,y:y-12,fill:colour,'text-anchor':'middle','font-size':12},label);
   }
   host.append(svg);
@@ -407,7 +413,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     const pvtState = document.querySelector('[data-pvt-state]');
     pvtMap.setVisible(selected === 'pvt');
     generatorMap.setVisible(selected === 'generator');
-    pvtMap.update(pvt, receiverRunning ? `${live.run_id}:${live.receiver_generation ?? 0}` : null,
+    pvtMap.update(pvt?.motion_inconsistent ? null : pvt, receiverRunning ? `${live.run_id}:${live.receiver_generation ?? 0}` : null,
       receiverRunning);
     renderSkyplot(pvt);
     pvtState.textContent=pvt?.available?'Broadcast least-squares solution':'No solution available';
@@ -441,8 +447,16 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
       const term = document.createElement('dt');
       const description = document.createElement('dd');
       term.textContent = 'Fix quality';
-      description.textContent = pvt.code_degrees_of_freedom === 0
+      description.textContent = pvt.provisional_codes > 0
+        ? 'Provisional (' + pvt.provisional_codes + ' code measurements awaiting TOW)'
+        : pvt.motion_inconsistent
+        ? 'Degraded (code jump inconsistent with Doppler, omitted from map)'
+        : pvt.code_degrees_of_freedom === 0
         ? 'Degraded (no redundant code measurements)'
+        : pvt.rejected_codes > 0
+        ? 'Degraded (earlier code ambiguity contradicted by TOW)'
+        : pvt.code_qualified === false
+        ? 'Degraded (geometry or code residuals)'
         : 'Code residual check passed (' + pvt.code_degrees_of_freedom + ' degrees of freedom)';
       pvtValues.append(term, description);
     }
@@ -645,7 +659,9 @@ function renderTracking(t,history,status) {
   const shape=document.querySelector('[data-tracking-shape]'),time=document.querySelector('[data-tracking-history]');
   const detail=document.querySelector('[data-tracking-detail]');
   const scatter=document.querySelector('[data-tracking-scatter]'),prompt=document.querySelector('[data-tracking-prompt]');
-  for(const svg of [shape,time,scatter,prompt])svg.replaceChildren();
+  const cn0Chart=document.querySelector('[data-tracking-cn0]');
+  const dopplerChart=document.querySelector('[data-tracking-doppler]');
+  for(const svg of [shape,time,cn0Chart,dopplerChart,scatter,prompt])svg.replaceChildren();
   const system=t?.constellation===2?'galileo':t?.constellation===3?'beidou':'gps';
   const title=document.querySelector('[data-satellite-title]');
   const satellite=document.createElement('span');
@@ -685,7 +701,7 @@ function renderTracking(t,history,status) {
     return;
   }
   const cn0=cn0Value(t);
-  detail.textContent=`${status?.state!=='running'?'Receiver stopped; last observation | ':''}${t.pll?'PLL':'FLL pull-in'} / DLL | Doppler ${t.doppler_hz.toFixed(2)} Hz | code ${t.code_rate_hz.toFixed(3)} chip/s | C/N0 ${cn0===null?'unavailable':`${cn0.toFixed(1)} dB-Hz`} | ${(t.constellation===2||t.constellation===3)?(t.main_peak_verified?'BOC main peak verified':'BOC peak not yet consistent with the acquisition handoff'):t.constellation===4?`EGNOS L1 C/A ? ${t.valid_subframes} valid frames`:(signalPresentation(t)?.name || 'Unassigned')} | epoch ${t.epoch}, samples ${t.first_sample}-${t.end_sample}`;
+  detail.textContent=`${status?.state!=='running'?'Receiver stopped; last observation | ':''}${t.pll?'PLL':'FLL pull-in'} / DLL${t.loop_coherent_ms>0?` | Coherent integration ${t.loop_coherent_ms} ms`:''} | Doppler ${t.doppler_hz.toFixed(2)} Hz | code ${t.code_rate_hz.toFixed(3)} chip/s | C/N0 ${cn0===null?'unavailable':`${cn0.toFixed(1)} dB-Hz`} | ${(t.constellation===2||t.constellation===3)?(t.main_peak_verified?'BOC main peak verified':'BOC peak not yet consistent with the acquisition handoff'):t.constellation===4?`EGNOS L1 C/A ? ${t.valid_subframes} valid frames`:(signalPresentation(t)?.name || 'Unassigned')} | epoch ${t.epoch}, samples ${t.first_sample}-${t.end_sample}`;
   const component='magnitude';
   const key=`${trackingRun}:${t.channel_id}`;
   const manual=trackingRanges.get(key);
@@ -740,7 +756,39 @@ function renderTracking(t,history,status) {
   for(let n=0;n<points.length;++n)
     plot(time,h=>225-200*Math.hypot(h.taps[n].i,h.taps[n].q)/range,colors[n%colors.length]);
   plot(prompt,h=>125-100*h.taps[mid][promptComponent]/range,colour);
-  for(const svg of [time,prompt])for(let n=0;n<=4;n++){
+  const plotMetric=(svg,read,unit,color,minimumSpan)=>{
+    const samples=recent.filter(h=>signalX(h)>=45);
+    const value=h=>h.state===3?null:read(h);
+    const values=samples.map(value).filter(Number.isFinite);
+    element(svg,'path',{d:'M45 25V225H625',stroke:'#64748b',fill:'none'});
+    element(svg,'text',{x:48,y:14,fill:'currentColor','font-size':11},unit);
+    element(svg,'text',{x:190,y:252,fill:'currentColor','font-size':11},'Signal time (s)');
+    if(!values.length){
+      element(svg,'text',{x:320,y:125,'text-anchor':'middle',fill:'currentColor'},'No measurements in this window');
+      return;
+    }
+    const min=Math.min(...values),max=Math.max(...values);
+    const span=Math.max(minimumSpan,(max-min)*1.1),center=(min+max)/2;
+    for(const tick of [center-span/2,center,center+span/2]){
+      const y=125-200*(tick-center)/span;
+      element(svg,'path',{d:`M45 ${y}H625`,stroke:'#263c52','stroke-dasharray':'3 4'});
+      element(svg,'text',{x:42,y:y+4,'text-anchor':'end',fill:'currentColor','font-size':10},tick.toFixed(1));
+    }
+    let path='',connected=false;
+    for(const sample of samples){
+      const metric=value(sample);
+      if(!Number.isFinite(metric)){connected=false;continue;}
+      const x=signalX(sample),y=125-200*(metric-center)/span;
+      const dot=element(svg,'circle',{cx:x,cy:y,r:2.5,fill:color,'data-value':metric});
+      element(dot,'title',{},`${metric.toFixed(2)} ${unit}`);
+      path+=`${connected?'L':'M'}${x} ${y} `;
+      connected=true;
+    }
+    element(svg,'path',{d:path,fill:'none',stroke:color,'stroke-width':1.5});
+  };
+  plotMetric(cn0Chart,cn0Value,'dB-Hz','#34d399',2);
+  plotMetric(dopplerChart,h=>h.doppler_hz,'Hz','#60a5fa',2);
+  for(const svg of [time,cn0Chart,dopplerChart,prompt])for(let n=0;n<=4;n++){
     const seconds=end-(4-n)*trackingWindowSeconds/4;
     if(seconds>=0)element(svg,'text',{x:45+145*n,y:240,'text-anchor':n===4?'end':'start',fill:'currentColor','font-size':10},seconds.toFixed(2));
   }

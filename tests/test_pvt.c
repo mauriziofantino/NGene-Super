@@ -308,10 +308,40 @@ static void Fixture(unsigned mask, int rollover)
     CHECK(solution.dopAvailable && solution.skyCount == 10);
     CHECK(solution.residualRms < 0.02);
     CHECK(solution.codeDegreesOfFreedom == 10 - 3 - count);
+    double squaredResidual = 0;
+    for (unsigned row = 0; row < solution.skyCount; ++row) {
+        CHECK(solution.sky[row].ionosphere == 0);
+        CHECK(fabs(solution.sky[row].troposphere - Delay(sin(solution.sky[row].elevation))) <
+              0.001);
+        squaredResidual += solution.sky[row].codeResidual * solution.sky[row].codeResidual;
+    }
+    CHECK(fabs(solution.residualRms - sqrt(squaredResidual / solution.skyCount)) < 1e-10);
     CheckDop(&solution);
     if (mask == 7 && !rollover) {
         CheckSingletonBeiDou(channels);
         Estimators(channels, receiver);
+    }
+    if (mask == 3 && !rollover) {
+        /* Galileo model parameters can only correct Galileo lines of sight. */
+        static TNgTrackingSnapshot mixed[64];
+        memcpy(mixed, channels, sizeof(mixed));
+        for (unsigned slot = 0; slot < 10; ++slot) {
+            if (mixed[slot].constellation == NG_CONSTELLATION_GALILEO) {
+                TNgBroadcast *model = &mixed[slot].navigation.broadcast;
+                model->wn = 1422;
+                model->wnValid = model->ionoReceived = 1;
+                model->iono.alphaGal[0] = 100;
+            }
+        }
+        TNgPvtSnapshot separate;
+        NgPvtCompute(mixed, 7, 2400000, 2400000, &separate);
+        CHECK(separate.available && separate.ionosphereCorrected[1] > 0);
+        CHECK(!separate.ionosphereCorrected[0] && !separate.ionosphereCorrected[2]);
+        for (unsigned row = 0; row < separate.skyCount; ++row) {
+            if (separate.sky[row].constellation != NG_CONSTELLATION_GALILEO) {
+                CHECK(separate.sky[row].ionosphere == 0);
+            }
+        }
     }
     if (mask == 1 || mask == 3) {
         TNgPvtSnapshot refit;
@@ -357,6 +387,13 @@ static void Fixture(unsigned mask, int rollover)
             CHECK(early.available && early.satellites == corrected.satellites);
             CHECK(early.ionosphereCorrected[0] == corrected.ionosphereCorrected[0]);
             CHECK(early.ionosphereCorrected[0] > 0);
+            for (unsigned row = 0; row < early.skyCount; ++row) {
+                const TNgPvtSatelliteView *view = &early.sky[row];
+                const double argument = 0.53 - view->elevation / 3.141592653589793;
+                const double expected =
+                    view->elevation > 0 ? C * 5e-9 * (1 + 16 * argument * argument * argument) : 0;
+                CHECK(fabs(view->ionosphere - expected) < 0.001);
+            }
             CHECK(memcmp(early.ecef, corrected.ecef, sizeof(early.ecef)) == 0);
             /* One real TOW cannot qualify the remaining channels for warm PVT. */
             for (unsigned slotIndex = 1; slotIndex < 10; ++slotIndex) {
@@ -365,6 +402,112 @@ static void Fixture(unsigned mask, int rollover)
             NgAssistanceApplyBroadcast(&assistance, aided, 7, now);
             NgPvtCompute(aided, 7, 2400000, 2400000, &early);
             CHECK(!early.available);
+
+            /* A single GPS HOW and the other nine real modulo-code phases.
+             * Start without a radius, then try a non-unique position bound. */
+            TNgCodeHistory history = {0};
+            TNgTrackingConfig profile = {0};
+            profile.broadcastIonosphere = 1;
+            profile.startMode = NG_START_HOT_LOCAL;
+            memcpy(assistance.manualPosition, receiver, sizeof(receiver));
+            for (unsigned slot = 0; slot < 10; ++slot) {
+                TNgTrackingSnapshot *channel = &aided[slot];
+                channel->mainPeakVerified = channel->navigation.bitSynchronized = 1;
+                channel->navigation.towValid = 0;
+                channel->integrations = 2000;
+                const double time = channel->navigation.transmitTimeSeconds;
+                channel->codePhaseChips = (time * 1000 - floor(time * 1000)) * 1023;
+                channel->navigation.transmitTimeSeconds = 0;
+            }
+            aided[0].navigation.howValid = 1;
+            aided[0].navigation.howNextTow = rollover ? 0u : 345600u;
+            aided[0].navigation.howElapsedMs =
+                (unsigned)lround(4800 +
+                                 1000 * remainder(channels[0].navigation.transmitTimeSeconds -
+                                                      aided[0].navigation.howNextTow,
+                                                  604800.0) -
+                                 aided[0].codePhaseChips / 1023);
+            assistance.manualRadiusMetres = 100000;
+            NgAssistanceResolveCodes(&assistance, &history, aided, &profile, 2400000, now, NULL,
+                                     &early);
+            CHECK(!early.available);
+            assistance.manualRadiusMetres = 1000;
+            static TNgTrackingSnapshot phases[64];
+            memcpy(phases, aided, sizeof(phases));
+            /* A valid orbit cannot extend the lifetime of an expired ionosphere model. */
+            for (unsigned slot = 0; slot < 10; ++slot) {
+                aided[slot].navigation.broadcast.ionoReceived = 0;
+                assistance.records[0][slot].ionoUnix = now - 7201;
+            }
+            TNgCodeHistory expired = {0};
+            TNgPvtSnapshot withoutIono = early;
+            NgAssistanceResolveCodes(&assistance, &expired, aided, &profile, 2400000, now, NULL,
+                                     &withoutIono);
+            CHECK(withoutIono.available && withoutIono.ionosphereCorrected[0] == 0);
+            for (unsigned slot = 0; slot < 10; ++slot) {
+                assistance.records[0][slot].ionoUnix = now;
+            }
+            memcpy(aided, phases, sizeof(phases));
+            /* A second HOW one primary period off must veto this epoch. */
+            aided[1].navigation.howValid = 1;
+            aided[1].navigation.howNextTow = aided[0].navigation.howNextTow;
+            aided[1].navigation.howElapsedMs =
+                (unsigned)lround(4801 +
+                                 1000 * remainder(channels[1].navigation.transmitTimeSeconds -
+                                                      aided[1].navigation.howNextTow,
+                                                  604800.0) -
+                                 aided[1].codePhaseChips / 1023);
+            TNgCodeHistory conflict = {0};
+            TNgPvtSnapshot rejected = early;
+            NgAssistanceResolveCodes(&assistance, &conflict, aided, &profile, 2400000, now, NULL,
+                                     &rejected);
+            CHECK(!rejected.available && rejected.rejectedCodes == 1 && conflict.blocked);
+            memcpy(aided, phases, sizeof(phases));
+            NgAssistanceResolveCodes(&assistance, &history, aided, &profile, 2400000, now, NULL,
+                                     &early);
+            CHECK(early.available && early.provisionalCodes == 10);
+            CHECK(fabs(early.height - corrected.height) < 0.2);
+            for (unsigned slot = 0; slot < 10; ++slot) {
+                CHECK(fabs(remainder(aided[slot].navigation.transmitTimeSeconds -
+                                         channels[slot].navigation.transmitTimeSeconds,
+                                     604800.0)) < 3e-10);
+            }
+            TNgPvtSnapshot check = {0};
+            check.epoch = 7;
+            aided[1].navigation.transmitTimeSeconds += 0.001;
+            NgAssistanceValidateCodes(&history, aided, 2400000, &check);
+            CHECK(check.confirmedCodes == 9 && check.rejectedCodes == 1 && history.blocked);
+            check.sample = 2400000;
+            NgAssistanceResolveCodes(&assistance, &history, phases, &profile, 2400000, now, NULL,
+                                     &check);
+            CHECK(!check.available);
+            NgAssistanceValidateCodes(&history, channels, 2400000, &corrected);
+            CHECK(!history.blocked && history.trusted.available);
+            TNgPvtSnapshot displaced = corrected;
+            displaced.sample += 2400000;
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                displaced.ecef[axis] += corrected.velocity[axis];
+            }
+            displaced.ecef[1] += 150;
+            NgAssistanceValidateCodes(&history, channels, 2400000, &displaced);
+            CHECK(displaced.motionInconsistent && !NgPvtCodeQualified(&displaced));
+            CHECK(history.trusted.sample == corrected.sample);
+            displaced.ecef[1] -= 150;
+            displaced.gdop = 13;
+            NgAssistanceValidateCodes(&history, channels, 2400000, &displaced);
+            CHECK(!displaced.motionInconsistent && !NgPvtCodeQualified(&displaced));
+            CHECK(history.trusted.sample == corrected.sample);
+            /* Only a fresh independent clock can bridge loss of every HOW. */
+            phases[0].navigation.howValid = 0;
+            history.trusted.sample = 0;
+            history.trusted.towSeconds -= 1 - history.trusted.clockDrift / C;
+            check = (TNgPvtSnapshot){0};
+            check.epoch = 7;
+            check.sample = 2400000;
+            NgAssistanceResolveCodes(&assistance, &history, phases, &profile, 2400000, now, NULL,
+                                     &check);
+            CHECK(check.available && check.provisionalCodes == 10);
+            CHECK(fabs(check.height - corrected.height) < 0.2);
         }
         for (k = 0; k < 10; ++k) {
             channels[k].navigation.broadcast.ionoReceived = 0;

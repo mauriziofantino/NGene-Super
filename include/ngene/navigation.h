@@ -15,9 +15,12 @@ typedef struct {
 } TNgOsnmaPage;
 
 typedef struct {
-    TNgBroadcast broadcast;  /**< Per-satellite pending and committed broadcast values. */
-    TNgOsnmaPage osnma;      /**< Latest raw Galileo OSNMA fragment. */
-    int bitSynchronized;     /**< Five verified 20-ms transition intervals. */
+    TNgBroadcast broadcast; /**< Per-satellite pending and committed broadcast values. */
+    TNgOsnmaPage osnma;     /**< Latest raw Galileo OSNMA fragment. */
+    int bitSynchronized;    /**< Five verified 20-ms transition intervals. */
+    int howValid; /**< Provisional GPS TLM/HOW passed parity, awaiting the remaining words. */
+    unsigned howNextTow;     /**< GPST of the next subframe in seconds. */
+    unsigned howElapsedMs;   /**< Complete primary periods since the HOW ended. */
     int towValid;            /**< All ten words of a subframe passed parity. */
     unsigned towSeconds;     /**< GPS HOW, seconds modulo one week. */
     unsigned subframeId;     /**< Validated subframe 1..5. */

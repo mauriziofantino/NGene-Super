@@ -711,6 +711,11 @@ static void ReceiverWorker(void *context)
                 NgReceiverRunEx(&c->runConfig, &source, &conditioner, NULL, 0, StopRequested, c,
                                 &c->finalStats, &hooks, &c->workerError);
         }
+        if (c->channelsAttached) {
+            NgTrackingBankFinishPvt(c->trackingBanks[0]   ? c->trackingBanks[0]
+                                    : c->trackingBanks[1] ? c->trackingBanks[1]
+                                                          : c->trackingBanks[2]);
+        }
         NgMutexLock(&c->mutex);
         if (c->channelsAttached) {
             NgAcquisitionRead(c->acquisition, &c->status.acquisition);

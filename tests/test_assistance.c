@@ -250,6 +250,16 @@ int main(int argc, char **argv)
     remove(configPath);
     CHECK(roundTrip.tracking.startMode == NG_START_ASSISTED);
     CHECK(roundTrip.tracking.assistanceDopplerHz == 750);
+    config.tracking.startMode = NG_START_HOT_LOCAL;
+    saved = fopen(configPath, "w+");
+    CHECK(saved != NULL);
+    CHECK(NgConfigWrite(saved, &config, &error) == NG_OK);
+    rewind(saved);
+    NgConfigDefaults(&roundTrip);
+    CHECK(NgConfigRead(saved, &roundTrip, &error) == NG_OK);
+    fclose(saved);
+    remove(configPath);
+    CHECK(roundTrip.tracking.startMode == NG_START_HOT_LOCAL);
     static TNgTrackingSnapshot channels[64];
     static TNgAssistance stored, loaded, cold, imported;
     const double now = 1760000000;
@@ -334,6 +344,14 @@ int main(int argc, char **argv)
     webRecord->nativeTow = 99940.005;
     webRecord->broadcast.eph.toe = webRecord->broadcast.clk.toc = 100060;
     CHECK(NgAssistanceSave(&imported) == 0);
+
+    /* Hot must ignore even a newer import and never launch a provider. */
+    static TNgAssistance local;
+    NgAssistanceOpenLocal(&local, absolute);
+    NgAssistanceStartFeed(&local, absolute, NG_START_HOT_LOCAL);
+    CHECK(!local.feed);
+    CHECK(local.records[0][0].broadcast.eph.toe == 100000);
+    CHECK(NgAssistanceBroadcast(&local, NG_CONSTELLATION_GPS, 1, NG_GPS_L1_CA, now));
 
     memset(&loaded, 0, sizeof(loaded));
     NgAssistanceOpen(&loaded, absolute, 1);
