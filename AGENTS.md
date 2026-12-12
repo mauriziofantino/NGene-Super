@@ -22,6 +22,8 @@ checking the current status and code.
 
 ## Engineering principles
 
+- Implement the operational receiver and its background providers in portable C11. The receiver build, installed service and runtime must not require or launch Python.
+
 - Preserve the project's explicit requirements and the established GNSS algorithm.
   Keep algorithmic decisions (search stages, decision criteria, confirmation rules, and
   thresholds) distinct from numerical adaptations needed for a different sample format,

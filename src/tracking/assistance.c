@@ -8,21 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <errno.h>
-#include <signal.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#if defined(__APPLE__)
-#include <crt_externs.h>
-#include <mach-o/dyld.h>
-#else
-extern char **environ;
-#endif
-#endif
+#include "tracking/assistance_providers.h"
 
 /** Local-reuse cap for both toe and toc, in seconds; broadcast solver checks still apply. */
 #define NG_ASSIST_AGE 7200.0
@@ -182,6 +168,13 @@ static int MergeRecord(TNgAssistRecord *current, const TNgAssistRecord *candidat
     return 0;
 }
 
+/** @brief Merge a validated imported orbit into the existing cache. */
+int NgAssistanceMergeImport(TNgAssistance *cache, unsigned bank, unsigned prn,
+                            const TNgAssistRecord *record)
+{
+    return MergeRecord(&cache->records[bank][prn - 1], record, 0);
+}
+
 /** Read one bounded text record. Imported data cannot write the receiver position. */
 static int Load(TNgAssistance *assistance, const char *path, int local)
 {
@@ -270,162 +263,19 @@ void NgAssistanceKeepDiskCache(TNgAssistance *assistance)
     }
 }
 
-/** Locate the packaged importer beside the receiver, or the source importer in a build. */
-static const char *ImportScript(char path[1024])
-{
-    int located = 0;
-#ifdef _WIN32
-    const DWORD length = GetModuleFileNameA(NULL, path, 1024);
-    located = length > 0 && length < 1024;
-#elif defined(__APPLE__)
-    uint32_t capacity = 1024;
-    located = _NSGetExecutablePath(path, &capacity) == 0;
-#else
-    const ssize_t length = readlink("/proc/self/exe", path, 1023);
-    if (length > 0 && length < 1023) {
-        path[length] = 0;
-        located = 1;
-    }
-#endif
-    if (located) {
-        char *separator = strrchr(path, '/');
-#ifdef _WIN32
-        char *backslash = strrchr(path, '\\');
-        if (backslash && (!separator || backslash > separator)) {
-            separator = backslash;
-        }
-#endif
-        const char script[] = "import-gnss-navigation.py";
-        uint64_t bytes;
-        if (separator && (size_t)(separator + 1 - path) + sizeof(script) <= 1024) {
-            memcpy(separator + 1, script, sizeof(script));
-            if (NgRegularFile(path, &bytes) == 0) {
-                return path;
-            }
-        }
-    }
-    return NGENE_NAV_IMPORT_SOURCE;
-}
-
-/** Managed provider process and the latest immutable import for the receiver. */
+/** Native provider worker and the latest immutable import for the receiver. */
 struct TNgAssistanceFeed {
     TNgAssistRecord records[3][NG_SATELLITE_MAX_PRN]; /**< Snapshot under mutex. */
     TNgAssistTime clock;  /**< Coarse host UTC correction guarded by mutex. */
     TNgMutex mutex;       /**< Bounded handoff; receiver uses try-lock. */
-    TNgThread thread;     /**< Worker owning all process, file and parsing operations. */
+    TNgThread thread;     /**< Worker owning provider, file and parsing operations. */
     TNgAtomicInt stop;    /**< Controller's asynchronous shutdown request. */
-    intptr_t process;     /**< Child handle, accessed exclusively by the worker. */
     int ready;            /**< One newer snapshot is waiting for the receiver. */
     char directory[384];  /**< Absolute receiver profile path. */
     char importPath[384]; /**< Normalized import atomically replaced by the providers. */
     char timePath[416];   /**< Provider UTC estimate atomically replaced alongside status. */
     TNgStartMode mode;    /**< Provider selection for this receiver run. */
 };
-
-/** Launch the profile provider process without a shell or inherited handles. */
-static void SpawnFeed(TNgAssistanceFeed *feed)
-{
-    char path[1024];
-    const char *script = ImportScript(path);
-    uint64_t bytes;
-    if (NgRegularFile(script, &bytes) != 0) {
-        fprintf(stderr, "NGene: navigation web importer is unavailable\n");
-        return;
-    }
-#ifdef _WIN32
-    char command[2048];
-    char python[1024];
-    DWORD pythonLength = GetEnvironmentVariableA("NGENE_NAV_PYTHON", python, sizeof(python));
-    if (!pythonLength) {
-        pythonLength = SearchPathA(NULL, "python.exe", NULL, sizeof(python), python, NULL);
-    }
-    if (!pythonLength || pythonLength >= sizeof(python)) {
-        fprintf(stderr, "NGene: Python 3 is required for navigation web refresh\n");
-        return;
-    }
-    /* A trailing directory separator must not escape the closing argument quote. */
-    const int count =
-        snprintf(command, sizeof(command), "python -I -B \"%s\" --providers --profile \"%s/.\"%s",
-                 script, feed->directory, feed->mode == NG_START_WARM ? " --navigation-only" : "");
-    STARTUPINFOA startup = {0};
-    PROCESS_INFORMATION process = {0};
-    startup.cb = sizeof(startup);
-    if (count > 0 && (size_t)count < sizeof(command) &&
-        CreateProcessA(python, command, NULL, NULL, FALSE,
-                       CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &startup,
-                       &process)) {
-        CloseHandle(process.hThread);
-        feed->process = (intptr_t)process.hProcess;
-        return;
-    }
-#else
-    char *python = getenv("NGENE_NAV_PYTHON");
-    char *const arguments[] = {python && *python ? python : "python3",
-                               "-I",
-                               "-B",
-                               (char *)script,
-                               "--providers",
-                               "--profile",
-                               feed->directory,
-                               feed->mode == NG_START_WARM ? "--navigation-only" : NULL,
-                               NULL};
-    pid_t process;
-#if defined(__APPLE__)
-    char **environment = *_NSGetEnviron();
-#else
-    char **environment = environ;
-#endif
-    if (posix_spawnp(&process, arguments[0], NULL, NULL, arguments, environment) == 0) {
-        feed->process = (intptr_t)process;
-        return;
-    }
-#endif
-    fprintf(stderr, "NGene: unable to start navigation web refresh (Python 3 required)\n");
-}
-
-/** Check for child exit without blocking and reap its process handle once. */
-static int FeedRunning(TNgAssistanceFeed *feed)
-{
-    if (!feed->process) {
-        return 0;
-    }
-#ifdef _WIN32
-    HANDLE process = (HANDLE)feed->process;
-    if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
-        return 1;
-    }
-    CloseHandle(process);
-#else
-    int status;
-    const pid_t result = waitpid((pid_t)feed->process, &status, WNOHANG);
-    if (!result || (result < 0 && errno == EINTR)) {
-        return 1;
-    }
-#endif
-    feed->process = 0;
-    return 0;
-}
-
-/** End the importer after sample processing has finished. */
-static void ReapFeed(TNgAssistanceFeed *feed)
-{
-    if (!FeedRunning(feed)) {
-        return;
-    }
-#ifdef _WIN32
-    HANDLE process = (HANDLE)feed->process;
-    if (TerminateProcess(process, 1)) {
-        WaitForSingleObject(process, INFINITE);
-    }
-    CloseHandle(process);
-#else
-    const pid_t process = (pid_t)feed->process;
-    kill(process, SIGKILL);
-    while (waitpid(process, NULL, 0) < 0 && errno == EINTR) {
-    }
-#endif
-    feed->process = 0;
-}
 
 /** Read a versioned UTC offset snapshot. It carries no RF sample-time information. */
 static TNgAssistTime ReadTimeReference(const char *path)
@@ -459,7 +309,7 @@ double NgAssistanceNow(const TNgAssistance *assistance, double hostUnix)
     return age >= 0 && age < clock->validSeconds ? hostUnix + clock->offsetSeconds : hostUnix;
 }
 
-/** Keep all filesystem work, parsing and subprocess supervision off the receiver thread. */
+/** Keep provider network transfers, filesystem work and parsing off the receiver thread. */
 static void FeedWorker(void *context)
 {
     TNgAssistanceFeed *feed = context;
@@ -467,33 +317,37 @@ static void FeedWorker(void *context)
     if (!snapshot) {
         return;
     }
-    double nextLaunch = 0;
+    TNgNativeProviders *providers = feed->mode != NG_START_COLD ? NgNativeProvidersCreate() : NULL;
     double nextRead = 0;
     NgThreadSchedulingPriority(-1);
     while (!NgAtomicGet(&feed->stop)) {
         const double now = NgMonotonicSeconds();
-        if (now >= nextLaunch) {
-            if (feed->mode != NG_START_COLD && !FeedRunning(feed)) {
-                SpawnFeed(feed);
-            }
-            nextLaunch = now + 15.0;
-        }
         if (now >= nextRead) {
             memset(snapshot, 0, sizeof(*snapshot));
-            const TNgAssistTime clock = ReadTimeReference(feed->timePath);
+            snapshot->clock = ReadTimeReference(feed->timePath);
             const int imported = Load(snapshot, feed->importPath, 0);
+            int refreshed = providers && NgNativeProvidersPoll(providers, feed->directory,
+                                                               feed->mode, &feed->stop, snapshot);
+            if (refreshed && !NgAtomicGet(&feed->stop)) {
+                memcpy(snapshot->path, feed->importPath, sizeof(snapshot->path));
+                snapshot->dirty = 1;
+                if (NgAssistanceSave(snapshot) != 0) {
+                    fprintf(stderr, "NGene: could not persist native navigation import\n");
+                }
+            }
             NgMutexLock(&feed->mutex);
-            if (imported && memcmp(feed->records, snapshot->records, sizeof(feed->records))) {
+            if ((imported || refreshed) &&
+                memcmp(feed->records, snapshot->records, sizeof(feed->records))) {
                 memcpy(feed->records, snapshot->records, sizeof(feed->records));
                 feed->ready = 1;
             }
-            feed->clock = clock;
+            feed->clock = snapshot->clock;
             NgMutexUnlock(&feed->mutex);
             nextRead = now + 2.0;
         }
         NgSleepMs(100u);
     }
-    ReapFeed(feed);
+    NgNativeProvidersDestroy(providers);
     free(snapshot);
 }
 

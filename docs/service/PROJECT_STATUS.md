@@ -211,7 +211,7 @@ Klobuchar corrections are present; full weighted/adaptive Kalman processing,
 Galileo/EGNOS ionosphere and integrity/outlier qualification remain pending.
 
 Live startup offers [Cold, Warm and Assisted (A-GNSS)](STARTUP_ASSISTANCE.md).
-Warm and Assisted share local navigation data and automatic RINEX refresh.
+Warm and Assisted share local navigation data and native C11 RINEX refresh. The receiver no longer launches an interpreter. HTTP(S) and NTRIP use libcurl, and compressed RINEX uses libarchive when available.
 Assisted can also use configured NTRIP/RTCM and SNTP providers.
 The PVT still uses measured channel transmit time. The Windows build and
 loopback tests exercise provider ingestion. RF TTFF and real-time qualification,

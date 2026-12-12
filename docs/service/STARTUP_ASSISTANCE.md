@@ -26,8 +26,8 @@ otto. Il gestore aggiorna le sorgenti con timeout e backoff.
 
 | Protocol | Impostazioni |
 | --- | --- |
-| `rinex` | File locale o URL HTTP/HTTPS, intervallo, priorità a parità di epoca, autenticazione opzionale e CA personalizzata. L'importatore riconosce RINEX 3/4, gzip e Unix compress. Per `.Z` serve gzip o 7-Zip. Su Windows viene rilevato anche gzip di Git for Windows. |
-| `ntrip` | NTRIP v1/v2 su TCP, facoltativamente con TLS e CA personalizzata. Impostare il mountpoint oppure lasciare che il client selezioni da sourcetable usando `required_messages`. Configurare una finestra di ricezione e la politica di retry. |
+| `rinex` | File locale o URL HTTP/HTTPS, intervallo, priorità a parità di epoca, autenticazione opzionale e CA personalizzata. L'importatore riconosce RINEX 3/4, gzip e Unix compress. I file compressi richiedono libarchive nella build. |
+| `ntrip` | NTRIP v1/v2 su TCP con mountpoint esplicito, finestra di ricezione e TLS facoltativo. Il decoder operativo importa le effemeridi RTCM 1019 e 1046. |
 | `sntp` | Host, porta, timeout e intervallo. Una misura corrente con incertezza accettabile può correggere il riferimento UTC usato per la freschezza dei dati e la previsione. |
 
 I template di URL supportano `{year}`, `{doy}`, `{week}` (settimana GPS),
@@ -40,10 +40,19 @@ provider. Un provider può ricevere la posizione solo con `send_position: true`
 e coordinate manuali nel suo oggetto `gga_position`. Il PVT del ricevitore
 non alimenta la GGA. La diagnostica non include i segreti.
 
-Il gestore richiede Python 3.10+ sul PATH oppure `NGENE_NAV_PYTHON` con il
-percorso all'interprete. Per testare i provider del profilo senza accendere il
-ricevitore, eseguire `python scripts/import-gnss-navigation.py --profile captures --providers --once`.
-L'opzione `--at` è disponibile per gli import manuali su un'epoca storica.
+Il gestore operativo e' un worker C11 del ricevitore. Per importare RINEX
+locale, configurare un provider `rinex` con `file` e avviare Warm o Assisted.
+CMake rileva libcurl (HTTP(S), NTRIP) e libarchive (gzip e Unix compress).
+Il feed BKG predefinito usa HTTPS e un file `.Z`, quindi richiede entrambe
+le librerie di sviluppo in fase di build. Il pannello dei provider mostra
+un errore esplicito quando manca il backend necessario. RINEX locale non
+compresso e SNTP operano anche in una build senza queste due librerie.
+
+Il trasporto NTRIP nativo richiede un mountpoint configurato. La selezione
+da sourcetable e l'invio GGA del gestore storico restano da portare.
+Il worker conserva il formato NGNAV1 e pubblica con sostituzione atomica.
+Il refresh HTTP nativo usa la cadenza configurata; la cache HTTP condizionale
+e la provenienza dettagliata del gestore storico restano da portare.
 **Clean data** cancella cache, import e diagnostica della sessione con RX fermo.
 Il file di configurazione dei provider va modificato dalla stessa sezione.
 
@@ -138,11 +147,18 @@ I messaggi di stazione conservano l'epoca nativa e il riferimento alla
 stazione. Usarli per assistenza Doppler richiede la compensazione della
 geometria relativa e degli oscillatori, più una comparazione con la previsione
 broadcast. Il Doppler di una stazione non entra direttamente negli osservabili
-del rover. Il futuro DGNSS può riusare il trasporto NTRIP e il decoder
-`gnss_assistance_rtcm.py`. L'interfaccia disponibile è il record Python per
-epoca nativa. Non vengono applicate correzioni differenziali al PVT.
+del rover. Il decoder nativo attuale estrae le effemeridi 1019 e 1046. La diagnostica dettagliata dei messaggi stazione e MSM del gestore storico resta da portare. Il PVT continua a usare le misure del rover.
 
 ## Verifica e avanzamento
+
+La build Windows x64 Release ha passato `navigation_assistance` con
+import RINEX 4 locale attraverso il worker Warm, pubblicazione della cache,
+CRC e decodifica RTCM 1019/1046. La prova UDP su loopback ha verificato una
+correzione UTC nota con il client SNTP C. Restano da verificare HTTP(S),
+NTRIP, decompressione e chiusura durante trasferimento sulla build Linux;
+macOS e RF restano da qualificare.
+
+### Verifiche storiche del gestore precedente
 
 La verifica del feed pubblico ha importato 58 effemeridi in modalità Warm.
 Una seconda esecuzione in Assisted sullo stesso profilo ha riportato il

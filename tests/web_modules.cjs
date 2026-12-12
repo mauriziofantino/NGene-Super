@@ -264,7 +264,7 @@ histogram_update_hz=12
     await page.locator('#observationView [data-module-action="monitoring"]').click();
     const monitoring = await wait(s => s.monitor_active_mask === 1 && count(s,'sequence_id') > 0n, 'PSD only');
     noGnss(monitoring);
-    assert(await page.locator('#spectrumBody').isVisible(), 'Stored legacy PSD flag does not hide monitoring plots');
+    await until(() => page.locator('#spectrumBody').isVisible(), 'Monitoring telemetry opens the spectrum despite the stored legacy PSD flag');
     await page.locator('#zoomCenter').fill('50');
     await page.locator('#zoomFactor').selectOption('4');
     await page.locator('#zoomFftForm button[type=submit]').click();

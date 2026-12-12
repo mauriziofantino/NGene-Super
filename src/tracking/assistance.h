@@ -43,7 +43,7 @@ void NgAssistanceKeepDiskCache(TNgAssistance *assistance);
 /** @brief Start the profile provider worker before live processing begins.
  * @param assistance Receiver-owned cache, retained until the worker is stopped.
  * @param directory Absolute directory containing the profile provider configuration.
- * @param mode Warm starts RINEX providers, Assisted starts all providers and Cold only reads files.
+ * @param mode Warm and Assisted enable native providers, and Cold only reads files.
  */
 void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNgStartMode mode);
 /** @brief Merge the newest validated import if immediately available without I/O or waiting.
@@ -51,7 +51,7 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNg
  * @return Nonzero if the snapshot adds records to the working cache.
  */
 int NgAssistancePollFeed(TNgAssistance *assistance);
-/** @brief Stop and join the background worker and reap its importer process.
+/** @brief Stop and join the background worker.
  * @param assistance Receiver-owned cache after sample processing has stopped.
  */
 void NgAssistanceStopFeed(TNgAssistance *assistance);

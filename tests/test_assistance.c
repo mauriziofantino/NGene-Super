@@ -1,10 +1,11 @@
 /** @file test_assistance.c @brief Cache lifetime, code-phase and observation qualification. */
-#include "tracking/assistance.h"
+#include "tracking/assistance_providers.h"
 #include "ngene/config.h"
 #include "platform/files.h"
 #include "platform/platform.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -68,9 +69,121 @@ static int FeedSnapshot(void)
     return 0;
 }
 
-/** Exercise measured time, cached orbit and known primary phase without RF hardware. */
-int main(void)
+/** @brief Exercise a direct RINEX import and the live native worker with no subprocess. */
+static int NativeRinex(void)
 {
+    static TNgAssistance reader;
+    char directory[384], path[448], epoch[24];
+    CHECK(NgDirectoryPrepare("ngene-assistance-rinex-test", directory, sizeof(directory)) == 0);
+    NgDirectoryRemoveFile(directory, "navigation-import.txt");
+    const time_t now = time(NULL);
+    const time_t native = now - 60 + 18;
+    const struct tm *calendar = gmtime(&native);
+    CHECK(calendar && strftime(epoch, sizeof(epoch), "%Y %m %d %H %M %S", calendar) == 19);
+    const double toe = fmod((double)native - 315964800.0, 604800.0);
+    snprintf(path, sizeof(path), "%s/test.rnx", directory);
+    FILE *rinex = fopen(path, "w");
+    CHECK(rinex);
+    fprintf(rinex, "%-20sN%-39sRINEX VERSION / TYPE\n", "     4.00", "");
+    fprintf(rinex, "%60sEND OF HEADER\n", "");
+    fprintf(rinex, "> EPH G07 LNAV\nG07 %s%19.12E%19.12E%19.12E\n", epoch, 0.0001, 0.0, 0.0);
+    const double row[][4] = {{7, 0, 0, 0},        {0, 0.01, 0, 5153.0}, {toe, 0, 0, 0},
+                             {0.95, 0, 0, -8e-9}, {0, 0, 0, 0},         {0, 0, 0, 7},
+                             {0, 0, 0, 0}};
+    for (unsigned index = 0; index < sizeof(row) / sizeof(row[0]); ++index) {
+        fprintf(rinex, "    %19.12E%19.12E%19.12E%19.12E\n", row[index][0], row[index][1],
+                row[index][2], row[index][3]);
+    }
+    fprintf(rinex, "> ION G07 LNAV\nG07 %s%19.12E%19.12E%19.12E\n", epoch, 9e-9, 0.0, 0.0);
+    fprintf(rinex, "    %19.12E%19.12E%19.12E%19.12E\n    %19.12E\n", 0.0, 0.0, 0.0, 0.0, 0.0);
+    CHECK(fclose(rinex) == 0);
+    snprintf(path, sizeof(path), "%s/assistance-providers.json", directory);
+    FILE *config = fopen(path, "w");
+    CHECK(config);
+    fputs("{\"version\":1,\"providers\":[{\"enabled\":true,\"name\":\"Local fixture\","
+          "\"protocol\":\"rinex\",\"file\":\"test.rnx\"}]}",
+          config);
+    CHECK(fclose(config) == 0);
+    NgAssistanceOpen(&reader, directory, 0);
+    NgAssistanceStartFeed(&reader, directory, NG_START_WARM);
+    int imported = 0;
+    for (unsigned attempt = 0; attempt < 400 && !imported; ++attempt) {
+        imported = NgAssistancePollFeed(&reader);
+        if (!imported) {
+            NgSleepMs(10);
+        }
+    }
+    NgAssistanceStopFeed(&reader);
+    CHECK(imported);
+    CHECK(reader.records[0][6].broadcast.eph.iode2 == 7);
+    CHECK(reader.records[0][6].broadcast.eph.toe == toe);
+    CHECK(reader.records[0][6].broadcast.ionoReceived);
+    CHECK(reader.records[0][6].broadcast.iono.alphaGps[0] == 9e-9);
+    uint64_t importBytes = 0;
+    CHECK(NgRegularFile(reader.importPath, &importBytes) == 0 && importBytes > 0);
+    NgDirectoryRemoveFile(directory, "test.rnx");
+    NgDirectoryRemoveFile(directory, "assistance-providers.json");
+    NgDirectoryRemoveFile(directory, "assistance-status.json");
+    NgDirectoryRemoveFile(directory, "navigation-import.txt");
+    return 0;
+}
+
+/** @brief Exercise a valid RTCM broadcast for each supported system and a damaged frame. */
+static int NativeRtcm(void)
+{
+    static const unsigned char gps[] = {
+        0xd3, 0x00, 0x3d, 0x3f, 0xb1, 0x59, 0x02, 0x3f, 0xfe, 0x35, 0x89, 0x2b, 0xff, 0x00,
+        0x02, 0xff, 0xff, 0xf5, 0x35, 0xff, 0xf0, 0xff, 0xfc, 0x00, 0x00, 0x00, 0xc8, 0x00,
+        0x00, 0x00, 0x98, 0x96, 0x80, 0x00, 0x00, 0xa1, 0x0c, 0x00, 0x00, 0x89, 0x2b, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x64, 0x00, 0x00, 0x26, 0x25, 0xa0, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x64, 0xff, 0xff, 0xfd, 0xfe, 0x00, 0x0b, 0x91, 0x04};
+    static const unsigned char galileo[] = {
+        0xd3, 0x00, 0x3f, 0x41, 0x65, 0x96, 0x43, 0x20, 0x14, 0xff, 0xfe, 0x49, 0x30, 0x00,
+        0x00, 0x02, 0x00, 0x00, 0x00, 0x08, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x04, 0xb0,
+        0x00, 0x00, 0x00, 0x3d, 0x09, 0x00, 0x00, 0x02, 0xa8, 0x00, 0x00, 0x02, 0x49, 0x30,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x2f, 0xff, 0xff, 0xff, 0xd8, 0x0f, 0x00, 0x28, 0x48, 0xf5};
+    static TNgAssistance reader;
+    unsigned validFrames;
+    const double now = 1797077100.0;
+    unsigned char damaged[sizeof(gps)];
+    memcpy(damaged, gps, sizeof(damaged));
+    damaged[sizeof(damaged) - 1] ^= 1;
+    CHECK(NgAssistanceImportRtcm(&reader, damaged, sizeof(damaged), now, 18, 7200, &validFrames) ==
+          0);
+    CHECK(validFrames == 0);
+    CHECK(NgAssistanceImportRtcm(&reader, gps, sizeof(gps), now, 18, 7200, &validFrames) == 1);
+    CHECK(validFrames == 1);
+    CHECK(reader.records[0][4].broadcast.eph.iode2 == 53);
+    CHECK(reader.records[0][4].broadcast.clk.iodc == 309);
+    CHECK(reader.records[0][4].broadcast.eph.toe == 561840);
+    CHECK(reader.records[0][4].broadcast.eph.sqrtA == 5153.5);
+    CHECK(NgAssistanceImportRtcm(&reader, galileo, sizeof(galileo), now, 18, 7200, &validFrames) ==
+          1);
+    CHECK(validFrames == 1);
+    CHECK(reader.records[1][21].broadcast.eph.iode2 == 800);
+    CHECK(reader.records[1][21].broadcast.eph.toe == 561780);
+    CHECK(reader.records[1][21].broadcast.eph.sqrtA == 5440.0);
+    return 0;
+}
+
+/** Exercise measured time, cached orbit and known primary phase without RF hardware. */
+int main(int argc, char **argv)
+{
+    if (argc == 3 && strcmp(argv[1], "--sntp-loopback") == 0) {
+        char *end;
+        const unsigned long port = strtoul(argv[2], &end, 10);
+        CHECK(!*end && port > 0 && port < 65536);
+        TNgAtomicInt stop = {0};
+        TNgAssistTime clock;
+        CHECK(NgAssistanceSntp("127.0.0.1", (unsigned)port, 2, 60, &stop, &clock));
+        CHECK(fabs(clock.offsetSeconds - 0.125) < 0.05);
+        CHECK(clock.uncertaintySeconds > 0 && clock.uncertaintySeconds < 0.1);
+        CHECK(clock.validSeconds == 120);
+        puts("Native SNTP loopback accepted the expected UTC offset");
+        return 0;
+    }
+    CHECK(argc == 1);
     TNgConfig config, roundTrip;
     TNgError error = {{0}};
     const char *configPath = "ngene-assistance-config-test.ini";
@@ -226,6 +339,8 @@ int main(void)
     NgDirectoryRemoveFile(absolute, "navigation-import.txt");
     NgDirectoryRemoveFile(absolute, "navigation-cache.txt");
     CHECK(FeedSnapshot() == 0);
+    CHECK(NativeRinex() == 0);
+    CHECK(NativeRtcm() == 0);
     puts(
         "navigation assistance cache, RF/web generations, age, orbit, phase and ionosphere passed");
     return 0;
