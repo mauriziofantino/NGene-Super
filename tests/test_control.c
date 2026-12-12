@@ -105,6 +105,7 @@ int main(void)
     CHECK(NgTestWriteTone(cfg.replayPath, 50000, cfg.sampleRateHz) == NG_OK);
     cfg.replayLoop = 1;
     cfg.replayRealtime = 1;
+    cfg.tracking.pvtMethod = NG_PVT_FACTOR_GRAPH;
     cfg.recordingEnabled = 0;
     strcpy(cfg.recordingPrefix, "test");
     CHECK(NgControlCreate(&cfg, directory, &c, &error) == NG_OK);
@@ -147,6 +148,7 @@ int main(void)
     CHECK(NgConfigWrite(file, &saved, &error) == NG_OK);
     rewind(file);
     CHECK(NgConfigRead(file, &saved, &error) == NG_OK);
+    CHECK(saved.tracking.pvtMethod == NG_PVT_FACTOR_GRAPH);
     fclose(file);
     CHECK(NgControlRequest(c, NG_CMD_START, revision - 1, &id, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);

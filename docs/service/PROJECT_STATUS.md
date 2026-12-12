@@ -160,6 +160,11 @@ remains pending.
 [BeiDou analysis and test plan](PIANO_INCREMENTALE_EVO.md#piano-operativo-di-verifica-beidou-b1c).
 [B8–B10 evidence](../../development/profiling/B8/README.md).
 
+Receiver profiles can select unweighted or weighted QR least squares, static
+and dynamic Kalman, or a five-epoch robust GNSS factor graph. The additional
+estimators have Windows synthetic coverage. Accuracy on reference RF tracks
+remains open. [Position estimators](PVT_ESTIMATORS.md)
+
 The broadcast PVT uses GPS Klobuchar, Galileo E1 NeQuick G and BeiDou B1C
 BDGIM when the required coefficients are available. The receiver profile
 can disable these corrections and the PVT view reports their per-system

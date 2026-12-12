@@ -361,7 +361,7 @@ const settingsTopics = {
   receiver: ['Receiver & signals', 'Configure shared channels and reservations for GPS, Galileo and BeiDou.', 'Before start'],
   acquisition: ['Acquisition', 'Configure the GPS, Galileo and BeiDou searches.', 'Before start'],
   tracking: ['Tracking', 'Configure worker allocation and multi-correlator geometry.', 'Before start'],
-  navigation: ['Navigation & PVT', 'Configure corrections used by the navigation solution.', 'Before start'],
+  navigation: ['Navigation & PVT', 'Choose the position estimator and navigation corrections.', 'Before start'],
   recording: ['Capture to disk', 'Choose a name, receiver-side folder and pre/post capture point.', 'Before start'],
   profile: ['Profile tools', 'Import, export, validate or inspect the complete receiver profile.', 'INI profile']
 };

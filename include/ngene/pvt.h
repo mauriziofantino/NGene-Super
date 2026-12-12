@@ -13,8 +13,9 @@ typedef struct {
     double elevation;       /**< Elevation above the local horizon in radians. */
 } TNgPvtSatelliteView;
 
-/** Copied solution; available denotes converged broadcast least squares, not integrity. */
+/** Copied solution; availability is an estimation result, not an integrity guarantee. */
 typedef struct {
+    TNgPvtMethod method;               /**< Selected position estimator. */
     int available;                     /**< Position/clock iteration converged with full rank. */
     unsigned startupAssistance;        /**< 1 when cached broadcast data assists the fix. */
     int velocityAvailable;             /**< Doppler velocity/drift solve has full rank. */
@@ -127,4 +128,34 @@ void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t e
                               uint64_t sample, double sampleRate, int broadcastIonosphere,
                               int preferGpsL1c, const TNgSbasCorrections *sbas,
                               TNgPvtSnapshot *solution);
+/** Bounded GNSS factor graph, with one node per accepted epoch. */
+#define NG_PVT_GRAPH_EPOCHS 5
+
+/** One accepted weighted epoch estimate and its marginal ECEF variances. */
+typedef struct {
+    double position[3], velocity[3];
+    double positionVariance[3], velocityVariance[3];
+    double interval; /**< Seconds from the preceding graph node. */
+    int velocityAvailable;
+} TNgPvtEpochFix;
+
+/** Receiver-owned temporal state. Initialise to zero before first use. */
+typedef struct {
+    TNgPvtMethod method;
+    uint64_t epoch, sample;
+    unsigned count;
+    TNgPvtEpochFix fixes[NG_PVT_GRAPH_EPOCHS];
+    int graphPriorAvailable;      /**< Oldest active node has a marginal prior. */
+    double graphPrior[3][2];      /**< Predicted boundary position [m] and velocity [m/s]. */
+    double graphCovariance[3][3]; /**< Boundary position variance, cross term, velocity variance. */
+    double graphOldestWeight;     /**< Code factor weight used in the latest solved graph. */
+    double state[3][2];           /**< Per axis: ECEF position [m] and velocity [m/s]. */
+    double covariance[3][2][2];   /**< Per-axis covariance of position and velocity. */
+} TNgPvtEstimator;
+
+/** Solve an epoch and, for temporal methods, update the caller-owned estimator. */
+void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
+                           const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
+                           double sampleRate, int broadcastIonosphere, int preferGpsL1c,
+                           const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution);
 #endif

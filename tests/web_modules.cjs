@@ -203,6 +203,9 @@ histogram_update_hz=12
         .filter(field => !field.dataset.parameter || !field.getAttribute('aria-description'))
         .map(field => field.name || field.id)));
     assert.deepEqual(missingHelp, []);
+    const positionEstimator = page.locator('[name="navigation.pvt_method"]');
+    assert.deepEqual(await positionEstimator.locator('option').evaluateAll(options => options.map(o => o.value)),
+      ['lms', 'weighted_lms', 'kalman_static', 'kalman_dynamic', 'factor_graph']);
 
     await page.locator('[data-settings="rxAdvanced"]').click();
     await page.locator('[name="receiver.idle_timeout_ms"]').fill('4500');

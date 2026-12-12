@@ -23,13 +23,42 @@
 #include "ngene/pvt.h"
 #include "navigation/ionosphere.h"
 #include "ngene/beidou_observation.h"
+#include <float.h>
 #include <math.h>
 #include <string.h>
 #define NG_C 299792458.0
 #define NG_OMEGA 7.2921151467e-5
 #define NG_OMEGA_BDCS 7.2921150e-5
-#define NG_PVT_COLUMNS (3u + NG_CONSTELLATION_COUNT)
+#define NG_PVT_COLUMNS (2u * NG_PVT_GRAPH_EPOCHS)
 #define NG_PI 3.14159265358979323846
+
+static const char *const methodNames[] = {"lms", "weighted_lms", "kalman_static", "kalman_dynamic",
+                                          "factor_graph"};
+
+const char *NgPvtMethodName(TNgPvtMethod method)
+{
+    return (unsigned)method < NG_PVT_METHOD_COUNT ? methodNames[method] : "invalid";
+}
+
+int NgPvtParseMethod(const char *text, TNgPvtMethod *method)
+{
+    for (unsigned index = 0; index < NG_PVT_METHOD_COUNT; ++index) {
+        if (strcmp(text, methodNames[index]) == 0) {
+            *method = (TNgPvtMethod)index;
+            return NG_OK;
+        }
+    }
+    return NG_ERROR;
+}
+
+/** Relative observation weight with bounded influence and a neutral missing C/N0. */
+static double ObservationWeight(const TNgTrackingSnapshot *channel, double elevation)
+{
+    const double cn0 = channel->cn0Valid && isfinite(channel->cn0DbHz) ? channel->cn0DbHz : 40.0;
+    const double strength = pow(10.0, (fmax(30.0, fmin(46.0, cn0)) - 40.0) / 10.0);
+    const double up = fmax(0.25, sin(elevation));
+    return strength * up * up;
+}
 
 /** Signed week difference, including a reference across Sunday rollover. */
 static double Week(double time)
@@ -174,6 +203,7 @@ static int Solve(double matrix[64][NG_PVT_COLUMNS], double rightHandSide[64], un
     for (rowIndex = 0; rowIndex < columns; ++rowIndex) {
         permutation[rowIndex] = rowIndex;
     }
+    double rankTolerance = 1e-10;
     if (rows < columns) {
         return 0;
     }
@@ -190,7 +220,10 @@ static int Solve(double matrix[64][NG_PVT_COLUMNS], double rightHandSide[64], un
                 pivot = columnIndex;
             }
         }
-        if (!(maximum > 1e-10) || !isfinite(maximum)) {
+        if (!factorIndex) {
+            rankTolerance = fmax(rankTolerance, DBL_EPSILON * rows * maximum);
+        }
+        if (!(maximum > rankTolerance) || !isfinite(maximum)) {
             return 0;
         }
         for (rowIndex = 0; rowIndex < rows; ++rowIndex) {
@@ -460,7 +493,8 @@ static int CheckCodeResiduals(double design[64][NG_PVT_COLUMNS], double residual
 static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t epoch,
                                 uint64_t sample, double sampleRate, int broadcastIonosphere,
                                 int preferGpsL1c, const TNgSbasCorrections *sbas,
-                                unsigned excludedChannel, TNgPvtSnapshot *solution)
+                                unsigned excludedChannel, TNgPvtMethod method, TNgPvtEpochFix *fix,
+                                TNgPvtSnapshot *solution)
 {
     double satellite[64][3], velocity[64][3], clocks[64], drifts[64], tx[64], rates[64], code[64];
     double nativeTx[64], rangeCorrection[64] = {0};
@@ -471,11 +505,16 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
     unsigned systems[64], prns[64], n = 0, k, j, iteration, cols = 3;
     unsigned counts[NG_CONSTELLATION_COUNT] = {0}, clockColumn[NG_CONSTELLATION_COUNT] = {0};
     double nominal = 0, pos[NG_PVT_COLUMNS] = {0}, matrix[64][NG_PVT_COLUMNS], rhs[64];
+    double covariance[NG_PVT_COLUMNS][NG_PVT_COLUMNS];
+    const int weighted = method != NG_PVT_LMS;
+    int applyWeights = 0;
+    const unsigned maxIterations = weighted ? 40u : 20u;
     double correction[NG_PVT_COLUMNS];
-    double design[64][NG_PVT_COLUMNS], residuals[64];
+    double design[64][NG_PVT_COLUMNS], residuals[64], weights[64];
     unsigned channelIndices[64];
     double lat = 0, lon = 0, height = 0, residual = 0;
     memset(solution, 0, sizeof(*solution));
+    solution->method = method;
     solution->epoch = epoch;
     solution->sample = sample;
     if (!(sampleRate > 0) || !isfinite(sampleRate)) {
@@ -550,7 +589,7 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
     for (k = 0; k < n; ++k) {
         code[k] = NG_C * (nominal - tx[k]) + rangeCorrection[k];
     }
-    for (iteration = 0; iteration < 20; ++iteration) {
+    for (iteration = 0; iteration < maxIterations; ++iteration) {
         egnosIonoCount = 0;
         memset(ionosphereCorrected, 0, sizeof(ionosphereCorrected));
         if (iteration) {
@@ -624,10 +663,21 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
             if (iono > 0) {
                 ++ionosphereCorrected[systems[k] - 1];
             }
+            if (applyWeights) {
+                weights[k] = sqrt(ObservationWeight(&channels[channelIndices[k]], elevation));
+            }
             rhs[k] = code[k] + NG_C * clocks[k] - range - pos[clockIndex] - tropo - iono;
         }
         memcpy(design, matrix, n * sizeof(design[0]));
         memcpy(residuals, rhs, n * sizeof(residuals[0]));
+        if (applyWeights) {
+            for (k = 0; k < n; ++k) {
+                for (j = 0; j < cols; ++j) {
+                    matrix[k][j] *= weights[k];
+                }
+                rhs[k] *= weights[k];
+            }
+        }
         if (!Solve(matrix, rhs, n, cols, correction, NULL)) {
             return;
         }
@@ -640,10 +690,15 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
         }
         if (hypot(hypot(correction[0], correction[1]), correction[2]) < 1e-4 &&
             maximumClockStep < 1e-4) {
+            if (weighted && !applyWeights) {
+                /* Establish a terrestrial estimate before weighting by elevation. */
+                applyWeights = 1;
+                continue;
+            }
             break;
         }
     }
-    if (iteration == 20) {
+    if (iteration == maxIterations) {
         return;
     }
     for (unsigned rowIndex = 0; rowIndex < n; ++rowIndex) {
@@ -659,9 +714,24 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
     if (outlier != n) {
         if (excludedChannel == 64) {
             ComputePreferredGps(channels, epoch, sample, sampleRate, broadcastIonosphere,
-                                preferGpsL1c, sbas, channelIndices[outlier], solution);
+                                preferGpsL1c, sbas, channelIndices[outlier], method, fix, solution);
         }
         return;
+    }
+    if (fix) {
+        double zero[64] = {0}, unused[NG_PVT_COLUMNS];
+        for (k = 0; k < n; ++k) {
+            for (j = 0; j < cols; ++j) {
+                design[k][j] *= weights[k];
+            }
+        }
+        if (!Solve(design, zero, n, cols, unused, covariance)) {
+            return;
+        }
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            fix->position[axis] = pos[axis];
+            fix->positionVariance[axis] = fmax(1.0, 9.0 * covariance[axis][axis]);
+        }
     }
     Geodetic(pos, &solution->latitude, &solution->longitude, &solution->height);
     if (!isfinite(solution->height) || fabs(solution->height) > 1e6) {
@@ -727,7 +797,7 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
     solution->skyCount = n;
     {
         double geometry[64][NG_PVT_COLUMNS], zero[64] = {0};
-        double covariance[NG_PVT_COLUMNS][NG_PVT_COLUMNS], unused[NG_PVT_COLUMNS];
+        double geometryCovariance[NG_PVT_COLUMNS][NG_PVT_COLUMNS], unused[NG_PVT_COLUMNS];
         double enu[3][3] = {
             {-sin(solution->longitude), cos(solution->longitude), 0},
             {-sin(solution->latitude) * cos(solution->longitude),
@@ -736,16 +806,16 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
              cos(solution->latitude) * sin(solution->longitude), sin(solution->latitude)}};
         double variance[3] = {0}, trace = 0;
         memcpy(geometry, matrix, sizeof(geometry));
-        if (Solve(geometry, zero, n, cols, unused, covariance)) {
+        if (Solve(geometry, zero, n, cols, unused, geometryCovariance)) {
             for (k = 0; k < 3; ++k) {
                 for (j = 0; j < 3; ++j) {
                     for (unsigned axis = 0; axis < 3; ++axis) {
-                        variance[k] += enu[k][j] * covariance[j][axis] * enu[k][axis];
+                        variance[k] += enu[k][j] * geometryCovariance[j][axis] * enu[k][axis];
                     }
                 }
             }
             for (k = 0; k < cols; ++k) {
-                trace += covariance[k][k];
+                trace += geometryCovariance[k][k];
             }
             solution->hdop = sqrt(fmax(0, variance[0] + variance[1]));
             solution->vdop = sqrt(fmax(0, variance[2]));
@@ -758,7 +828,22 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
     for (k = 0; k < n; ++k) {
         matrix[k][3] = 1;
     }
-    if (Solve(matrix, rhs, n, 4, correction, NULL)) {
+    if (weighted) {
+        for (k = 0; k < n; ++k) {
+            for (j = 0; j < 4; ++j) {
+                matrix[k][j] *= weights[k];
+            }
+            rhs[k] *= weights[k];
+        }
+    }
+    if (Solve(matrix, rhs, n, 4, correction, fix ? covariance : NULL)) {
+        if (fix) {
+            fix->velocityAvailable = 1;
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                fix->velocity[axis] = correction[axis];
+                fix->velocityVariance[axis] = fmax(0.01, 0.09 * covariance[axis][axis]);
+            }
+        }
         memcpy(solution->velocity, correction, sizeof(solution->velocity));
         solution->clockDrift = correction[3];
         solution->velocityAvailable = 1;
@@ -771,7 +856,7 @@ void NgPvtComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t e
                               TNgPvtSnapshot *solution)
 {
     ComputePreferredGps(channels, epoch, sample, sampleRate, broadcastIonosphere, preferGpsL1c,
-                        sbas, 64, solution);
+                        sbas, 64, NG_PVT_LMS, NULL, solution);
 }
 
 void NgPvtComputeAugmented(const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
@@ -794,4 +879,363 @@ void NgPvtCompute(const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64
                   double sampleRate, TNgPvtSnapshot *solution)
 {
     NgPvtComputeWithIonosphere(channels, epoch, sample, sampleRate, 1, solution);
+}
+
+/** Append two correlated equations after triangular whitening of their covariance. */
+static void WhitenPair(double matrix[64][NG_PVT_COLUMNS], double rhs[64], unsigned row,
+                       unsigned columns, double positionVariance, double crossVariance,
+                       double velocityVariance)
+{
+    const double positionScale = sqrt(positionVariance);
+    const double coupling = crossVariance / positionScale;
+    const double velocityScale = sqrt(velocityVariance - coupling * coupling);
+    rhs[row] /= positionScale;
+    rhs[row + 1] = (rhs[row + 1] - coupling * rhs[row]) / velocityScale;
+    for (unsigned column = 0; column < columns; ++column) {
+        matrix[row][column] /= positionScale;
+        matrix[row + 1][column] =
+            (matrix[row + 1][column] - coupling * matrix[row][column]) / velocityScale;
+    }
+}
+
+/** Continuous white acceleration model. Spectral density is in m^2/s^3. */
+static void MotionNoise(double interval, double noise[3])
+{
+    const double accelerationDensity = 4.0;
+    noise[2] = accelerationDensity * interval;
+    noise[1] = noise[2] * interval / 2.0;
+    noise[0] = noise[2] * interval * interval / 3.0;
+}
+
+/**
+ * @brief Propagate the packed covariance of one ECEF axis.
+ * @details For state (position, velocity), \f$P^- = FPF^T + Q\f$ with
+ * \f$F_{00}=F_{11}=1, F_{01}=\Delta t, F_{10}=0\f$.
+ * @param covariance Packed elements (position variance, cross term, velocity variance).
+ * @param interval Elapsed receiver time [s].
+ */
+static void PredictCovariance(double covariance[3], double interval)
+{
+    double noise[3];
+    MotionNoise(interval, noise);
+    covariance[0] += interval * (2 * covariance[1] + interval * covariance[2]) + noise[0];
+    covariance[1] += interval * covariance[2] + noise[1];
+    covariance[2] += noise[2];
+}
+
+/**
+ * @brief Replace the oldest node and its outgoing transition with a Gaussian boundary prior.
+ * @details QR combines only the old boundary prior and the outgoing node's unary factors.
+ * The posterior is projected through the motion factor, yielding the marginal of the
+ * next node before its own observations. This is equivalent to integrating out the
+ * outgoing node for a Gaussian chain. Its final Huber weight is frozen at elimination.
+ * @param estimator Caller-owned working copy of a full graph.
+ * @retval 1 The new boundary prior was constructed.
+ * @retval 0 The boundary system was rank deficient.
+ */
+static int MarginalizeOldest(TNgPvtEstimator *estimator)
+{
+    const TNgPvtEpochFix *oldest = &estimator->fixes[0];
+    const double interval = estimator->fixes[1].interval;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        double matrix[64][NG_PVT_COLUMNS] = {{0}}, rhs[64] = {0};
+        double result[NG_PVT_COLUMNS], covariance[NG_PVT_COLUMNS][NG_PVT_COLUMNS];
+        double *boundary = estimator->graphPrior[axis];
+        double *packed = estimator->graphCovariance[axis];
+        unsigned rows = 0;
+        if (estimator->graphPriorAvailable) {
+            matrix[0][0] = matrix[1][1] = 1;
+            rhs[0] = boundary[0] - oldest->position[axis];
+            rhs[1] = boundary[1];
+            WhitenPair(matrix, rhs, 0, 2, packed[0], packed[1], packed[2]);
+            rows = 2;
+        }
+        matrix[rows++][0] = sqrt(estimator->graphOldestWeight / oldest->positionVariance[axis]);
+        if (oldest->velocityAvailable || !estimator->graphPriorAvailable) {
+            matrix[rows][1] =
+                oldest->velocityAvailable ? 1.0 / sqrt(oldest->velocityVariance[axis]) : 0.1;
+            rhs[rows] = oldest->velocityAvailable ? oldest->velocity[axis] * matrix[rows][1] : 0;
+            ++rows;
+        }
+        if (!Solve(matrix, rhs, rows, 2, result, covariance)) {
+            return 0;
+        }
+        boundary[0] = oldest->position[axis] + result[0] + interval * result[1];
+        boundary[1] = result[1];
+        packed[0] = covariance[0][0];
+        packed[1] = covariance[0][1];
+        packed[2] = covariance[1][1];
+        PredictCovariance(packed, interval);
+    }
+    estimator->graphPriorAvailable = 1;
+    return 1;
+}
+
+/**
+ * @brief Downweight position and Doppler innovations independently before the Kalman update.
+ * @details The squared standardized innovation is the sum of residual squared divided by
+ * predicted plus measurement variance over the three ECEF axes. A norm above four
+ * inflates the corresponding observation covariance by norm/4. The bounded-influence
+ * update retains an observation with reduced information and uses the nominal covariance
+ * of the other observation type. The initial epoch uses its nominal covariance.
+ * @param estimator The previous accepted state and covariance.
+ * @param fix Current epoch observation. Its covariance is adjusted in place.
+ */
+static void RobustKalmanObservation(const TNgPvtEstimator *estimator, TNgPvtEpochFix *fix)
+{
+    if (!estimator->count) {
+        return;
+    }
+    const int stationary = estimator->method == NG_PVT_KALMAN_STATIC;
+    const double interval = fix->interval;
+    double positionNormSquared = 0, velocityNormSquared = 0;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        const double (*covariance)[2] = estimator->covariance[axis];
+        const double *state = estimator->state[axis];
+        double predicted[3] = {covariance[0][0], covariance[0][1], covariance[1][1]};
+        double position = state[0];
+        if (stationary) {
+            predicted[0] += 0.0004 * interval;
+        } else {
+            PredictCovariance(predicted, interval);
+            position += interval * state[1];
+            if (fix->velocityAvailable) {
+                const double residual = fix->velocity[axis] - state[1];
+                velocityNormSquared +=
+                    residual * residual / (predicted[2] + fix->velocityVariance[axis]);
+            }
+        }
+        const double residual = fix->position[axis] - position;
+        positionNormSquared += residual * residual / (predicted[0] + fix->positionVariance[axis]);
+    }
+    const double positionScale = fmax(1.0, sqrt(positionNormSquared) / 4.0);
+    const double velocityScale = fmax(1.0, sqrt(velocityNormSquared) / 4.0);
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        fix->positionVariance[axis] *= positionScale;
+        fix->velocityVariance[axis] *= velocityScale;
+    }
+}
+
+/** One square-root Kalman update from weighted epoch position and optional Doppler velocity. */
+static int KalmanAxis(TNgPvtEstimator *estimator, const TNgPvtEpochFix *fix, unsigned axis)
+{
+    double matrix[64][NG_PVT_COLUMNS] = {{0}}, rhs[64] = {0};
+    double result[NG_PVT_COLUMNS], covariance[NG_PVT_COLUMNS][NG_PVT_COLUMNS];
+    const int stationary = estimator->method == NG_PVT_KALMAN_STATIC;
+    const double interval = fix->interval;
+    const double origin = fix->position[axis];
+    double *state = estimator->state[axis];
+    double (*prior)[2] = estimator->covariance[axis];
+    if (!estimator->count) {
+        state[0] = origin;
+        state[1] = !stationary && fix->velocityAvailable ? fix->velocity[axis] : 0;
+        prior[0][0] = fix->positionVariance[axis];
+        prior[1][1] = fix->velocityAvailable ? fix->velocityVariance[axis] : 100.0;
+        return 1;
+    }
+    unsigned rows = 2;
+    if (stationary) {
+        const double sigma = sqrt(prior[0][0] + 0.0004 * interval);
+        matrix[0][0] = 1.0 / sigma;
+        rhs[0] = (state[0] - origin) / sigma;
+        matrix[1][0] = 1.0 / sqrt(fix->positionVariance[axis]);
+    } else {
+        double predicted[3] = {prior[0][0], prior[0][1], prior[1][1]};
+        PredictCovariance(predicted, interval);
+        matrix[0][0] = matrix[1][1] = 1.0;
+        rhs[0] = state[0] - origin + interval * state[1];
+        rhs[1] = state[1];
+        WhitenPair(matrix, rhs, 0, 2, predicted[0], predicted[1], predicted[2]);
+        matrix[rows++][0] = 1.0 / sqrt(fix->positionVariance[axis]);
+        if (fix->velocityAvailable) {
+            matrix[rows][1] = 1.0 / sqrt(fix->velocityVariance[axis]);
+            rhs[rows] = fix->velocity[axis] * matrix[rows][1];
+            ++rows;
+        }
+    }
+    if (!Solve(matrix, rhs, rows, stationary ? 1u : 2u, result, covariance)) {
+        return 0;
+    }
+    state[0] = origin + result[0];
+    state[1] = stationary ? 0 : result[1];
+    for (unsigned row = 0; row < 2; ++row) {
+        for (unsigned column = 0; column < 2; ++column) {
+            prior[row][column] = covariance[row][column];
+        }
+    }
+    return 1;
+}
+
+/** Solve the whole finite graph by QR. Unary factors encode the GNSS epoch
+ * solutions. Binary factors encode position/velocity propagation and its
+ * process covariance. A broad velocity prior anchors a missing first Doppler. */
+static int GraphAxis(const TNgPvtEstimator *estimator, unsigned axis,
+                     const double positionWeights[NG_PVT_GRAPH_EPOCHS],
+                     double state[NG_PVT_GRAPH_EPOCHS][3][2])
+{
+    double matrix[64][NG_PVT_COLUMNS] = {{0}}, rhs[64] = {0};
+    double result[NG_PVT_COLUMNS];
+    const unsigned nodes = estimator->count;
+    const double origin = estimator->fixes[nodes - 1].position[axis];
+    unsigned rows = 0;
+    if (estimator->graphPriorAvailable) {
+        const double *boundary = estimator->graphPrior[axis];
+        const double *covariance = estimator->graphCovariance[axis];
+        matrix[0][0] = matrix[1][1] = 1;
+        rhs[0] = boundary[0] - origin;
+        rhs[1] = boundary[1];
+        WhitenPair(matrix, rhs, 0, 2 * nodes, covariance[0], covariance[1], covariance[2]);
+        rows = 2;
+    }
+    for (unsigned node = 0; node < nodes; ++node) {
+        const TNgPvtEpochFix *fix = &estimator->fixes[node];
+        const unsigned position = 2 * node, velocity = position + 1;
+        matrix[rows][position] = sqrt(positionWeights[node] / fix->positionVariance[axis]);
+        rhs[rows] = (fix->position[axis] - origin) * matrix[rows][position];
+        ++rows;
+        if (fix->velocityAvailable || (node == 0 && !estimator->graphPriorAvailable)) {
+            matrix[rows][velocity] =
+                fix->velocityAvailable ? 1.0 / sqrt(fix->velocityVariance[axis]) : 0.1;
+            rhs[rows] = fix->velocityAvailable ? fix->velocity[axis] * matrix[rows][velocity] : 0;
+            ++rows;
+        }
+        if (node) {
+            double noise[3];
+            MotionNoise(fix->interval, noise);
+            matrix[rows][position - 2] = -1;
+            matrix[rows][velocity - 2] = -fix->interval;
+            matrix[rows][position] = 1;
+            matrix[rows + 1][velocity - 2] = -1;
+            matrix[rows + 1][velocity] = 1;
+            WhitenPair(matrix, rhs, rows, 2 * nodes, noise[0], noise[1], noise[2]);
+            rows += 2;
+        }
+    }
+    if (!Solve(matrix, rhs, rows, 2 * nodes, result, NULL)) {
+        return 0;
+    }
+    for (unsigned node = 0; node < nodes; ++node) {
+        state[node][axis][0] = origin + result[2 * node];
+        state[node][axis][1] = result[2 * node + 1];
+    }
+    return 1;
+}
+
+/** Bounded Huber IRLS on the 3-D code-position factor, leaving Doppler
+ * and the motion factors at their nominal variances. */
+static int OptimizeGraph(TNgPvtEstimator *estimator)
+{
+    const double huberThreshold = 3.0;
+    double positionWeights[NG_PVT_GRAPH_EPOCHS];
+    double state[NG_PVT_GRAPH_EPOCHS][3][2];
+    for (unsigned node = 0; node < estimator->count; ++node) {
+        positionWeights[node] = 1;
+    }
+    for (unsigned iteration = 0; iteration < 4; ++iteration) {
+        estimator->graphOldestWeight = positionWeights[0];
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            if (!GraphAxis(estimator, axis, positionWeights, state)) {
+                return 0;
+            }
+        }
+        double maximumChange = 0;
+        for (unsigned node = 0; node < estimator->count; ++node) {
+            const TNgPvtEpochFix *fix = &estimator->fixes[node];
+            double normSquared = 0;
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                const double residual = state[node][axis][0] - fix->position[axis];
+                normSquared += residual * residual / fix->positionVariance[axis];
+            }
+            const double weight = huberThreshold / fmax(huberThreshold, sqrt(normSquared));
+            maximumChange = fmax(maximumChange, fabs(weight - positionWeights[node]));
+            positionWeights[node] = weight;
+        }
+        if (maximumChange < 0.001) {
+            break;
+        }
+    }
+    memcpy(estimator->state, state[estimator->count - 1], sizeof(estimator->state));
+    return 1;
+}
+
+void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
+                           const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
+                           double sampleRate, int broadcastIonosphere, int preferGpsL1c,
+                           const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution)
+{
+    TNgPvtEpochFix fix = {0};
+    const int temporal = method > NG_PVT_WEIGHTED_LMS && method < NG_PVT_METHOD_COUNT;
+    if ((unsigned)method >= NG_PVT_METHOD_COUNT || (temporal && !estimator)) {
+        memset(solution, 0, sizeof(*solution));
+        solution->method = method;
+        return;
+    }
+    ComputePreferredGps(channels, epoch, sample, sampleRate, broadcastIonosphere, preferGpsL1c,
+                        sbas, 64, method, temporal ? &fix : NULL, solution);
+    if (!temporal) {
+        if (estimator) {
+            memset(estimator, 0, sizeof(*estimator));
+        }
+        return;
+    }
+    if (!(sampleRate > 0) || !isfinite(sampleRate)) {
+        return;
+    }
+    if (estimator->epoch != epoch || estimator->method != method || sample < estimator->sample ||
+        (double)(sample - estimator->sample) / sampleRate > 5.0) {
+        memset(estimator, 0, sizeof(*estimator));
+    }
+    if (!solution->available) {
+        return;
+    }
+    if (estimator->count && sample == estimator->sample) {
+        solution->available = solution->velocityAvailable = 0;
+        return;
+    }
+    fix.interval =
+        estimator->count ? fmax(0.001, (double)(sample - estimator->sample) / sampleRate) : 0;
+    TNgPvtEstimator next = *estimator;
+    next.method = method;
+    next.epoch = epoch;
+    next.sample = sample;
+    if (method == NG_PVT_FACTOR_GRAPH) {
+        if (next.count == NG_PVT_GRAPH_EPOCHS) {
+            if (!MarginalizeOldest(&next)) {
+                solution->available = solution->velocityAvailable = 0;
+                return;
+            }
+            memmove(next.fixes, next.fixes + 1, (NG_PVT_GRAPH_EPOCHS - 1) * sizeof(next.fixes[0]));
+            --next.count;
+        }
+        next.fixes[next.count++] = fix;
+    }
+    if (method == NG_PVT_FACTOR_GRAPH) {
+        if (!OptimizeGraph(&next)) {
+            solution->available = solution->velocityAvailable = 0;
+            return;
+        }
+    } else {
+        RobustKalmanObservation(&next, &fix);
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            if (!KalmanAxis(&next, &fix, axis)) {
+                solution->available = solution->velocityAvailable = 0;
+                return;
+            }
+        }
+    }
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        solution->ecef[axis] = next.state[axis][0];
+        solution->velocity[axis] = next.state[axis][1];
+    }
+    Geodetic(solution->ecef, &solution->latitude, &solution->longitude, &solution->height);
+    if (!isfinite(solution->height) || fabs(solution->height) > 1e6) {
+        solution->available = solution->velocityAvailable = 0;
+        return;
+    }
+    solution->velocityAvailable =
+        solution->velocityAvailable || (method != NG_PVT_KALMAN_STATIC && estimator->count > 0);
+    if (!next.count) {
+        next.count = 1;
+    }
+    *estimator = next;
 }

@@ -882,6 +882,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
     {
         const TNgPvtSnapshot *s = &status->pvt;
         cJSON *p = cJSON_AddObjectToObject(object, "pvt");
+        String(p, "method", NgPvtMethodName(s->method));
         cJSON_AddBoolToObject(p, "available", s->available);
         cJSON_AddBoolToObject(p, "velocity_available", s->velocityAvailable);
         cJSON_AddNumberToObject(p, "startup_assistance", s->startupAssistance);
@@ -933,7 +934,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         Number(ionosphere, "gps", s->ionosphereCorrected[0]);
         Number(ionosphere, "galileo", s->ionosphereCorrected[1]);
         Number(ionosphere, "beidou", s->ionosphereCorrected[2]);
-        String(p, "model", "Broadcast LS, Hopfield and available broadcast ionosphere delays");
+        String(p, "model", "Broadcast ephemerides, Hopfield and eligible ionosphere corrections");
     }
     const unsigned analysisMask = status->modular ? mask & status->monitorActiveMask : mask;
     cJSON_AddItemToObject(object, "analysis", AnalysisJson(&status->analysis, analysisMask));

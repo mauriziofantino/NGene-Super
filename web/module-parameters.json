@@ -730,6 +730,20 @@
               ]
             },
             {
+              "key": "navigation.pvt_method",
+              "label": "Position estimator",
+              "type": "select",
+              "default": "lms",
+              "hint": "Select the estimator before starting the receiver. Kalman and factor graph use history from this run.",
+              "options": [
+                {"value": "lms", "label": "Least squares (LMS)"},
+                {"value": "weighted_lms", "label": "Weighted least squares"},
+                {"value": "kalman_static", "label": "Kalman (static)"},
+                {"value": "kalman_dynamic", "label": "Kalman (dynamic)"},
+                {"value": "factor_graph", "label": "Factor graph (GNSS)"}
+              ]
+            },
+            {
               "key": "navigation.gps_pvt_signal",
               "label": "Preferred GPS signal in PVT",
               "type": "select",

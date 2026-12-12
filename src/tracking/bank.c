@@ -16,6 +16,7 @@
 /** Receiver-owned pool. All allocation/assignment happens outside DSP jobs. */
 typedef struct {
     TNgEgnos *egnos;               /**< Optional GPS L1 augmentation channel. */
+    TNgPvtEstimator estimator;     /**< PVT history confined to this receiver pool. */
     TNgPvtSnapshot pvt;            /**< Last common-epoch code/Doppler solve. */
     TNgAssistance assistance;      /**< Profile-local aid, enabled only for live sources. */
     TNgTrackingSnapshot aided[64]; /**< Private common-epoch PVT candidates. */
@@ -139,6 +140,7 @@ static int Frame(TNgChannelPool *pool, const TNgIqView *window, TNgError *error)
          (window->meta.flags & NG_BLOCK_GAP))) {
         /* Active slots see the gap in this window and stop themselves (TRACKING to
          * HOLDOVER); Refresh then returns them to ACQUISITION after the barrier. */
+        memset(&pool->estimator, 0, sizeof(pool->estimator));
         memset(&pool->pvt, 0, sizeof(pool->pvt));
         pool->lastPvtSample = 0;
     }
@@ -397,12 +399,12 @@ static int Accumulate(TNgChannelPool *pool, const TNgIqView *window, TNgError *e
 }
 
 /** Solve one common sample using the selected tracking observations and live corrections. */
-static void ComputePoolPvt(const TNgChannelPool *pool, const TNgTrackingSnapshot channels[64],
+static void ComputePoolPvt(TNgChannelPool *pool, const TNgTrackingSnapshot channels[64],
                            TNgPvtSnapshot *solution)
 {
-    NgPvtComputePreferredGps(channels, pool->epoch, pool->expected, pool->sampleRate,
-                             pool->config.broadcastIonosphere, pool->config.preferGpsL1c,
-                             NgEgnosCorrections(pool->egnos), solution);
+    NgPvtComputeEstimated(&pool->estimator, pool->config.pvtMethod, channels, pool->epoch,
+                          pool->expected, pool->sampleRate, pool->config.broadcastIonosphere,
+                          pool->config.preferGpsL1c, NgEgnosCorrections(pool->egnos), solution);
 }
 
 /** Schedule visible satellites and publish their uncertainty-aware first-pass bounds. */

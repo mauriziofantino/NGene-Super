@@ -8,6 +8,20 @@
 #define NG_TRACKING_EGNOS_SIGNAL                                                                   \
     4u /**< Presentation identifier, outside the PVT constellation enum. */
 
+/** Position estimator selected by the receiver profile. */
+typedef enum {
+    NG_PVT_LMS,
+    NG_PVT_WEIGHTED_LMS,
+    NG_PVT_KALMAN_STATIC,
+    NG_PVT_KALMAN_DYNAMIC,
+    NG_PVT_FACTOR_GRAPH,
+    NG_PVT_METHOD_COUNT
+} TNgPvtMethod;
+
+/** Stable configuration name and parser. */
+const char *NgPvtMethodName(TNgPvtMethod method);
+int NgPvtParseMethod(const char *text, TNgPvtMethod *method);
+
 /** User settings for one DLL, FLL or PLL coefficient calculation. */
 typedef struct {
     double bandwidthHz; /**< Requested one-sided loop noise bandwidth in hertz. */
@@ -48,6 +62,7 @@ typedef struct {
                           one-lane recurrence only by double rounding. */
     unsigned mixerBits;      /**< 0: precise recurrence; 8: signed-byte mixer, 16-level carrier. */
     int egnosEnabled;        /**< Search, track and apply EGNOS L1 corrections. */
+    TNgPvtMethod pvtMethod;  /**< Position estimator, frozen with the receiver profile. */
     int broadcastIonosphere; /**< Apply satellite broadcast ionosphere corrections in PVT. */
     int preferGpsL1c;        /**< Prefer eligible L1C observations over C/A for the same PRN. */
     TNgStartMode startMode;  /**< Cold, offline Warm or provider-assisted live start. */

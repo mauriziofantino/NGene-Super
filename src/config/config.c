@@ -319,6 +319,9 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
         }
         return NG_OK;
     }
+    if (strcmp(key, "navigation.pvt_method") == 0) {
+        return NgPvtParseMethod(value, &c->tracking.pvtMethod);
+    }
     if (strcmp(key, "navigation.gps_pvt_signal") == 0) {
         if (strcmp(value, "l1ca") == 0 || strcmp(value, "l1c") == 0) {
             c->tracking.preferGpsL1c = strcmp(value, "l1c") == 0;
@@ -775,6 +778,9 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
     if (config == NULL) {
         return NgFail(error, "Missing config");
     }
+    if ((unsigned)config->tracking.pvtMethod >= NG_PVT_METHOD_COUNT) {
+        return NgFail(error, "Invalid position estimator");
+    }
     if (config->tracking.startMode < NG_START_COLD ||
         config->tracking.startMode > NG_START_ASSISTED ||
         !(config->tracking.assistanceDopplerHz >= 0 &&
@@ -1036,6 +1042,7 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
             config->tracking.egnosSpacingChips, config->tracking.cn0CutoffDbHz);
     fprintf(output, "\n[navigation]\nbroadcast_ionosphere=%s\n",
             config->tracking.broadcastIonosphere ? "true" : "false");
+    fprintf(output, "pvt_method=%s\n", NgPvtMethodName(config->tracking.pvtMethod));
     fprintf(output, "gps_pvt_signal=%s\n", config->tracking.preferGpsL1c ? "l1c" : "l1ca");
     const char *startMode = config->tracking.startMode == NG_START_ASSISTED ? "assisted"
                             : config->tracking.startMode == NG_START_WARM   ? "warm"

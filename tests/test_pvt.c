@@ -78,6 +78,120 @@ static void CheckDop(const TNgPvtSnapshot *s)
     CHECK(fabs(s->vdop - sqrt(augmented[2][columns + 2])) < 1e-8);
 }
 
+/** Compare a moving Doppler-driven estimate to the static model on the same epochs. */
+static void Estimators(TNgTrackingSnapshot channels[64], const double receiver[3])
+{
+    TNgPvtEstimator staticFilter = {0}, dynamicFilter = {0}, graph = {0};
+    TNgPvtSnapshot weighted, stationary, moving, smoothed;
+    double initial[10], firstPosition = 0;
+    for (unsigned index = 0; index < 10; ++index) {
+        initial[index] = channels[index].navigation.transmitTimeSeconds;
+    }
+    for (unsigned methodIndex = 0; methodIndex < NG_PVT_METHOD_COUNT; ++methodIndex) {
+        const TNgPvtMethod method = (TNgPvtMethod)methodIndex;
+        TNgPvtMethod parsed = NG_PVT_METHOD_COUNT;
+        CHECK(NgPvtParseMethod(NgPvtMethodName(method), &parsed) == NG_OK && method == parsed);
+    }
+    TNgPvtMethod parsed = NG_PVT_LMS;
+    CHECK(NgPvtParseMethod("unknown", &parsed) == NG_ERROR && parsed == NG_PVT_LMS);
+    TNgPvtSnapshot unweighted;
+    channels[2].navigation.transmitTimeSeconds -= 12.0 / C;
+    channels[2].cn0Valid = 1;
+    channels[2].cn0DbHz = 30;
+    NgPvtComputeWithIonosphere(channels, 7, 2400000, 2400000, 0, &unweighted);
+    NgPvtComputeEstimated(NULL, NG_PVT_WEIGHTED_LMS, channels, 7, 2400000, 2400000, 0, 0, NULL,
+                          &weighted);
+    CHECK(unweighted.available);
+    CHECK(weighted.available);
+    double weightedError = 0, unweightedError = 0;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        weightedError = hypot(weightedError, weighted.ecef[axis] - receiver[axis]);
+        unweightedError = hypot(unweightedError, unweighted.ecef[axis] - receiver[axis]);
+    }
+    CHECK(weightedError < unweightedError);
+    channels[2].cn0Valid = 0;
+    for (unsigned step = 0; step < 9; ++step) {
+        const uint64_t sample = 2400000u + 1200000u * step;
+        const double nominalX = 6.0 * step;
+        double dopplerOffset[10];
+        const double codeBiasX = step == 8 ? 250.0 : step == 1 ? 3.0 : 0;
+        for (unsigned index = 0; index < 10; ++index) {
+            TNgTrackingSnapshot *channel = &channels[index];
+            double satellite[3], velocity[3], clock, drift;
+            CHECK(NgPvtSatellite(&channel->navigation.broadcast, channel->constellation,
+                                 initial[index], satellite, velocity, &clock, &drift));
+            double distance = 0;
+            const double shift[3] = {nominalX + codeBiasX, -1.5 * step, 0.5 * step};
+            double difference[3];
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                difference[axis] = receiver[axis] - satellite[axis];
+                distance += difference[axis] * difference[axis];
+            }
+            dopplerOffset[index] = -difference[0] / sqrt(distance) * 70.0 * 1575420000.0 / C;
+            double projected = 0;
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                projected += difference[axis] * shift[axis] / sqrt(distance);
+            }
+            channel->navigation.transmitTimeSeconds = initial[index] - projected / C;
+            channel->endSample = sample;
+        }
+        NgPvtComputeEstimated(NULL, NG_PVT_WEIGHTED_LMS, channels, 7, sample, 2400000, 0, 0, NULL,
+                              &weighted);
+        NgPvtComputeEstimated(&staticFilter, NG_PVT_KALMAN_STATIC, channels, 7, sample, 2400000, 0,
+                              0, NULL, &stationary);
+        TNgPvtEstimator dopplerFilter = dynamicFilter;
+        NgPvtComputeEstimated(&dynamicFilter, NG_PVT_KALMAN_DYNAMIC, channels, 7, sample, 2400000,
+                              0, 0, NULL, &moving);
+        NgPvtComputeEstimated(&graph, NG_PVT_FACTOR_GRAPH, channels, 7, sample, 2400000, 0, 0, NULL,
+                              &smoothed);
+        CHECK(weighted.available && stationary.available && moving.available && smoothed.available);
+        CHECK(fabs(weighted.ecef[0] - (receiver[0] + nominalX + codeBiasX)) < 0.25);
+        if (!step) {
+            firstPosition = stationary.ecef[0];
+        }
+        if (step < 8) {
+            CHECK(stationary.velocity[0] == 0 && fabs(moving.velocity[0] - 12) < 0.1);
+            CHECK(fabs(moving.ecef[0] - (receiver[0] + nominalX)) < 2.5);
+            CHECK(fabs(smoothed.ecef[0] - moving.ecef[0]) < 1e-6);
+        } else {
+            const double trueX = receiver[0] + nominalX;
+            CHECK(fabs(moving.ecef[0] - trueX) < 0.1 * codeBiasX);
+            CHECK(fabs(smoothed.ecef[0] - trueX) < 0.1 * codeBiasX);
+        }
+        if (step == 7) {
+            TNgPvtSnapshot corrupted, protectedFix;
+            for (unsigned index = 0; index < 10; ++index) {
+                channels[index].dopplerHz += dopplerOffset[index];
+            }
+            NgPvtComputeEstimated(NULL, NG_PVT_WEIGHTED_LMS, channels, 7, sample, 2400000, 0, 0,
+                                  NULL, &corrupted);
+            NgPvtComputeEstimated(&dopplerFilter, NG_PVT_KALMAN_DYNAMIC, channels, 7, sample,
+                                  2400000, 0, 0, NULL, &protectedFix);
+            CHECK(corrupted.velocityAvailable && protectedFix.velocityAvailable);
+            CHECK(fabs(corrupted.velocity[0] - 82.0) < 0.1);
+            CHECK(fabs(protectedFix.velocity[0] - 12.0) < 0.6 * 70.0);
+            for (unsigned index = 0; index < 10; ++index) {
+                channels[index].dopplerHz -= dopplerOffset[index];
+            }
+            CHECK(stationary.ecef[0] - firstPosition > 12 &&
+                  stationary.ecef[0] - firstPosition < 30);
+        }
+    }
+    CHECK(graph.count == NG_PVT_GRAPH_EPOCHS && graph.graphPriorAvailable);
+    for (unsigned index = 0; index < 10; ++index) {
+        channels[index].epoch = 8;
+    }
+    NgPvtComputeEstimated(&graph, NG_PVT_FACTOR_GRAPH, channels, 8, graph.sample, 2400000, 0, 0,
+                          NULL, &smoothed);
+    CHECK(smoothed.available && graph.count == 1 && graph.epoch == 8 && !graph.graphPriorAvailable);
+    CHECK(fabs(smoothed.ecef[0] - weighted.ecef[0]) < 1e-8);
+    for (unsigned index = 0; index < 10; ++index) {
+        channels[index].epoch = 7;
+        channels[index].endSample = 2400000;
+        channels[index].navigation.transmitTimeSeconds = initial[index];
+    }
+}
+
 /** Create a diverse healthy circular-orbit constellation and exact synthetic transmit times. */
 static void Fixture(unsigned mask, int rollover)
 {
@@ -170,6 +284,9 @@ static void Fixture(unsigned mask, int rollover)
     CHECK(solution.dopAvailable && solution.skyCount == 10);
     CHECK(solution.residualRms < 0.02);
     CheckDop(&solution);
+    if (mask == 7 && !rollover) {
+        Estimators(channels, receiver);
+    }
     if (mask == 1 || mask == 3) {
         TNgPvtSnapshot refit;
         double transmitTime = channels[2].navigation.transmitTimeSeconds;

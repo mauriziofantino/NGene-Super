@@ -76,7 +76,7 @@ The [frontend stream decision record](FRONTEND_STREAM_DECISIONS.md) records comp
 Windows SiGe USB checks and current stream/display contracts. The [arithmetic review plan](PIANO_ARITMETICHE.md)
 defines the next kernel work for the receiver and RF monitor. The [DSP options study](DSP_OPTIONS_PLAN.md)
 records earlier evidence for the comparison.
-GPS/Galileo DLL/FLL/PLL, multi-correlator tracking, bounded slot allocation and a shared tracking pool are integrated with the limits in [TRACKING.md](TRACKING.md). GPS LNAV, Galileo I/NAV, consistent ephemeris caches, common-epoch code/Doppler and unweighted broadcast PVT are integrated. Full Classic supervision, weighted/adaptive PNT, ionosphere/smoothing and integrity qualification remain pending. The increments
+GPS/Galileo DLL/FLL/PLL, multi-correlator tracking, bounded slot allocation and a shared tracking pool are integrated with the limits in [TRACKING.md](TRACKING.md). GPS LNAV, Galileo I/NAV, consistent ephemeris caches, common-epoch code/Doppler and selectable broadcast PVT estimators are integrated. Full Classic supervision, tightly coupled estimation and integrity qualification remain pending. See [position estimators](PVT_ESTIMATORS.md). The increments
 below retain their platform and RF validation requirements even where adapter or replay
 support exists.
 
