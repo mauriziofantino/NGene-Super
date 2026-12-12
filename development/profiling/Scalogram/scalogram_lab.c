@@ -3,6 +3,7 @@
 #include "ngene/dsp/search.h"
 #include "platform/platform.h"
 #include "dsp/sample_backend.h"
+#include "dsp/search_plan.h"
 #ifndef NG_SSE2
 #define NG_SSE2 0
 #endif
@@ -13,7 +14,7 @@
 #include <string.h>
 
 #define NG_LAB_CELLS (NG_WAVELET_SCALES * NG_WAVELET_TIMES)
-#define NG_LAB_CASES 5
+#define NG_LAB_CASES 6
 #define NG_LAB_TRIALS 9
 #define NG_LAB_LOG_REPEATS 20000
 #define NG_LAB_FRAME_REPEATS 4000
@@ -26,12 +27,31 @@ typedef struct {
     TNgComplex spectrum[NG_WAVELET_PAIRS]; /**< Forward frame spectrum. */
     TNgComplex work[NG_WAVELET_PAIRS];     /**< Per-scale inverse workspace. */
     double powers[NG_LAB_CASES]
-                 [NG_LAB_CELLS];        /**< Identical clamped linear inputs for both logs. */
-    float display[NG_LAB_CELLS];        /**< Time-major dBFS output. */
-    unsigned centers[NG_WAVELET_TIMES]; /**< Interior sample indices. */
+                 [NG_LAB_CELLS];          /**< Identical clamped linear inputs for both logs. */
+    float display[NG_LAB_CELLS];          /**< Time-major dBFS output. */
+    unsigned centers[NG_WAVELET_TIMES];   /**< Interior sample indices. */
+    unsigned reverse[NG_WAVELET_PAIRS];   /**< 1024-point bit reversal table. */
+    TNgComplex scratch[NG_WAVELET_PAIRS]; /**< Out-of-place buffer for the fused start. */
 } TNgScalogramLab;
 
+/** @brief Continue the shared FFT after the fused radix-4 start (1024-point lab only). */
+void NgLabFftTail(const TNgSearchFft *plan, TNgComplex *values, int inverse);
+
 static volatile float sink;
+
+/** @brief Select the lab candidates without changing the receiver configuration. */
+typedef enum {
+    NG_LAB_FLOAT,
+    NG_LAB_FUSED,
+    NG_LAB_PRECISE,
+    NG_LAB_SCALED,
+    NG_LAB_VARIANTS
+} TNgLabVariant;
+
+static const char *const variantNames[] = {"float", "float-fused", "int32-precise", "q14-scaled"};
+static const TNgSearchFftMode variantModes[] = {NG_SEARCH_FFT_FLOAT, NG_SEARCH_FFT_FLOAT,
+                                                NG_SEARCH_FFT_INTEGER_PRECISE,
+                                                NG_SEARCH_FFT_INTEGER_SCALED};
 
 /** @brief Evaluate the current scalar display conversion on positive, already clamped powers. */
 static void Reference(const double *power, float *dbfs, size_t count)
@@ -81,9 +101,10 @@ static void Vector(const double *power, float *dbfs, size_t count)
 }
 
 /** @brief Populate the cached Morlet bank using the production support and signed centers. */
-static void Prepare(TNgScalogramLab *lab)
+static void Prepare(TNgScalogramLab *lab, TNgSearchFft *plan, TNgSearchFftMode mode)
 {
     const double tau = 6.28318530717958647692;
+    memset(lab->kernels, 0, sizeof(lab->kernels));
     for (unsigned scale = 0; scale < NG_WAVELET_SCALES; ++scale) {
         const int signedScale = (int)scale - NG_WAVELET_SCALES / 2;
         const int band = signedScale < 0 ? -1 - signedScale : signedScale;
@@ -105,7 +126,7 @@ static void Prepare(TNgScalogramLab *lab)
             lab->kernels[scale][index].i /= (float)gain;
             lab->kernels[scale][index].q /= (float)gain;
         }
-        NgSearchFftExecute(lab->plan, lab->kernels[scale], 0);
+        NgSearchFftExecuteMode(plan, lab->kernels[scale], 0, mode);
     }
     const unsigned intervals = NG_WAVELET_TIMES - 1;
     const unsigned span = NG_WAVELET_PAIRS - 1 - 2 * NG_WAVELET_MARGIN;
@@ -135,6 +156,14 @@ static void Fixtures(TNgScalogramLab *lab)
         lab->inputs[2][index].q = (float)((double)(random >> 8) / 16777216.0 - 0.5) * 0.0625f;
         lab->inputs[3][index] =
             (TNgComplex){(float)(0.005 * cos(chirp)), (float)(0.005 * sin(chirp))};
+        const double weak = -tau * index / 4.0;
+        lab->inputs[4][index] = (TNgComplex){(float)(0.85 * cos(tone) + 1e-4 * cos(weak)),
+                                             (float)(0.85 * sin(tone) + 1e-4 * sin(weak))};
+        unsigned value = index;
+        for (unsigned bits = 1; bits < NG_WAVELET_PAIRS; bits <<= 1) {
+            lab->reverse[index] = (lab->reverse[index] << 1) | (value & 1);
+            value >>= 1;
+        }
     }
 }
 
@@ -152,19 +181,87 @@ static int Replay(TNgScalogramLab *lab, const char *path)
         return 0;
     }
     for (size_t index = 0; index < count; ++index) {
-        lab->inputs[4][index] = (TNgComplex){samples[index].i / 128.0f, samples[index].q / 128.0f};
+        lab->inputs[5][index] = (TNgComplex){samples[index].i / 128.0f, samples[index].q / 128.0f};
     }
     return 1;
 }
 
-/** @brief Run the same transform and power extraction for both display paths. */
-static void Frame(TNgScalogramLab *lab, unsigned fixture, double *powers, int scalarDisplay)
+#if NG_SSE2
+/** @brief Load two indexed complex values into independent halves of a vector. */
+static __m128 GatherPair(const TNgComplex *input, unsigned first, unsigned second)
 {
-    memcpy(lab->spectrum, lab->inputs[fixture], sizeof(lab->spectrum));
-    NgSearchFftExecute(lab->plan, lab->spectrum, 0);
+    const __m128i low = _mm_loadl_epi64((const __m128i *)(const void *)(input + first));
+    const __m128i high = _mm_loadl_epi64((const __m128i *)(const void *)(input + second));
+    return _mm_castsi128_ps(_mm_unpacklo_epi64(low, high));
+}
+#endif
+
+/** @brief Gather the bit-reversed operands and perform the initial radix-4 butterfly. */
+static void FusedStart(const TNgComplex *input, TNgComplex *output, const unsigned *reverse,
+                       int inverse)
+{
+#if NG_SSE2
+    const __m128 rotationSign = inverse ? _mm_setr_ps(-0.0f, 0, 0, 0) : _mm_setr_ps(0, -0.0f, 0, 0);
+#endif
+    for (unsigned index = 0; index < NG_WAVELET_PAIRS; index += 4) {
+#if NG_SSE2
+        const __m128 even = GatherPair(input, reverse[index], reverse[index + 2]);
+        const __m128 odd = GatherPair(input, reverse[index + 1], reverse[index + 3]);
+        const __m128 sum = _mm_add_ps(even, odd);
+        const __m128 difference = _mm_sub_ps(even, odd);
+        const __m128 highSum = _mm_movehl_ps(sum, sum);
+        const __m128 highDifference =
+            _mm_shuffle_ps(difference, difference, _MM_SHUFFLE(0, 0, 2, 3));
+        const __m128 turn = _mm_xor_ps(highDifference, rotationSign);
+        const __m128 first = _mm_add_ps(sum, highSum);
+        const __m128 second = _mm_add_ps(difference, turn);
+        const __m128 third = _mm_sub_ps(sum, highSum);
+        const __m128 fourth = _mm_sub_ps(difference, turn);
+        _mm_storeu_ps((float *)(void *)(output + index), _mm_movelh_ps(first, second));
+        _mm_storeu_ps((float *)(void *)(output + index + 2), _mm_movelh_ps(third, fourth));
+#else
+        const TNgComplex first = input[reverse[index]], second = input[reverse[index + 1]];
+        const TNgComplex third = input[reverse[index + 2]], fourth = input[reverse[index + 3]];
+        const TNgComplex sumA = {first.i + second.i, first.q + second.q};
+        const TNgComplex sumB = {third.i + fourth.i, third.q + fourth.q};
+        const TNgComplex diffA = {first.i - second.i, first.q - second.q};
+        const TNgComplex diffB = {third.i - fourth.i, third.q - fourth.q};
+        const TNgComplex turn = {inverse ? -diffB.q : diffB.q, inverse ? diffB.i : -diffB.i};
+        output[index] = (TNgComplex){sumA.i + sumB.i, sumA.q + sumB.q};
+        output[index + 1] = (TNgComplex){diffA.i + turn.i, diffA.q + turn.q};
+        output[index + 2] = (TNgComplex){sumA.i - sumB.i, sumA.q - sumB.q};
+        output[index + 3] = (TNgComplex){diffA.i - turn.i, diffA.q - turn.q};
+#endif
+    }
+}
+
+/** @brief Run the fused start followed by the unmodified shared FFT continuation. */
+static void FusedTransform(const TNgScalogramLab *lab, const TNgComplex *input, TNgComplex *output,
+                           int inverse)
+{
+    FusedStart(input, output, lab->reverse, inverse);
+    NgLabFftTail(lab->plan, output, inverse);
+}
+
+/** @brief Run the same transform and power extraction for both display paths. */
+static void Frame(TNgScalogramLab *lab, unsigned fixture, double *powers, int scalarDisplay,
+                  TNgLabVariant variant, TNgSearchFft *plan)
+{
+    const TNgSearchFftMode mode = variantModes[variant];
+    if (variant == NG_LAB_FUSED) {
+        FusedTransform(lab, lab->inputs[fixture], lab->spectrum, 0);
+    } else {
+        memcpy(lab->spectrum, lab->inputs[fixture], sizeof(lab->spectrum));
+        NgSearchFftExecuteMode(plan, lab->spectrum, 0, mode);
+    }
     for (unsigned scale = 0; scale < NG_WAVELET_SCALES; ++scale) {
-        NgSearchMultiply(lab->work, lab->spectrum, lab->kernels[scale], NG_WAVELET_PAIRS);
-        NgSearchFftExecute(lab->plan, lab->work, 1);
+        if (variant == NG_LAB_FUSED) {
+            NgSearchMultiply(lab->scratch, lab->spectrum, lab->kernels[scale], NG_WAVELET_PAIRS);
+            FusedTransform(lab, lab->scratch, lab->work, 1);
+        } else {
+            NgSearchMultiply(lab->work, lab->spectrum, lab->kernels[scale], NG_WAVELET_PAIRS);
+            NgSearchFftExecuteMode(plan, lab->work, 1, mode);
+        }
         for (unsigned timeIndex = 0; timeIndex < NG_WAVELET_TIMES; ++timeIndex) {
             const TNgComplex value = lab->work[lab->centers[timeIndex]];
             const size_t index = timeIndex * NG_WAVELET_SCALES + scale;
@@ -211,7 +308,7 @@ static double Measure(TNgScalogramLab *lab, unsigned count, int vector, int comp
         const unsigned fixture = iteration % count;
         double *power = lab->powers[fixture];
         if (complete) {
-            Frame(lab, fixture, power, !vector);
+            Frame(lab, fixture, power, !vector, NG_LAB_FLOAT, lab->plan);
         }
         if (vector) {
             Vector(power, lab->display, NG_LAB_CELLS);
@@ -242,6 +339,129 @@ static void Timings(TNgScalogramLab *lab, unsigned count, int complete)
            scalar[4], scalar[0], scalar[8], vector[4], vector[0], vector[8]);
 }
 
+/** @brief Verify fused FFT/IFFT parity before using the candidate in the scalogram. */
+static int FusedParity(TNgScalogramLab *lab, unsigned count)
+{
+    size_t differences = 0;
+    for (unsigned fixture = 0; fixture < count; ++fixture) {
+        for (int inverse = 0; inverse <= 1; ++inverse) {
+            memcpy(lab->work, lab->inputs[fixture], sizeof(lab->work));
+            NgSearchFftExecute(lab->plan, lab->work, inverse);
+            FusedTransform(lab, lab->inputs[fixture], lab->scratch, inverse);
+            for (unsigned index = 0; index < NG_WAVELET_PAIRS; ++index) {
+                differences +=
+                    memcmp(&lab->work[index], &lab->scratch[index], sizeof(lab->work[index])) != 0;
+            }
+        }
+    }
+    printf("fused FFT/IFFT bit mismatches=%zu/%u complex bins\n", differences,
+           count * 2 * NG_WAVELET_PAIRS);
+    return differences == 0;
+}
+
+/** @brief Report dB error and newly visible cells relative to float. */
+static int CandidateError(const TNgScalogramLab *lab, TNgLabVariant variant, unsigned fixture,
+                          const char *label)
+{
+    unsigned visible = 0, newVisible = 0, ridgeChanges = 0;
+    double max = 0, square = 0, allMax = 0;
+    const double *reference = lab->powers[fixture];
+    for (unsigned timeIndex = 0; timeIndex < NG_WAVELET_TIMES; ++timeIndex) {
+        const unsigned base = timeIndex * NG_WAVELET_SCALES;
+        unsigned referenceRidge = 0, candidateRidge = 0;
+        for (unsigned scale = 0; scale < NG_WAVELET_SCALES; ++scale) {
+            const unsigned index = base + scale;
+            const double expected = (float)(10.0 * log10(reference[index]));
+            const double actual = lab->display[index];
+            if (!isfinite(actual)) {
+                return 0;
+            }
+            const double error = fabs(actual - expected);
+            allMax = fmax(allMax, error);
+            if (expected >= -80) {
+                ++visible;
+                max = fmax(max, error);
+                square += error * error;
+            } else if (actual >= -80) {
+                ++newVisible;
+            }
+            if (reference[index] > reference[base + referenceRidge]) {
+                referenceRidge = scale;
+            }
+            if (lab->display[index] > lab->display[base + candidateRidge]) {
+                candidateRidge = scale;
+            }
+        }
+        if (reference[base + referenceRidge] >= 1e-8 && candidateRidge != referenceRidge) {
+            ++ridgeChanges;
+        }
+    }
+    printf(
+        "%s %s visible=%u max=%.7g dB rms=%.7g dB all-max=%.7g dB new-visible=%u ridge-changes=%u",
+        variantNames[variant], label, visible, max, visible ? sqrt(square / visible) : 0, allMax,
+        newVisible, ridgeChanges);
+    if (fixture == 4) {
+        const unsigned weakIndex = (NG_WAVELET_TIMES / 2) * NG_WAVELET_SCALES;
+        printf(" weak-ref=%.7g dBFS weak-test=%.7g dBFS", 10 * log10(reference[weakIndex]),
+               (double)lab->display[weakIndex]);
+    }
+    putchar('\n');
+    return variant != NG_LAB_FUSED || allMax == 0;
+}
+
+/** @brief Time one complete stride-through-fixtures run, excluding filter-bank setup. */
+static double MeasureCandidate(TNgScalogramLab *lab, unsigned count, TNgLabVariant variant,
+                               TNgSearchFft *plan)
+{
+    const unsigned repeats = 1800;
+    const double started = NgThreadCpuSeconds();
+    for (unsigned iteration = 0; iteration < repeats; ++iteration) {
+        Frame(lab, iteration % count, NULL, 1, variant, plan);
+        sink = lab->display[iteration % NG_LAB_CELLS];
+    }
+    return 1e6 * (NgThreadCpuSeconds() - started) / repeats;
+}
+
+/** @brief Compare existing FFT arithmetic independently of the experimental SIMD logarithm. */
+static int Candidates(TNgScalogramLab *lab, unsigned count, const char *const *labels)
+{
+    int valid = FusedParity(lab, count);
+    TNgSearchFft *plans[NG_LAB_VARIANTS] = {lab->plan, lab->plan, NULL, NULL};
+    for (unsigned index = NG_LAB_PRECISE; index <= NG_LAB_SCALED; ++index) {
+        if (NgSearchFftCreateForMode(NG_WAVELET_PAIRS, variantModes[index], &plans[index], NULL) !=
+            NG_OK) {
+            fprintf(stderr, "Cannot create lab plan for %s\n", variantNames[index]);
+            valid = 0;
+        }
+    }
+    if (plans[NG_LAB_PRECISE] && plans[NG_LAB_SCALED]) {
+        for (unsigned index = NG_LAB_FUSED; index < NG_LAB_VARIANTS; ++index) {
+            const TNgLabVariant variant = (TNgLabVariant)index;
+            Prepare(lab, plans[index], variantModes[index]);
+            for (unsigned fixture = 0; fixture < count; ++fixture) {
+                Frame(lab, fixture, NULL, 1, variant, plans[index]);
+                valid &= CandidateError(lab, variant, fixture, labels[fixture]);
+            }
+        }
+        double timing[NG_LAB_VARIANTS][NG_LAB_TRIALS];
+        for (unsigned trial = 0; trial < NG_LAB_TRIALS; ++trial) {
+            for (unsigned step = 0; step < NG_LAB_VARIANTS; ++step) {
+                const TNgLabVariant variant = (TNgLabVariant)((step + trial) % NG_LAB_VARIANTS);
+                Prepare(lab, plans[variant], variantModes[variant]);
+                timing[variant][trial] = MeasureCandidate(lab, count, variant, plans[variant]);
+            }
+        }
+        for (unsigned index = 0; index < NG_LAB_VARIANTS; ++index) {
+            qsort(timing[index], NG_LAB_TRIALS, sizeof(timing[index][0]), Compare);
+            printf("FFT mode %s frame CPU=%.3f us [%.3f,%.3f]\n", variantNames[index],
+                   timing[index][4], timing[index][0], timing[index][8]);
+        }
+    }
+    NgSearchFftDestroy(plans[NG_LAB_PRECISE]);
+    NgSearchFftDestroy(plans[NG_LAB_SCALED]);
+    return valid;
+}
+
 /** @brief Measure in-place bit reversal and the first radix-4 stage at 1024 points.
  * This standalone timing is a diagnostic baseline, not a split of the production FFT timer.
  */
@@ -257,11 +477,20 @@ static void FftBaseline(TNgScalogramLab *lab)
         }
     }
     const unsigned repeats = 120000;
-    double timings[4][NG_LAB_TRIALS];
+    double timings[6][NG_LAB_TRIALS];
     for (unsigned trial = 0; trial < NG_LAB_TRIALS; ++trial) {
-        for (unsigned mode = 0; mode < 4; ++mode) {
+        for (unsigned mode = 0; mode < 6; ++mode) {
             const double start = NgMonotonicSeconds();
             for (unsigned iteration = 0; iteration < repeats; ++iteration) {
+                if (mode >= 4) {
+                    if (mode == 4) {
+                        FusedStart(lab->inputs[iteration % 4], lab->work, lab->reverse, 1);
+                    } else {
+                        FusedTransform(lab, lab->inputs[iteration % 4], lab->work, 1);
+                    }
+                    sink = lab->work[iteration % NG_WAVELET_PAIRS].i;
+                    continue;
+                }
                 memcpy(lab->work, lab->inputs[iteration % 4], sizeof(lab->work));
                 if (mode == 3) {
                     NgSearchFftExecute(lab->plan, lab->work, 1);
@@ -292,12 +521,13 @@ static void FftBaseline(TNgScalogramLab *lab)
             timings[mode][trial] = 1e6 * (NgMonotonicSeconds() - start) / repeats;
         }
     }
-    for (unsigned mode = 0; mode < 4; ++mode) {
+    for (unsigned mode = 0; mode < 6; ++mode) {
         qsort(timings[mode], NG_LAB_TRIALS, sizeof(timings[mode][0]), Compare);
     }
     printf(
         "FFT 1024 copy=%.3f us copy+permute=%.3f us copy+permute+radix4=%.3f us copy+IFFT=%.3f us\n",
         timings[0][4], timings[1][4], timings[2][4], timings[3][4]);
+    printf("FFT 1024 fused-start=%.3f us fused-IFFT=%.3f us\n", timings[4][4], timings[5][4]);
 }
 
 /** @brief Run the characterization outside the service and return failure on tolerance violation. */
@@ -308,7 +538,7 @@ int main(int argc, char **argv)
         NgSearchFftCreate(NG_WAVELET_PAIRS, &lab.plan, NULL) != NG_OK) {
         return EXIT_FAILURE;
     }
-    unsigned count = 4;
+    unsigned count = 5;
     Fixtures(&lab);
     if (argc == 2) {
         if (!Replay(&lab, argv[1])) {
@@ -320,11 +550,12 @@ int main(int argc, char **argv)
     }
     printf("backend=%s fixtures=%u trials=%d\n",
            NG_SSE2 ? "SSE2 binary64 polynomial" : "scalar only", count, NG_LAB_TRIALS);
-    Prepare(&lab);
-    const char *const labels[] = {"tone", "burst", "noise", "chirp", "recorded-CI8"};
+    Prepare(&lab, lab.plan, NG_SEARCH_FFT_FLOAT);
+    const char *const labels[] = {"tone",        "burst", "noise", "chirp", "strong-and-weak-tone",
+                                  "recorded-CI8"};
     int valid = 1;
     for (unsigned fixture = 0; fixture < count; ++fixture) {
-        Frame(&lab, fixture, lab.powers[fixture], 0);
+        Frame(&lab, fixture, lab.powers[fixture], 0, NG_LAB_FLOAT, lab.plan);
         valid &= Error(labels[fixture], lab.powers[fixture], NG_LAB_CELLS);
     }
     double sweep[NG_LAB_CELLS];
@@ -337,6 +568,7 @@ int main(int argc, char **argv)
     Timings(&lab, count, 0);
     Timings(&lab, count, 1);
     FftBaseline(&lab);
+    valid &= Candidates(&lab, count, labels);
     NgSearchFftDestroy(lab.plan);
     return valid ? EXIT_SUCCESS : EXIT_FAILURE;
 }
