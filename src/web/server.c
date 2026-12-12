@@ -486,6 +486,8 @@ static cJSON *AnalysisConfigJson(const TNgAnalysisConfig *c)
     Number(o, "fft_size", (double)c->fftSize);
     Number(o, "zoom_factor", c->zoomFactor);
     Number(o, "zoom_offset_hz", c->zoomOffsetHz);
+    String(o, "wavelet_family", NgWaveletName(c->waveletFamily));
+    Number(o, "wavelet_order", c->waveletOrder);
     String(o, "fft_mode",
            c->fftMode == NG_SEARCH_FFT_INTEGER_PRECISE  ? "integer_precise"
            : c->fftMode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled"
@@ -621,6 +623,8 @@ static cJSON *AnalysisJson(const TNgAnalysisSnapshot *s, unsigned mask)
     if ((mask & 4u) && s->waveletSequence) {
         cJSON *wavelet = cJSON_AddObjectToObject(o, "wavelet");
         Counter(wavelet, "sequence", s->waveletSequence);
+        String(wavelet, "family", NgWaveletName(s->config.waveletFamily));
+        Number(wavelet, "order", s->config.waveletOrder);
         Counter(wavelet, "epoch", s->waveletEpoch);
         Counter(wavelet, "first_sample", s->waveletFirst);
         Number(wavelet, "sample_rate_hz", s->sampleRateHz);
@@ -690,6 +694,7 @@ static int ReadAnalysisConfig(cJSON *body, TNgAnalysisConfig *out, TNgError *err
         UINT_FIELD("fft_size", fftSize)
         UINT_FIELD("zoom_factor", zoomFactor)
         REAL_FIELD("zoom_offset_hz", zoomOffsetHz)
+        UINT_FIELD("wavelet_order", waveletOrder)
         UINT_FIELD("overlap_percent", overlapPercent)
         UINT_FIELD("averages", averages)
         UINT_FIELD("histogram_pairs", histogramPairs)
@@ -715,7 +720,9 @@ static int ReadAnalysisConfig(cJSON *body, TNgAnalysisConfig *out, TNgError *err
             }
             continue;
         }
-        if (strcmp(key, "window") == 0) {
+        if (strcmp(key, "wavelet_family") == 0) {
+            out->waveletFamily = NgWaveletParse(v->valuestring);
+        } else if (strcmp(key, "window") == 0) {
             int w;
             for (w = NG_WINDOW_RECT; w <= NG_WINDOW_BLACKMAN_HARRIS; ++w) {
                 if (strcmp(v->valuestring, NgWindowName((TNgWindow)w)) == 0) {
@@ -910,7 +917,8 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         Number(ionosphere, "beidou", s->ionosphereCorrected[2]);
         String(p, "model", "Broadcast LS, Hopfield and available broadcast ionosphere delays");
     }
-    cJSON_AddItemToObject(object, "analysis", AnalysisJson(&status->analysis, mask));
+    const unsigned analysisMask = status->modular ? mask & status->monitorActiveMask : mask;
+    cJSON_AddItemToObject(object, "analysis", AnalysisJson(&status->analysis, analysisMask));
     {
         unsigned prn;
         cJSON *acquisition = cJSON_AddObjectToObject(object, "acquisition");
@@ -1680,11 +1688,10 @@ static int WaterfallReply(TNgWebServer *server, struct mg_connection *connection
     NgMutexUnlock(&server->commandMutex);
 
     int code;
-    if (NgControlWaterfallFreeze(server->control, runId, durationMs, fftSize, overlap, &capture,
-                                 &error) != NG_OK) {
-        code = Failure(connection, 409, error.message);
-    } else if (NgWaterfallCompute(&capture, &image, &error) != NG_OK) {
-        code = Failure(connection, 500, error.message);
+    const int result = NgControlWaterfallCapture(server->control, runId, durationMs, fftSize,
+                                                 overlap, &capture, &image, &error);
+    if (result != NG_OK) {
+        code = Failure(connection, result == NG_FULL ? 409 : 500, error.message);
     } else {
         const size_t count = (size_t)image.frames * image.bins;
         char *hex = malloc(2 * count + 1);

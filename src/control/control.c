@@ -71,6 +71,8 @@ struct TNgControl {
     int channelsRetired;
     /** Monitoring sample tap enable flag. */
     TNgAtomicInt monitorTap;
+    /** A frozen waterfall is computing outside the controller lock. */
+    int waterfallComputing;
     TNgTrackingBank
         *trackingBanks[NG_CONSTELLATION_COUNT]; /**< Run-owned composite registrations. */
     TNgAcquisition *beidouAcquisition;
@@ -378,8 +380,8 @@ static int Block(void *context, const TNgIqView *view, TNgError *error)
     TNgControl *c = context;
     int result = NG_OK;
     /* Lifetime: analysis is published before thread start, destroyed only after join. */
-    NgAnalysisWaterfallOffer(c->analysis, view);
-    if (NgAtomicGet(&c->monitorTap) != 0) {
+    if (NgAtomicGet(&c->monitorTap) != NG_MONITOR_DORMANT) {
+        NgAnalysisWaterfallOffer(c->analysis, view);
         NgAnalysisPause(c->analysis,
                         c->channelsAttached &&
                             !NgTrackingBankBackgroundAllowed(
@@ -758,6 +760,9 @@ static void FinishRun(TNgControl *c)
         NgAnalysisRead(analysis, &c->status.analysis);
     }
     c->analysis = NULL;
+    while (c->waterfallComputing) {
+        NgConditionWait(&c->managerWake, &c->mutex, UINT_MAX);
+    }
     NgMutexUnlock(&c->mutex);
     NgAnalysisDestroy(analysis);
     c->workerLive = 0;
@@ -815,9 +820,22 @@ static TNgAnalysisConfig MonitoringConfig(const TNgAnalysisConfig *config, int m
 static void ApplyMonitorLanes(TNgControl *c)
 {
     const unsigned lanes = c->status.monitorMask;
+    if (lanes == 0) {
+        NgAtomicSet(&c->monitorTap, NG_MONITOR_DORMANT);
+        NgAnalysisWaterfallArm(c->analysis, 0, NULL);
+    }
     NgAnalysisSetLanes(c->analysis, lanes);
-    NgAtomicSet(&c->monitorTap, lanes != 0 ? NG_MONITOR_COMMON : NG_MONITOR_DORMANT);
+    if (lanes != 0) {
+        NgAtomicSet(&c->monitorTap, NG_MONITOR_COMMON);
+    } else {
+        while (c->waterfallComputing) {
+            NgConditionWait(&c->managerWake, &c->mutex, UINT_MAX);
+        }
+    }
     c->status.monitorActiveMask = lanes;
+    if (lanes == 0) {
+        NgAnalysisRead(c->analysis, &c->status.analysis);
+    }
 }
 
 /** Determine source demand with the control lock held. */
@@ -1192,8 +1210,10 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
             if (entering && running) {
                 const TNgAnalysisConfig commonConfig = MonitoringConfig(&control->liveAnalysis, 1);
                 NgAtomicSet(&control->monitorTap, NG_MONITOR_DORMANT);
+                NgAnalysisWaterfallArm(control->analysis, 0, NULL);
                 NgAnalysisSetLanes(control->analysis, 0);
                 NgAnalysisConfigure(control->analysis, &commonConfig, error);
+                NgAnalysisRead(control->analysis, &control->status.analysis);
             } else if (entering && stopped) {
                 control->status.receiverRequested = 0;
             }
@@ -1295,7 +1315,8 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
 void NgControlSnapshot(TNgControl *control, TNgControlStatus *status)
 {
     NgMutexLock(&control->mutex);
-    if (control->analysis != NULL) {
+    if (control->analysis != NULL &&
+        (!control->status.modular || control->status.monitorActiveMask != 0)) {
         NgAnalysisRead(control->analysis, &control->status.analysis);
     }
     *status = control->status;
@@ -1663,27 +1684,49 @@ void NgControlDiagnosticInterestUntil(TNgControl *control, unsigned mask, double
     NgMutexUnlock(&control->mutex);
 }
 
+/** Check run ownership and the effective monitoring tap under the controller lock. */
+static int WaterfallRunActive(const TNgControl *control, uint64_t runId)
+{
+    return control->status.state == NG_RUNNING && control->status.runId == runId &&
+           control->analysis != NULL &&
+           (!control->status.modular ||
+            (control->status.monitorMask != 0 && control->status.monitorActiveMask != 0));
+}
+
 int NgControlWaterfallArm(TNgControl *control, uint64_t runId, int enabled, TNgError *error)
 {
     NgMutexLock(&control->mutex);
-    int result = control->status.state == NG_RUNNING && control->status.runId == runId &&
-                         control->analysis != NULL
-                     ? NgAnalysisWaterfallArm(control->analysis, enabled, error)
-                     : NgFail(error, "Start shared RX before enabling waterfall snapshots");
+    const int result = WaterfallRunActive(control, runId)
+                           ? NgAnalysisWaterfallArm(control->analysis, enabled, error)
+                           : NgFail(error, "Start signal monitoring before enabling snapshots");
     NgMutexUnlock(&control->mutex);
     return result;
 }
 
-int NgControlWaterfallFreeze(TNgControl *control, uint64_t runId, unsigned durationMs,
-                             unsigned fftSize, unsigned overlap, TNgWaterfallCapture *capture,
-                             TNgError *error)
+/** Freeze a window and publish completion before monitoring stop is acknowledged. */
+int NgControlWaterfallCapture(TNgControl *control, uint64_t runId, unsigned durationMs,
+                              unsigned fftSize, unsigned overlap, TNgWaterfallCapture *capture,
+                              TNgWaterfallImage *image, TNgError *error)
 {
     NgMutexLock(&control->mutex);
-    int result = control->status.state == NG_RUNNING && control->status.runId == runId &&
-                         control->analysis != NULL
-                     ? NgAnalysisWaterfallFreeze(control->analysis, durationMs, fftSize, overlap,
-                                                 capture, error)
-                     : NgFail(error, "No live input to capture");
+    if (!WaterfallRunActive(control, runId) || control->waterfallComputing) {
+        NgMutexUnlock(&control->mutex);
+        NgFail(error, "Signal monitoring unavailable for this snapshot");
+        return NG_FULL;
+    }
+    if (NgAnalysisWaterfallFreeze(control->analysis, durationMs, fftSize, overlap, capture,
+                                  error) != NG_OK) {
+        NgMutexUnlock(&control->mutex);
+        return NG_FULL;
+    }
+    control->waterfallComputing = 1;
+    NgMutexUnlock(&control->mutex);
+
+    const int result = NgWaterfallCompute(capture, image, error);
+
+    NgMutexLock(&control->mutex);
+    control->waterfallComputing = 0;
+    NgConditionSignal(&control->managerWake);
     NgMutexUnlock(&control->mutex);
     return result;
 }

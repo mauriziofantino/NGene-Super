@@ -1021,36 +1021,45 @@ void NgSearchCode(float *output, size_t count, const int8_t *chips, double rateH
     }
 }
 
-/** Vector complex multiply, with a portable tail. */
-void NgSearchMix(TNgComplex *values, const TNgComplex *carrier, size_t count)
+/** @brief Vector complex product with a portable tail and optional separate destination. */
+void NgSearchMultiply(TNgComplex *output, const TNgComplex *values, const TNgComplex *carrier,
+                      size_t count)
 {
-    size_t k = 0;
+    size_t index = 0;
 #ifdef NG_SEARCH_SSE
     const __m128 sign = _mm_set_ps(0.0f, -0.0f, 0.0f, -0.0f);
-    for (; k + 2 <= count; k += 2) {
-        __m128 a = _mm_loadu_ps((const float *)(values + k));
-        __m128 b = _mm_loadu_ps((const float *)(carrier + k));
-        __m128 real = _mm_shuffle_ps(b, b, _MM_SHUFFLE(2, 2, 0, 0));
-        __m128 imag = _mm_shuffle_ps(b, b, _MM_SHUFFLE(3, 3, 1, 1));
-        __m128 swap = _mm_shuffle_ps(a, a, _MM_SHUFFLE(2, 3, 0, 1));
-        _mm_storeu_ps((float *)(values + k),
-                      _mm_add_ps(_mm_mul_ps(a, real), _mm_xor_ps(_mm_mul_ps(swap, imag), sign)));
+    for (; index + 2 <= count; index += 2) {
+        const __m128 input = _mm_loadu_ps((const float *)(values + index));
+        const __m128 multiplier = _mm_loadu_ps((const float *)(carrier + index));
+        const __m128 real = _mm_shuffle_ps(multiplier, multiplier, _MM_SHUFFLE(2, 2, 0, 0));
+        const __m128 imag = _mm_shuffle_ps(multiplier, multiplier, _MM_SHUFFLE(3, 3, 1, 1));
+        const __m128 swap = _mm_shuffle_ps(input, input, _MM_SHUFFLE(2, 3, 0, 1));
+        _mm_storeu_ps(
+            (float *)(output + index),
+            _mm_add_ps(_mm_mul_ps(input, real), _mm_xor_ps(_mm_mul_ps(swap, imag), sign)));
     }
 #elif defined(NG_SEARCH_NEON)
     const uint32_t signs[4] = {UINT32_C(0x80000000), 0, UINT32_C(0x80000000), 0};
-    for (; k + 2 <= count; k += 2) {
-        float32x4_t a = vld1q_f32((const float *)(values + k));
-        float32x4_t b = vld1q_f32((const float *)(carrier + k));
-        float32x4_t cross = vmulq_f32(vrev64q_f32(a), vtrn2q_f32(b, b));
+    for (; index + 2 <= count; index += 2) {
+        const float32x4_t input = vld1q_f32((const float *)(values + index));
+        const float32x4_t multiplier = vld1q_f32((const float *)(carrier + index));
+        float32x4_t cross = vmulq_f32(vrev64q_f32(input), vtrn2q_f32(multiplier, multiplier));
         cross = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(cross), vld1q_u32(signs)));
-        vst1q_f32((float *)(values + k), vaddq_f32(vmulq_f32(a, vtrn1q_f32(b, b)), cross));
+        vst1q_f32((float *)(output + index),
+                  vaddq_f32(vmulq_f32(input, vtrn1q_f32(multiplier, multiplier)), cross));
     }
 #endif
-    for (; k < count; ++k) {
-        TNgComplex a = values[k];
-        values[k].i = a.i * carrier[k].i - a.q * carrier[k].q;
-        values[k].q = a.i * carrier[k].q + a.q * carrier[k].i;
+    for (; index < count; ++index) {
+        const TNgComplex input = values[index];
+        output[index].i = input.i * carrier[index].i - input.q * carrier[index].q;
+        output[index].q = input.i * carrier[index].q + input.q * carrier[index].i;
     }
+}
+
+/** @brief Multiply in place using the shared vector complex product. */
+void NgSearchMix(TNgComplex *values, const TNgComplex *carrier, size_t count)
+{
+    NgSearchMultiply(values, values, carrier, count);
 }
 
 /** Load four native pairs at a time and negate Q after widening past the ADC rail. */

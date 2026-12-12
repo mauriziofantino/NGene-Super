@@ -128,9 +128,34 @@ static void WaveletCapture(void)
         CHECK(snapshot.waveletDbfs[0][opposite] < reference - 45);
         input.meta.firstSample += NG_WAVELET_PAIRS;
     }
-    NgAnalysisInterest(analysis, 4, 0);
+    for (unsigned familyIndex = NG_WAVELET_MORSE; familyIndex <= NG_WAVELET_SHANNON;
+         ++familyIndex) {
+        config.waveletFamily = (TNgWavelet)familyIndex;
+        config.waveletOrder = 8;
+        CHECK(NgAnalysisConfigure(analysis, &config, &error) == NG_OK);
+        NgAnalysisRead(analysis, &snapshot);
+        CHECK(snapshot.waveletSequence == 0);
+        Submit(analysis, &input, 0);
+        for (unsigned pollIndex = 0; pollIndex < 1000; ++pollIndex) {
+            NgAnalysisRead(analysis, &snapshot);
+            if (snapshot.waveletSequence) {
+                break;
+            }
+            NgSleepMs(1);
+        }
+        CHECK(snapshot.waveletSequence && snapshot.config.waveletFamily == config.waveletFamily);
+        CHECK(fabs(snapshot.waveletDbfs[0][16] - 20.0 * log10(91.0 / 128.0)) < 0.1);
+        CHECK(snapshot.waveletDbfs[0][15] < -40);
+        CHECK(snapshot.psdSequence == 0 && snapshot.histogramSequence == 0);
+        input.meta.firstSample += NG_WAVELET_PAIRS;
+    }
+    NgAnalysisSetLanes(analysis, 0);
+    config.waveletFamily = NG_WAVELET_MORSE;
+    CHECK(NgAnalysisConfigure(analysis, &config, &error) == NG_OK);
+    Submit(analysis, &input, 0);
+    NgSleepMs(30);
     NgAnalysisRead(analysis, &snapshot);
-    CHECK(snapshot.waveletSequence == 0);
+    CHECK(snapshot.sequence == 0 && snapshot.waveletSequence == 0);
     NgAnalysisDestroy(analysis);
 }
 

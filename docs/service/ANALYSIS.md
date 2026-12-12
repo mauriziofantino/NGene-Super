@@ -118,6 +118,39 @@ invalidates earlier bursts and results. **Apply analysis settings** changes the 
 session/profile. **Apply & save** while stopped persists it. INI export includes runtime
 changes.
 
+## Scalogram wavelets
+
+The shared 2D and 3D scalogram controls set `analysis.wavelet_family` (morlet,
+morse, paul or shannon) and `analysis.wavelet_order` (2 through 16, default 4).
+Morlet is the default for older profiles. The order controls Morse beta (gamma
+is 3) or Paul order. Morlet and Shannon use fixed shapes.
+
+All families share the same 1024-pair capture, 32 signed logarithmic centers
+from +/-Fs/64 to +/-Fs/4, interior time centers and tone-gain scale in dBFS.
+The worker uses one FFT per observation and one inverse FFT per scale. Native I/Q
+loading, the floating-point FFT and the complex products reuse the existing
+SSE2/NEON intrinsics and scalar fallbacks. Each product writes directly to the
+inverse FFT workspace. The filter bank is built lazily by the wavelet worker
+and reused until family or order changes. Monitoring off leaves the worker
+without wavelet bursts, even after a settings change.
+The Morlet bank retains its Gaussian impulse response. Morse and Paul use
+the peak-normalized analytic response exp(order * (log(r) + (1 - r^gamma)/gamma))
+for positive frequency ratio r, with gamma = 3 and gamma = 1 respectively.
+Shannon uses a rectangular prototype from 2/3 to 4/3 of the center frequency.
+For these three families the impulse response is limited to 184 samples
+on either side, with a cosine taper over the outer quarter. This bounds edge
+support and rounds the ideal Shannon band edges. The resulting filter is
+normalized at its center frequency. Equal center-tone readings do not imply
+equal noise bandwidth. [Lilly and Olhede](https://arxiv.org/abs/1203.3380)
+
+The Windows x64 Release `analysis_worker_contract` compares Morlet against
+direct complex correlation and checks gain, signed-frequency rejection, live
+reconfiguration and disabled-lane publication for the selectable families.
+`tests/web_modules.cjs` switches all four families during paced replay and
+checks shared 2D/3D frame selection and INI export without restarting RX.
+Native Linux and macOS runs, physical RF and CPU savings measurements remain
+pending.
+
 ## Arithmetic and display
 
 For the standard scaled CI8 FFT: fixed DC subtraction → ×128 → Q15 window → Q14 FFT /N → uint64 power and Welch accumulation. Segment

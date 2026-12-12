@@ -116,6 +116,7 @@ const interfaceParameterHelp = {
   "frequencyReference": "Reference for plot frequency labels. Choose ADC baseband, offset from the signal centre, or absolute RF.",
   "waterfallRows": "Maximum spectrum snapshots kept in the browser waterfall history. Larger values retain more history and use more memory.",
   "waterfallRate": "Maximum rate in Hz of snapshots added to the browser waterfall history.",
+  "snapshotRepeat": "Seconds between waterfall captures. Use 0 for a single capture.",
   "histScale": "Show histogram bins as counts of samples or percentages of the observed I/Q pairs.",
   "histMax": "Upper histogram vertical limit in the selected scale. Use 0 for automatic scaling.",
   "refresh": "Maximum browser status refresh rate. It does not set the acquisition or analysis cadence.",
@@ -123,11 +124,11 @@ const interfaceParameterHelp = {
   "showWaterfall": "Show the time history of the shared spectrum snapshots.",
   "showWaterfall3D": "Render the same waterfall history as a power surface.",
   "showHistogram": "Show the histogram and statistics panels.",
-  "showScalogram": "Show the 2D Morlet wavelet result when the transform lane supplies frames.",
+  "showScalogram": "Show the 2D wavelet result when the transform lane supplies frames.",
   "showScalogram3D": "Show the wavelet result as a surface using the same transform as the 2D view.",
   "computeSpectrum": "Run the shared FFT and spectral power calculation for spectrum and waterfall views.",
   "computeHistogram": "Accumulate I/Q amplitudes and compute their statistics independently of the FFT.",
-  "computeWavelet": "Compute a complex Morlet transform for both scalogram views. This adds a separate worker calculation.",
+  "computeWavelet": "Compute a complex wavelet transform for both scalogram views. This adds a separate worker calculation.",
   "loadIni": "Load a saved INI into the editable draft. Apply the profile to use it.",
   "iniEditor": "Edit receiver-side INI keys directly. Use edited INI to load the text as a draft.",
   "pickerDirectory": "Directory on the receiver computer to browse for sample files.",
@@ -612,11 +613,16 @@ function updateSourceFields() {
 }
 
 function controls() {
+  syncPlotVisibility();
+  syncHistogramVisibility();
+  syncWaveletVisibility();
   syncWaterfallSnapshot();
   const ready = editable(), running = connected() && status?.state === 'running';
   const canEdit = draftEditable();
   const commandPending = httpBusy || pendingCommand !== null;
   const zoomDisabled = !connected() || commandPending || ['starting','stopping'].includes(status?.state);
+  $('waveletFamily').disabled = $('applyWavelet').disabled = zoomDisabled;
+  $('waveletOrder').disabled = zoomDisabled || $('waveletOrderField').hidden;
   for (const control of document.querySelectorAll('#resetZoom, #zoomPowerUnits, .plot-reset-zoom')) {
     control.disabled = zoomDisabled;
   }
@@ -731,7 +737,7 @@ function updateModuleControls(ready, running, pending) {
       $('monitorSelectionState').textContent = monitorLive
         ? 'Selection applied to the live input.' : monitorCanStart() ? 'Selection takes effect when monitoring is active.' : 'Select at least one analysis to start.';
       $('monitorDataState').textContent = monitorLive && !paused ? (analysisSnapshot || waveletFrame ? 'Live signal analysis' : 'Waiting for valid input samples')
-        : monitorLive || analysisSnapshot ? 'Plots frozen · last observation' : label;
+        : monitorLive ? 'Plots frozen · last observation' : label;
       for (const id of analysisChoices) $(id).disabled = pending || ['starting', 'stopping'].includes(state);
     }
   }
@@ -741,7 +747,7 @@ function updateModuleControls(ready, running, pending) {
   document.querySelector('[data-module-summary="monitoring"]').textContent =
     monitorLive ? ['Spectrum / PSD', 'I/Q statistics', 'Wavelets']
       .filter((_, index) => status.monitor_active_mask & (1 << index)).join(' · ') : '';
-  const waveletStatus = !$(analysisChoices[2]).checked ? 'Enable Morlet under Analyses to run.'
+  const waveletStatus = !$(analysisChoices[2]).checked ? 'Enable Wavelet transform under Analyses to run.'
     : !monitorLive ? 'Start streaming or start monitoring to compute the scalogram.'
     : paused ? 'Plots paused.' : !hasWavelet() ? 'Show the 2D or 3D scalogram.' : '';
   if ($('waveletStatus').textContent !== waveletStatus) $('waveletStatus').textContent = waveletStatus;
@@ -933,8 +939,8 @@ function renderStatus(next) {
   if (next.message !== lastMessage) { lastMessage = next.message; notice(next.message, !next.command_ok || next.state === 'error', 'receiver'); log(next.message, !next.command_ok || next.state === 'error'); }
   if (next.completed_command_id !== lastCommand) { lastCommand = next.completed_command_id; refreshFiles(); }
 
-  if (next.state === 'error' || next.state === 'starting') {
-    if (analysisSnapshot || waveletFrame) resetAnalysis(next.analysis?.config);
+  if (!monitoringLanes() && (analysisSnapshot || waveletFrame || waterfallHistory.length)) {
+    resetAnalysis(next.analysis?.config);
   }
   if (next.revision !== revision && !dirty && !httpBusy) loadConfig().catch(error => log(error.message, true));
   if (performance.now() - lastFileRefresh > 4000) refreshFiles();
@@ -1175,7 +1181,7 @@ function acceptWavelet(frame,revision){
     const band=scale>=half?scale-half:half-1-scale;
     return (scale>=half?1:-1)*rate*2**(4*band/(half-1))/64;
   });
-  waveletFrame={columns,times,rate,frequencies};
+  waveletFrame={columns,times,rate,frequencies,family:frame.family || 'morlet',order:frame.order};
   waveletIdentity=identity;
   drawWavelets();
 }
@@ -1186,7 +1192,11 @@ function drawWavelets(){
     const area=surface(id);
     if(!area)continue;
     const {ctx,left,top,bottom}=area,right=area.right-42;
-    if(!waveletFrame){ctx.fillStyle='#8fa6ba';ctx.fillText('Waiting for I/Q',left,top+20);continue;}
+    const family = waveletFrame?.family ?? analysisConfig?.wavelet_family ?? 'morlet';
+    const order = waveletFrame?.order ?? analysisConfig?.wavelet_order ?? 4;
+    $(id+'Body').querySelector('[data-wavelet-family]').textContent = waveletLabel(family, order);
+    if(!waveletFrame){delete $(id).dataset.wavelet;ctx.fillStyle='#8fa6ba';ctx.fillText('Waiting for I/Q',left,top+20);continue;}
+    $(id).dataset.wavelet = family;
     const {columns,times,rate,frequencies}=waveletFrame,lo=-80,hi=0;
     const width=right-left,height=bottom-top;
     let projection;
@@ -1252,16 +1262,25 @@ function syncPlotVisibility(){
     }
     lastSpectrumComputation=computation;
   }
+  const lanes = monitoringLanes();
   for(const id of ['spectrum','waterfall','waterfall3D']){
-    const enabled=plotEnabled(id),message=$(`${id}Disabled`);
+    const enabled=Boolean(lanes & 1) && plotEnabled(id),message=$(`${id}Disabled`);
     $(`${id}Body`).classList.toggle('hidden',!enabled);
     message.classList.toggle('hidden',enabled);
-    const text=computation?`${id==='spectrum'?'Spectrum':'Waterfall'} disabled.`:'Enable Spectrum / PSD in Analysis settings to make spectral data available.';
+    const text = !lanes ? 'Signal monitoring is off.'
+      : !(lanes & 1) ? 'Enable Spectrum / PSD under Analyses to run.'
+      : computation ? `${id==='spectrum'?'Spectrum':'Waterfall'} disabled.`
+      : 'Enable Spectrum / PSD in Analysis settings to make spectral data available.';
     if(message.textContent!==text)message.textContent=text;
   }
 }
+function monitoringLanes() {
+  if (!connected() || status?.state !== 'running') return 0;
+  return status.modular ? (status.monitor_requested ? status.monitor_active_mask : 0) : 7;
+}
+
 function diagnosticMask(){
-  const visible=diagnosticVisibility() & (status?.modular ? status.monitor_active_mask : 7);
+  const visible=diagnosticVisibility() & monitoringLanes();
   return (visible&1&&diagnosticEnabled('spectrum_enabled')?1:0)|(visible&2&&diagnosticEnabled('histogram_enabled')?2:0)|(visible&4);
 }
 function diagnosticInterest(){return paused?0:diagnosticMask();}
@@ -1304,6 +1323,7 @@ async function changePlotEnabled(event){
 }
 function buildAnalysisForm() {
   syncZoomControls();
+  syncWaveletControls();
   $('analysisForm').noValidate = true;
   analysisErrors.clear(); analysisTouched.clear(); analysisValidationRequested = false;
   setAnalysisNotice(analysisHelp);
@@ -1348,7 +1368,9 @@ $('analysisForm').addEventListener('submit',async event=>{
   if(!refreshAnalysisErrors(true)){ $(`analysis_${analysisErrors.keys().next().value}`).focus();return; }
   const body={revision,
     zoom_factor:Number(savedValues['analysis.zoom_factor'] ?? 1),
-    zoom_offset_hz:Number(savedValues['analysis.zoom_offset_hz'] ?? 0)};
+    zoom_offset_hz:Number(savedValues['analysis.zoom_offset_hz'] ?? 0),
+    wavelet_family:savedValues['analysis.wavelet_family'] ?? 'morlet',
+    wavelet_order:Number(savedValues['analysis.wavelet_order'] ?? 4)};
   for (const name of ['spectrum_source','histogram_source']) {
     if (savedValues[analysisProfileKey(name)]) body[name]=savedValues[analysisProfileKey(name)];
   }
@@ -1474,6 +1496,50 @@ function frequencyRange() {
   const {center, span} = spectrumBand();
   return [displayFrequency(center - span / 2), displayFrequency(center + span / 2)];
 }
+function waveletLabel(family, order) {
+  if (family === 'morse') return `Morse (beta ${order}, gamma 3)`;
+  if (family === 'paul') return `Paul (order ${order})`;
+  return family === 'shannon' ? 'Shannon' : 'Morlet';
+}
+
+function syncWaveletOrder() {
+  const family = $('waveletFamily').value;
+  $('waveletOrderField').hidden = family !== 'morse' && family !== 'paul';
+  $('waveletOrderField').classList.toggle('hidden', $('waveletOrderField').hidden);
+  $('waveletOrderLabel').textContent = family === 'morse' ? 'Morse beta' : 'Paul order';
+  $('waveletOrder').disabled = $('waveletOrderField').hidden || $('waveletFamily').disabled;
+}
+
+function syncWaveletControls() {
+  $('waveletFamily').value = savedValues['analysis.wavelet_family'] || 'morlet';
+  $('waveletOrder').value = savedValues['analysis.wavelet_order'] || '4';
+  syncWaveletOrder();
+}
+
+parameterHelp($('waveletFamily'), 'analysis.wavelet_family',
+  'Choose the transform used by both scalograms. Morlet uses the original filter bank.');
+parameterHelp($('waveletOrder'), 'analysis.wavelet_order',
+  'Morse beta (with gamma fixed at 3) or Paul order. Higher values narrow the relative bandwidth.');
+$('waveletFamily').addEventListener('change', syncWaveletOrder);
+$('scalogramForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  if ($('applyWavelet').disabled) return;
+  const family = $('waveletFamily').value;
+  const order = $('waveletOrder').valueAsNumber;
+  const message = $('waveletSettingsStatus');
+  httpBusy = true; controls();
+  try {
+    const current = await api('analysis/config');
+    const result = await api('analysis/config', {revision:current.revision, ...current.analysis,
+      wavelet_family:family, wavelet_order:order});
+    acceptAnalysisConfig(result);
+    syncWaveletControls();
+    message.textContent = `${waveletLabel(result.analysis.wavelet_family, result.analysis.wavelet_order)} applied.`;
+  } catch (error) {
+    message.textContent = error.message;
+  } finally { httpBusy = false; controls(); requestStatus(); }
+});
+
 const zoomStatus = $('zoomFftStatus');
 parameterHelp($('zoomCenter'), 'analysis.zoom_offset_hz',
   'Center relative to the hardware I/Q center in kHz. A positive offset selects higher frequencies.');
@@ -1719,30 +1785,49 @@ function drawWaterfall3D(rowOffset=waterfallScroll.offset(performance.now())){
 }
 let snapshotArmedRun = null, snapshotArmPending = false, snapshotCapturePending = false;
 let snapshotArmFailedRun = null, snapshotReliefRenderer, pendingWaterfallFrame;
+let snapshotRepeat = null, snapshotTimer;
+const snapshotButton = $('captureWaterfallSnapshot');
+const snapshotRepeatTime = $('snapshotRepeat');
 const snapshotReliefBitmap = document.createElement('canvas');
 const snapshotToggle = $('showWaterfallSnapshot');
 const snapshotMessage = $('waterfallSnapshotStatus');
 const snapshotApi = 'analysis/waterfall-snapshot';
 
+function snapshotMonitorRun() {
+  return monitoringLanes() ? status.run_id : null;
+}
+
+function stopSnapshotRepeat() {
+  clearTimeout(snapshotTimer);
+  snapshotRepeat = null;
+}
+
 function syncWaterfallSnapshot() {
-  const run = connected() && status?.state === 'running' ? status.run_id : null;
-  const enabled = snapshotToggle.checked;
-  $('captureWaterfallSnapshot').disabled = !run || snapshotArmedRun !== run ||
-    !enabled || snapshotArmPending || snapshotCapturePending;
+  const run = snapshotMonitorRun();
+  const enabled = snapshotToggle.checked && activeWorkspaceView === 'rf';
+  if (snapshotRepeat && (!enabled || snapshotRepeat.run !== run)) stopSnapshotRepeat();
+  snapshotButton.textContent = snapshotRepeat ? 'Stop' : 'Start';
+  snapshotRepeatTime.disabled = Boolean(snapshotRepeat);
+  snapshotButton.disabled = !snapshotRepeat && (!run || snapshotArmedRun !== run ||
+    !enabled || snapshotArmPending || snapshotCapturePending);
   if (!run) {
+    pendingWaterfallFrame = null;
+    $('waterfallSnapshotPlots').hidden = true;
     snapshotArmedRun = null;
     snapshotArmFailedRun = null;
-    if (enabled && !snapshotCapturePending) snapshotMessage.textContent = 'Start streaming to capture a snapshot.';
+    if (enabled) snapshotMessage.textContent = 'Start signal monitoring to capture a snapshot.';
     return;
   }
   if (snapshotArmPending || snapshotArmFailedRun === run || enabled === (snapshotArmedRun === run)) return;
   snapshotArmPending = true;
   api(snapshotApi, {run_id:run, enabled}).then(() => {
-    snapshotArmedRun = enabled ? run : null;
-    if (enabled) snapshotMessage.textContent = 'Ready to capture the latest contiguous samples.';
+    snapshotArmedRun = enabled && snapshotMonitorRun() === run ? run : null;
+    if (snapshotArmedRun) snapshotMessage.textContent = 'Ready to capture the latest contiguous samples.';
   }).catch(error => {
-    snapshotArmFailedRun = run;
-    snapshotMessage.textContent = error.message;
+    if (snapshotMonitorRun() === run) {
+      snapshotArmFailedRun = run;
+      snapshotMessage.textContent = error.message;
+    }
   }).finally(() => {
     snapshotArmPending = false;
     syncWaterfallSnapshot();
@@ -1777,7 +1862,7 @@ function snapshotAxes(plot, frame, lo, hi, palette, projection) {
 }
 
 function drawPendingWaterfallFrame() {
-  if (!pendingWaterfallFrame || !snapshotToggle.checked || activeWorkspaceView !== 'rf') return;
+  if (!snapshotMonitorRun() || !pendingWaterfallFrame || !snapshotToggle.checked || activeWorkspaceView !== 'rf') return;
   const frame = pendingWaterfallFrame;
   pendingWaterfallFrame = null;
   try { renderWaterfallSnapshot(frame); }
@@ -1840,28 +1925,50 @@ function renderWaterfallSnapshot(frame) {
   snapshotAxes(relief, frame, lo, hi, reliefPalette, geometry.projection[1]);
 }
 
-$('waterfallSnapshotForm').addEventListener('submit', async event => {
-  event.preventDefault();
-  const run = snapshotArmedRun;
-  if (!run || snapshotCapturePending || !snapshotToggle.checked) return;
+async function captureWaterfallSnapshot(run, repeat) {
+  const started = performance.now();
   snapshotCapturePending = true;
   snapshotMessage.textContent = 'Calculating 2D and 3D from one frozen interval...';
   syncWaterfallSnapshot();
   try {
     const frame = await api(snapshotApi, {run_id:run, duration_ms:Number($('snapshotDuration').value),
       fft_size:Number($('snapshotFft').value), overlap_percent:Number($('snapshotOverlap').value)});
-    if (!snapshotToggle.checked) return;
+    if (run !== snapshotMonitorRun() || activeWorkspaceView !== 'rf' || !snapshotToggle.checked) return;
+    if (repeat && repeat !== snapshotRepeat) return;
     pendingWaterfallFrame = frame;
     const ms = samples => (1000 * samples / frame.sample_rate_hz).toFixed(3);
     const group = frame.bins < frame.fft_size ? ' · display ' + (frame.sample_rate_hz / frame.bins / 1000).toFixed(2) + ' kHz/group' : '';
     snapshotMessage.textContent = `${ms(frame.pairs)} ms captured · ${frame.frames} frames · Hann ${ms(frame.fft_size)} ms · step ${ms(frame.hop)} ms · Δf ${(frame.sample_rate_hz / frame.fft_size).toFixed(1)} Hz${group} · dBFS/bin · run ${frame.run_id} / sample ${frame.first_sample}`;
     drawPendingWaterfallFrame();
   } catch (error) {
-    snapshotMessage.textContent = error.message;
+    if (run === snapshotMonitorRun() && (!repeat || repeat === snapshotRepeat)) {
+      snapshotMessage.textContent = error.message;
+      stopSnapshotRepeat();
+    }
   } finally {
     snapshotCapturePending = false;
     syncWaterfallSnapshot();
+    if (repeat && repeat === snapshotRepeat) {
+      const elapsed = performance.now() - started;
+      snapshotTimer = setTimeout(() => captureWaterfallSnapshot(run, repeat),
+        Math.max(0, repeat.interval - elapsed));
+    }
   }
+}
+
+$('waterfallSnapshotForm').addEventListener('submit', event => {
+  event.preventDefault();
+  if (snapshotRepeat) {
+    stopSnapshotRepeat();
+    snapshotMessage.textContent = 'Repeated capture stopped.';
+    syncWaterfallSnapshot();
+    return;
+  }
+  if (snapshotButton.disabled) return;
+  const run = snapshotArmedRun;
+  const interval = snapshotRepeatTime.valueAsNumber * 1000;
+  if (interval > 0) snapshotRepeat = {run, interval};
+  captureWaterfallSnapshot(run, snapshotRepeat);
 });
 
 function animateWaterfallScroll(){
@@ -2094,7 +2201,7 @@ $('deviceLimits').addEventListener('click', async () => {
   } catch(error) { if (current()) { profileRequestNotice = {message:error.message,error:true}; profileSummary(); notice(error.message, true); } }
 });
 $('frequencyReference').addEventListener('change',drawAnalysis);
-$('autoScale').addEventListener('click',()=>{if(!anyPlotEnabled()||!diagnosticEnabled('spectrum_enabled')||!analysisSnapshot?.dbfs.length)return;const lo=Math.floor(Math.min(...analysisSnapshot.dbfs)/10)*10,hi=Math.ceil(Math.max(...analysisSnapshot.dbfs)/10)*10+10;for(const id of ['dbMin','colourMin'])$(id).value=lo;for(const id of ['dbMax','colourMax'])$(id).value=hi;drawAnalysis();});
+$('autoScale').addEventListener('click',()=>{if(!(diagnosticMask()&1)||!analysisSnapshot?.dbfs.length)return;const lo=Math.floor(Math.min(...analysisSnapshot.dbfs)/10)*10,hi=Math.ceil(Math.max(...analysisSnapshot.dbfs)/10)*10+10;for(const id of ['dbMin','colourMin'])$(id).value=lo;for(const id of ['dbMax','colourMax'])$(id).value=hi;drawAnalysis();});
 for(const id of ['showSpectrum','showWaterfall','showWaterfall3D'])$(id).addEventListener('change',changePlotEnabled);
 $('histogramPanel').querySelector('.panel-heading').append($('showHistogram').parentElement);
 $('showHistogram').parentElement.classList.add('plot-toggle');
@@ -2103,7 +2210,8 @@ const histogramOff=document.createElement('p');
 histogramOff.className='plot-disabled muted hidden';histogramOff.textContent='I/Q histograms disabled.';
 $('histogramPanel').append(histogramOff);
 function syncHistogramVisibility(){
-  const enabled=$('showHistogram').checked;
+  const enabled=Boolean(monitoringLanes() & 2) && $('showHistogram').checked &&
+    diagnosticEnabled('histogram_enabled');
   if(!enabled)$('histogramInfo').textContent='Off';
   for(const selector of ['.histogram-grid','.stats-grid','.table-note','.plot-footer'])
     $('histogramPanel').querySelector(selector)?.classList.toggle('hidden',!enabled);
@@ -2113,9 +2221,13 @@ $('showHistogram').addEventListener('change',()=>{syncHistogramVisibility();
   if($('showHistogram').checked&&!paused&&status)renderAnalysis(status.analysis,status.revision);
   requestStatus();});
 syncHistogramVisibility();
+function syncWaveletVisibility() {
+  const active = Boolean(monitoringLanes() & 4);
+  for (const id of waveletIds) $(id+'Body').classList.toggle('hidden', !active || !waveletToggle(id).checked);
+}
 for(const id of waveletIds){
   waveletToggle(id).addEventListener('change',()=>{
-    $(id+'Body').classList.toggle('hidden',!waveletToggle(id).checked);
+    syncWaveletVisibility();
     if(!hasWavelet()){waveletFrame=null;waveletIdentity='';}
     drawWavelets();
     requestStatus();

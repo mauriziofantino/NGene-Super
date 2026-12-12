@@ -29,7 +29,21 @@ typedef enum {
 /** @brief Linear-power temporal averaging modes. */
 typedef enum { NG_TEMPORAL_NONE, NG_TEMPORAL_MEAN, NG_TEMPORAL_EMA } TNgTemporal;
 
-/** @brief Independent optional spectrum and histogram configuration. */
+/** @brief Mother wavelet used by the shared scalogram worker. */
+typedef enum {
+    NG_WAVELET_MORLET,
+    NG_WAVELET_MORSE,
+    NG_WAVELET_PAUL,
+    NG_WAVELET_SHANNON
+} TNgWavelet;
+
+/** @brief Return the lower-case INI and JSON name of a wavelet family. */
+const char *NgWaveletName(TNgWavelet family);
+
+/** @brief Parse a non-null wavelet name. Return an out-of-range value for validation. */
+TNgWavelet NgWaveletParse(const char *name);
+
+/** @brief Independent spectrum, histogram and scalogram configuration. */
 typedef struct {
     /** Enable the optional PSD producer; no subscriber means no FFT work. */
     int spectrumEnabled;
@@ -41,6 +55,8 @@ typedef struct {
     double zoomOffsetHz;
     /** Decimation power of two, 1 (full band) through 32. */
     unsigned zoomFactor;
+    TNgWavelet waveletFamily; /**< Shared 2D and 3D scalogram wavelet. */
+    unsigned waveletOrder;    /**< Morse beta or Paul order, from 2 through 16. */
     TNgSearchFftMode fftMode; /**< Spectrum arithmetic; independent of FFT length. */
     /** Window applied before each integer FFT. */
     TNgWindow window;
@@ -122,11 +138,11 @@ typedef struct {
     uint64_t psdSequence;
     /** Monotonic identifier changed only for a new histogram observation. */
     uint64_t histogramSequence;
-    /** Independent Morlet CWT publication ID for subscribed wavelet views. */
+    /** Independent CWT publication ID for subscribed wavelet views. */
     uint64_t waveletSequence;
     /** Sample index and continuity epoch of the diagnostic capture. */
     uint64_t waveletFirst, waveletEpoch;
-    /** Morlet power in dBFS, time-major with signed frequency increasing within each column. */
+    /** Wavelet gain-normalized power in dBFS, time-major with signed frequency increasing within each column. */
     float waveletDbfs[NG_WAVELET_TIMES][NG_WAVELET_SCALES];
     /** First complex-pair index of the independent histogram observation. */
     uint64_t histogramFirst;

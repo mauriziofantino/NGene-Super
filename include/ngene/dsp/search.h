@@ -59,6 +59,14 @@ void NgSearchCode(float *output, size_t count, const int8_t *chips, double rateH
                   double codeRateHz, double phaseChips);
 /** In-place complex product with carrier; uses architecture SIMD when available. */
 void NgSearchMix(TNgComplex *values, const TNgComplex *carrier, size_t count);
+/** @brief Complex product using the same intrinsic arithmetic as NgSearchMix.
+ * @param output Destination for count bins, identical to values or disjoint from both inputs.
+ * @param values Read-only input bins.
+ * @param carrier Read-only multiplier bins, disjoint from output.
+ * @param count Number of complex bins.
+ */
+void NgSearchMultiply(TNgComplex *output, const TNgComplex *values, const TNgComplex *carrier,
+                      size_t count);
 /** Multiply each bin by the conjugate of the corresponding spectrum bin.
  * @param values Caller-owned writable array of count complex bins.
  * @param spectrum Read-only disjoint array of count complex bins.

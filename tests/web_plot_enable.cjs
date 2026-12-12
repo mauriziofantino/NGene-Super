@@ -210,8 +210,8 @@ histogram_update_hz=30
     assert(brand.width > 0, 'NGene logo must decode under production CSP');
     assert.equal(await page.locator('link[rel="icon"]').evaluate(link => link.href), brand.src, 'Favicon must use the brand SVG');
 
-    // The idle console presents plot preferences. Legacy receiver startup still honours its profile.
-    await visibility(true, true);
+    // The idle console presents the switches with no RF plots before input starts.
+    await visibility(false, false);
     await post('receiver/start', {revision:config.revision});
     await nextFrame(2, 0, status => status.state === 'running' && histogramSequence(status) > 0n);
     await visibility(false, false);

@@ -140,10 +140,10 @@ histogram_update_hz=12
     {encoding:'utf8'}).trim().split(',');
     return {cpuMs:Number(output[0]), memoryBytes:Number(output[1]), time:Date.now()};
   };
-  const measure = async name => {
+  const measure = async (name, interval = 850) => {
     if (!process.env.NGENE_TEST_CPU) return;
     const first = processSample(), source = await status();
-    await delay(850);
+    await delay(interval);
     const next = await status(), last = processSample();
     if (first && last) console.log(JSON.stringify({name, cpuPercentOfOneCore:
       100*(last.cpuMs-first.cpuMs)/(last.time-first.time), memoryBytes:last.memoryBytes,
@@ -217,6 +217,16 @@ histogram_update_hz=12
     assert(await page.locator('#journeyView').isVisible(), 'Start streaming keeps Home open');
     assert.equal(count(sourceOnly, 'sequence_id'), 0n);
     await navigate('rf');
+    if (process.env.NGENE_TEST_CPU) {
+      await measure('same RX, monitoring off before', 2000);
+      await lifecycle('modules/monitoring/7');
+      await wait(sample => count(sample, 'histogram_sequence') > 0n, 'all monitoring lanes warm');
+      await post('analysis/waterfall-snapshot', {run_id:sourceOnly.run_id, enabled:true});
+      await measure('same RX, all monitoring lanes and snapshot history on', 2000);
+      await lifecycle('modules/monitoring/off');
+      await measure('same RX, monitoring off after', 2000);
+      assert.equal((await status()).run_id, sourceOnly.run_id);
+    }
     await page.locator('#observationView [data-module-action="monitoring"]').click();
     await navigate('setup');
     await page.locator('#start').click();
@@ -316,6 +326,12 @@ histogram_update_hz=12
     await page.locator('#snapshotDuration').selectOption('10');
     await page.locator('#snapshotFft').selectOption('512');
     await page.locator('#snapshotOverlap').selectOption('75');
+    const snapshotRequests = [];
+    page.on('request', request => {
+      if (request.url().endsWith('/analysis/waterfall-snapshot') && request.postDataJSON()?.duration_ms) {
+        snapshotRequests.push(Date.now());
+      }
+    });
     const captureResponse = page.waitForResponse(response => response.url().endsWith('/analysis/waterfall-snapshot'));
     await page.locator('#captureWaterfallSnapshot').click();
     const captured = await captureResponse;
@@ -332,6 +348,17 @@ histogram_update_hz=12
     if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.locator('#waterfallSnapshotBody').screenshot({
       path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'waterfall-snapshot.png')
     });
+    await delay(1100);
+    assert.equal(snapshotRequests.length, 1, 'zero repeat time captures one window');
+    await page.locator('#snapshotRepeat').fill('1');
+    await page.locator('#captureWaterfallSnapshot').click();
+    await until(() => snapshotRequests.length >= 3, 'waterfall captures repeat');
+    assert(snapshotRequests[2] - snapshotRequests[1] >= 900, 'captures follow the selected interval');
+    assert.equal(await page.locator('#captureWaterfallSnapshot').textContent(), 'Stop');
+    await page.locator('#captureWaterfallSnapshot').click();
+    const stoppedCount = snapshotRequests.length;
+    await delay(1200);
+    assert.equal(snapshotRequests.length, stoppedCount, 'stop cancels the next snapshot');
     await page.locator('#showWaterfallSnapshot').uncheck();
     assert(!await page.locator('#quickRxPanel').isVisible());
     assert.equal(count(monitoring,'histogram_sequence'), 0n);
@@ -350,6 +377,23 @@ histogram_update_hz=12
         state:s.state, requested:s.monitor_mask, active:s.monitor_active_mask, writes, notice:await page.locator('#notice').textContent(), errors
       })); });
     await until(() => new Set(waves).size >= 2, 'wavelet frames');
+    await page.locator('#showScalogram3D').check();
+    const waveletRun = (await status()).run_id;
+    for (const family of ['morse', 'paul', 'shannon', 'morlet']) {
+      await page.locator('#waveletFamily').selectOption(family);
+      const hasOrder = family === 'morse' || family === 'paul';
+      assert.equal(await page.locator('#waveletOrder').isVisible(), hasOrder);
+      if (hasOrder) await page.locator('#waveletOrder').fill('8');
+      await page.locator('#applyWavelet').click();
+      await until(async () => await page.locator(`#scalogram[data-wavelet="${family}"], #scalogram3D[data-wavelet="${family}"]`).count() === 2,
+        'both scalograms render ' + family);
+      const {analysis} = await get('analysis/config');
+      assert.equal(analysis.wavelet_family, family);
+      assert((await get('config')).ini.includes('wavelet_family=' + family));
+      if (hasOrder) assert.equal(analysis.wavelet_order, 8);
+    }
+    assert.equal((await status()).run_id, waveletRun);
+    await page.locator('#showScalogram3D').uncheck();
     await page.locator('#computeWavelet').uncheck();
     await wait(s => s.monitor_active_mask === 3 && s.command_id === s.completed_command_id, 'wavelet stopped');
     await delay(350);
@@ -416,7 +460,30 @@ histogram_update_hz=12
     await measure('monitoring after GNSS off');
     await lifecycle('modules/receiver/on');
     await wait(s => channelTracking(s) && s.run_id === both.run_id, 'fresh GPS acquisition');
+    await navigate('rf');
+    await page.locator('#showWaterfallSnapshot').check();
+    await page.locator('#snapshotRepeat').fill('0');
+    await until(async () => !(await page.locator('#captureWaterfallSnapshot').isDisabled()),
+      'snapshot armed before monitoring stop');
+    await delay(250);
+    await page.locator('#captureWaterfallSnapshot').click();
+    await until(() => page.locator('#waterfallSnapshotPlots').isVisible(), 'snapshot displayed before monitoring stop');
+    assert(await page.locator('#spectrum').isVisible());
+    assert(await page.locator('#histogramI').isVisible());
     const receiverOnly = await lifecycle('modules/monitoring/off');
+    const rfPlots = page.locator('#spectrum, #waterfall, #waterfall3D, #scalogram, #scalogram3D, #histogramI, #histogramQ, #waterfallSnapshotPlots');
+    await until(async () => (await rfPlots.evaluateAll(plots => plots.filter(plot => plot.getClientRects().length).length)) === 0,
+      'monitoring stop hides live and frozen RF plots');
+    assert(await page.locator('#waveletFamily').isVisible());
+    assert(await page.locator('#showSpectrum').isChecked());
+    await page.locator('#showWaterfallSnapshot').uncheck();
+    const snapshotPost = body => fetch(base + '/api/v1/analysis/waterfall-snapshot', {
+      method:'POST', headers:{'Content-Type':'application/json','X-NGene-Token':token},
+      body:JSON.stringify({run_id:both.run_id, ...body})
+    });
+    assert.equal((await snapshotPost({enabled:true})).status, 409);
+    const snapshotWindow = {duration_ms:10, fft_size:512, overlap_percent:75};
+    assert.equal((await snapshotPost(snapshotWindow)).status, 409);
     assert(receiverOnly.receiver_active);
     await delay(500);
     const stillReceiving = await status();
@@ -426,6 +493,9 @@ histogram_update_hz=12
       assert.equal(count(stillReceiving,sequence), count(receiverOnly,sequence));
     }
     await measure('GNSS only');
+    const restartedMonitor = await lifecycle('modules/monitoring/1');
+    assert.equal(restartedMonitor.run_id, both.run_id);
+    assert.equal((await snapshotPost(snapshotWindow)).status, 409, 'restart requires a fresh arm');
     await page.locator('#rxStop').click();
     const stopped = await wait(s => s.state === 'stopped' && !s.receiver_requested && !s.monitor_requested, 'shared RX stop');
     assert(!stopped.receiver_active);

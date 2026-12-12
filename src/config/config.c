@@ -570,6 +570,11 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     SIZE_KEY("analysis.fft_size", analysis.fftSize)
     UINT_KEY("analysis.zoom_factor", analysis.zoomFactor)
     REAL_KEY("analysis.zoom_offset_hz", analysis.zoomOffsetHz)
+    UINT_KEY("analysis.wavelet_order", analysis.waveletOrder)
+    if (strcmp(key, "analysis.wavelet_family") == 0) {
+        c->analysis.waveletFamily = NgWaveletParse(value);
+        return c->analysis.waveletFamily <= NG_WAVELET_SHANNON ? NG_OK : NG_ERROR;
+    }
     UINT_KEY("analysis.overlap_percent", analysis.overlapPercent)
     UINT_KEY("analysis.averages", analysis.averages)
     REAL_KEY("analysis.update_hz", analysis.updateHz)
@@ -1105,6 +1110,8 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
             config->analysis.smoothingAlpha);
     fprintf(output, "zoom_factor=%u\nzoom_offset_hz=%.17g\n", config->analysis.zoomFactor,
             config->analysis.zoomOffsetHz);
+    fprintf(output, "wavelet_family=%s\nwavelet_order=%u\n",
+            NgWaveletName(config->analysis.waveletFamily), config->analysis.waveletOrder);
     return (ferror(output)) != 0 ? NgFail(error, "Config write failed") : NG_OK;
 }
 

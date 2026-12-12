@@ -311,9 +311,21 @@ int NgControlDeleteFile(TNgControl *control, const char *name, uint64_t expected
 /** Enable raw snapshot history for the indicated streaming run. */
 int NgControlWaterfallArm(TNgControl *control, uint64_t runId, int enabled, TNgError *error);
 
-/** Freeze raw history from the indicated run before doing FFT work outside the controller. */
-int NgControlWaterfallFreeze(TNgControl *control, uint64_t runId, unsigned durationMs,
-                             unsigned fftSize, unsigned overlap, TNgWaterfallCapture *capture,
-                             TNgError *error);
+/** @brief Freeze raw history and compute the STFT outside the controller lock.
+ * Monitoring stop waits for the computation to retire.
+ * @param control Live controller.
+ * @param runId Expected shared RX run identifier.
+ * @param durationMs Length of the input window in milliseconds.
+ * @param fftSize Number of complex samples per FFT.
+ * @param overlap FFT frame overlap, in percent.
+ * @param capture Caller-owned output with the frozen samples.
+ * @param image Caller-owned output with the display levels.
+ * @param error Optional error destination.
+ * @return NG_OK on success, NG_FULL when the run or window is unavailable, NG_ERROR on FFT failure.
+ * The caller frees both output buffers, including any buffer allocated before a failure.
+ */
+int NgControlWaterfallCapture(TNgControl *control, uint64_t runId, unsigned durationMs,
+                              unsigned fftSize, unsigned overlap, TNgWaterfallCapture *capture,
+                              TNgWaterfallImage *image, TNgError *error);
 
 #endif

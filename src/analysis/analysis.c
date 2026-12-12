@@ -127,9 +127,11 @@ struct TNgAnalysis {
     /** Worker-only modulated FIR and retained complex output. */
     TNgZoomFft zoom;
     TNgComplex zoomOutput[NG_ANALYSIS_PAIRS / 2];
-    /** Lazy, worker-owned FFT plan and cached Morlet spectra. */
+    /** Lazy, worker-owned FFT plan and cached wavelet spectra. */
     TNgSearchFft *waveletPlan;
     TNgComplex (*waveletKernels)[NG_WAVELET_PAIRS];
+    TNgWavelet cachedWaveletFamily; /**< Family of the last completed bank. */
+    unsigned cachedWaveletOrder;    /**< Shape order of the last completed bank. */
     /** Worker scratch for one forward transform and the per-scale inverse transforms. */
     TNgComplex waveletInput[NG_WAVELET_PAIRS], waveletWork[NG_WAVELET_PAIRS];
     /** FFT length associated with cached window coefficients. */
@@ -204,6 +206,7 @@ void NgAnalysisDefaults(TNgAnalysisConfig *config)
     config->histogramEnabled = 1;
     config->fftSize = NG_DEFAULT_SPECTRUM_FFT_SIZE;
     config->zoomFactor = 1;
+    config->waveletOrder = 4;
     config->fftMode = NG_SEARCH_FFT_INTEGER_SCALED;
     config->window = NG_WINDOW_HANN;
     config->overlapPercent = NG_DEFAULT_OVERLAP_PERCENT;
@@ -214,6 +217,27 @@ void NgAnalysisDefaults(TNgAnalysisConfig *config)
     config->smoothingAlpha = NG_DEFAULT_SMOOTHING_ALPHA;
     config->histogramPairs = NG_DEFAULT_HISTOGRAM_PAIRS;
     config->histogramBins = NG_DEFAULT_HISTOGRAM_BINS;
+}
+
+static const char *const waveletNames[] = {"morlet", "morse", "paul", "shannon"};
+
+/** @brief Map a validated wavelet family to its stable wire name. */
+const char *NgWaveletName(TNgWavelet family)
+{
+    return family >= NG_WAVELET_MORLET && family <= NG_WAVELET_SHANNON ? waveletNames[family]
+                                                                       : "unknown";
+}
+
+/** @brief Resolve a stable wire name without silently choosing a default. */
+TNgWavelet NgWaveletParse(const char *name)
+{
+    for (unsigned familyIndex = NG_WAVELET_MORLET; familyIndex <= NG_WAVELET_SHANNON;
+         ++familyIndex) {
+        if (strcmp(name, waveletNames[familyIndex]) == 0) {
+            return (TNgWavelet)familyIndex;
+        }
+    }
+    return NG_WAVELET_SHANNON + 1;
 }
 
 /** @brief Contiguous native pairs for the selected Welch and decimation settings. */
@@ -275,6 +299,10 @@ int NgAnalysisValidate(const TNgAnalysisConfig *config, TNgError *error)
         (config->zoomFactor & (config->zoomFactor - 1u)) != 0) {
         return NgFail(error,
                       "Zoom FFT requires a finite offset and a supported power-of-two decimation");
+    }
+    if (config->waveletFamily < NG_WAVELET_MORLET || config->waveletFamily > NG_WAVELET_SHANNON ||
+        config->waveletOrder < 2 || config->waveletOrder > 16) {
+        return NgFail(error, "Scalogram requires a supported wavelet and an order from 2 to 16");
     }
     if (SpectrumInputPairs(config) > NG_ANALYSIS_PAIRS) {
         return NgFail(
@@ -377,7 +405,54 @@ static int BurstCurrent(TNgAnalysis *a, const TNgBurst *b)
            NgAtomicGet(&a->generation[b->kind]) == b->generation;
 }
 
-/** @brief Cache the FFT of each unit-gain, truncated complex Morlet impulse response.
+/** @brief Build a finite-support analytic wavelet from its signed frequency response.
+ * @details For frequency ratio r > 0, the Morse/Paul amplitude is
+ * exp(order * (log(r) + (1 - r^gamma)/gamma)), peaking at r = 1.
+ * Morse uses gamma = 3 and Paul uses gamma = 1. Shannon uses a rectangular band
+ * over 2/3 <= r <= 4/3. Convert to an impulse response and taper the outer
+ * quarter of its support to avoid hard truncation. Normalize the resulting
+ * response at the selected center frequency so a unit complex tone is 0 dBFS.
+ */
+static void PrepareAnalyticWavelet(TNgSearchFft *plan, TNgComplex *kernel, double frequency,
+                                   TNgWavelet family, unsigned order)
+{
+    const double tau = 6.28318530717958647692;
+    const double gamma = family == NG_WAVELET_MORSE ? 3.0 : 1.0;
+    for (int bin = 0; bin < NG_WAVELET_PAIRS; ++bin) {
+        const int signedBin = bin < NG_WAVELET_PAIRS / 2 ? bin : bin - NG_WAVELET_PAIRS;
+        const double ratio = signedBin / (NG_WAVELET_PAIRS * frequency);
+        if (ratio > 0 && bin != NG_WAVELET_PAIRS / 2) {
+            kernel[bin].i =
+                family == NG_WAVELET_SHANNON
+                    ? (float)(ratio >= 2.0 / 3.0 && ratio <= 4.0 / 3.0)
+                    : (float)exp(order * (log(ratio) + (1 - pow(ratio, gamma)) / gamma));
+        }
+    }
+    NgSearchFftExecute(plan, kernel, 1);
+    double gain = 0;
+    for (int bin = 0; bin < NG_WAVELET_PAIRS; ++bin) {
+        const int lag = bin < NG_WAVELET_PAIRS / 2 ? bin : bin - NG_WAVELET_PAIRS;
+        const double relativeLag = (double)abs(lag) / NG_WAVELET_MARGIN;
+        if (relativeLag >= 1.0) {
+            kernel[bin] = (TNgComplex){0};
+        } else {
+            const float taper = relativeLag <= 0.75
+                                    ? 1.0f
+                                    : (float)(0.5 + 0.5 * cos(tau * 2 * (relativeLag - 0.75)));
+            kernel[bin].i *= taper;
+            kernel[bin].q *= taper;
+            const double phase = tau * frequency * lag;
+            gain += kernel[bin].i * cos(phase) + kernel[bin].q * sin(phase);
+        }
+    }
+    for (int bin = 0; bin < NG_WAVELET_PAIRS; ++bin) {
+        kernel[bin].i /= (float)gain;
+        kernel[bin].q /= (float)gain;
+    }
+    NgSearchFftExecute(plan, kernel, 0);
+}
+
+/** @brief Cache the FFT of each unit-gain wavelet impulse response.
  * @details Scales cover signed baseband from ±Fs/64 to ±Fs/4. With normalized frequency
  * f, the Gaussian standard deviation is 6/(2*pi*abs(f)) samples. Retain ±3 sigma.
  * Negative lags wrap to the end of the FFT buffer. Displayed centers are interior to
@@ -386,7 +461,10 @@ static int BurstCurrent(TNgAnalysis *a, const TNgBurst *b)
 static int PrepareWavelet(TNgAnalysis *analysis, const TNgBurst *burst)
 {
     const double tau = 6.28318530717958647692;
-    if (analysis->waveletKernels != NULL) {
+    const TNgWavelet family = burst->config.waveletFamily;
+    const unsigned order = burst->config.waveletOrder;
+    if (analysis->waveletKernels != NULL && analysis->cachedWaveletFamily == family &&
+        analysis->cachedWaveletOrder == order) {
         return 1;
     }
     TNgComplex(*kernels)[NG_WAVELET_PAIRS] = calloc(NG_WAVELET_SCALES, sizeof(*kernels));
@@ -408,6 +486,11 @@ static int PrepareWavelet(TNgAnalysis *analysis, const TNgBurst *burst)
         const int bandIndex = frequencyIndex >= 0 ? frequencyIndex : -1 - frequencyIndex;
         const double magnitude = exp2(4.0 * bandIndex / (halfScales - 1)) / 64.0;
         const double frequency = frequencyIndex >= 0 ? magnitude : -magnitude;
+        if (family != NG_WAVELET_MORLET) {
+            PrepareAnalyticWavelet(analysis->waveletPlan, kernels[scaleIndex], frequency, family,
+                                   order);
+            continue;
+        }
         const double sigma = 6.0 / (tau * magnitude);
         const int radius = (int)ceil(3.0 * sigma);
         double gain = 0;
@@ -427,7 +510,10 @@ static int PrepareWavelet(TNgAnalysis *analysis, const TNgBurst *burst)
         }
         NgSearchFftExecute(analysis->waveletPlan, kernels[scaleIndex], 0);
     }
+    free(analysis->waveletKernels);
     analysis->waveletKernels = kernels;
+    analysis->cachedWaveletFamily = family;
+    analysis->cachedWaveletOrder = order;
     return 1;
 }
 
@@ -438,20 +524,15 @@ static int CalculateWavelet(TNgAnalysis *analysis, const TNgBurst *burst, const 
     if (!PrepareWavelet(analysis, burst)) {
         return 0;
     }
-    const float inverseFullScale = 1.0f / (float)adcLimit;
-    for (size_t pairIndex = 0; pairIndex < NG_WAVELET_PAIRS; ++pairIndex) {
-        analysis->waveletInput[pairIndex].i =
-            (float)NgIqComponent(input, pairIndex, 0) * inverseFullScale;
-        analysis->waveletInput[pairIndex].q =
-            (float)NgIqComponent(input, pairIndex, 1) * inverseFullScale;
-    }
+    const double inverseFullScaleSquared = 1.0 / ((double)adcLimit * adcLimit);
+    NgSearchLoadNative(analysis->waveletInput, input, 0, NG_WAVELET_PAIRS, 0);
     NgSearchFftExecute(analysis->waveletPlan, analysis->waveletInput, 0);
     for (unsigned scaleIndex = 0; scaleIndex < NG_WAVELET_SCALES; ++scaleIndex) {
         if (!BurstCurrent(analysis, burst)) {
             return 0;
         }
-        memcpy(analysis->waveletWork, analysis->waveletInput, sizeof(analysis->waveletWork));
-        NgSearchMix(analysis->waveletWork, analysis->waveletKernels[scaleIndex], NG_WAVELET_PAIRS);
+        NgSearchMultiply(analysis->waveletWork, analysis->waveletInput,
+                         analysis->waveletKernels[scaleIndex], NG_WAVELET_PAIRS);
         NgSearchFftExecute(analysis->waveletPlan, analysis->waveletWork, 1);
         for (unsigned timeIndex = 0; timeIndex < NG_WAVELET_TIMES; ++timeIndex) {
             const unsigned intervals = NG_WAVELET_TIMES - 1;
@@ -459,7 +540,8 @@ static int CalculateWavelet(TNgAnalysis *analysis, const TNgBurst *burst, const 
             const unsigned center =
                 NG_WAVELET_MARGIN + (timeIndex * span + intervals / 2) / intervals;
             const TNgComplex value = analysis->waveletWork[center];
-            const double power = (double)value.i * value.i + (double)value.q * value.q;
+            const double power =
+                ((double)value.i * value.i + (double)value.q * value.q) * inverseFullScaleSquared;
             snapshot->waveletDbfs[timeIndex][scaleIndex] =
                 (float)(10.0 * log10(fmax(1e-10, power)));
         }
