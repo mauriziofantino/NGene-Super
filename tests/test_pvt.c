@@ -385,16 +385,38 @@ static void Fixture(unsigned mask, int rollover)
             NgAssistanceApplyIono(&assistance, aided, now);
             NgPvtCompute(aided, 7, 2400000, 2400000, &early);
             CHECK(early.available && early.satellites == corrected.satellites);
+            CHECK(early.startupAssistance && !corrected.startupAssistance);
             CHECK(early.ionosphereCorrected[0] == corrected.ionosphereCorrected[0]);
             CHECK(early.ionosphereCorrected[0] > 0);
             for (unsigned row = 0; row < early.skyCount; ++row) {
                 const TNgPvtSatelliteView *view = &early.sky[row];
+                CHECK(view->assistedOrbit);
                 const double argument = 0.53 - view->elevation / 3.141592653589793;
                 const double expected =
                     view->elevation > 0 ? C * 5e-9 * (1 + 16 * argument * argument * argument) : 0;
                 CHECK(fabs(view->ionosphere - expected) < 0.001);
             }
             CHECK(memcmp(early.ecef, corrected.ecef, sizeof(early.ecef)) == 0);
+            TNgCodeWindows windows[2];
+            NgAssistanceCodeWindows(&assistance, &early, now, windows);
+            CHECK(windows[0].valid && !windows[1].valid);
+            for (unsigned slot = 0; slot < 10; ++slot) {
+                unsigned prn = aided[slot].prn;
+                if (windows[0].valid & (UINT64_C(1) << (prn - 1))) {
+                    double time = aided[slot].navigation.transmitTimeSeconds;
+                    double phase = remainder(time, 0.001) * 1023000;
+                    CHECK(fabs(remainder(windows[0].phase[prn - 1] - phase, 1023)) <
+                          windows[0].radius);
+                }
+                aided[slot].holdover = 1;
+            }
+            NgPvtCompute(aided, 7, 2400000, 2400000, &early);
+            CHECK(!early.available && !early.startupAssistance);
+            NgAssistanceCodeWindows(&assistance, &early, now, windows);
+            CHECK(!windows[0].valid && !windows[1].valid);
+            for (unsigned slot = 0; slot < 10; ++slot) {
+                aided[slot].holdover = 0;
+            }
             /* One real TOW cannot qualify the remaining channels for warm PVT. */
             for (unsigned slotIndex = 1; slotIndex < 10; ++slotIndex) {
                 aided[slotIndex].navigation.towValid = 0;
@@ -408,7 +430,7 @@ static void Fixture(unsigned mask, int rollover)
             TNgCodeHistory history = {0};
             TNgTrackingConfig profile = {0};
             profile.broadcastIonosphere = 1;
-            profile.startMode = NG_START_HOT_LOCAL;
+            profile.startMode = NG_START_ASSISTED;
             memcpy(assistance.manualPosition, receiver, sizeof(receiver));
             for (unsigned slot = 0; slot < 10; ++slot) {
                 TNgTrackingSnapshot *channel = &aided[slot];

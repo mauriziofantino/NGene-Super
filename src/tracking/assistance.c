@@ -3,6 +3,7 @@
 #include "ngene/limits.h"
 #include "platform/files.h"
 #include "platform/platform.h"
+#include <inttypes.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -257,13 +258,6 @@ void NgAssistanceOpen(TNgAssistance *assistance, const char *directory, int useP
     }
 }
 
-/** Isolate Hot from provider outputs, including any earlier Assisted run. */
-void NgAssistanceOpenLocal(TNgAssistance *assistance, const char *directory)
-{
-    NgAssistanceOpen(assistance, directory, 0);
-    Load(assistance, assistance->path, 1);
-}
-
 void NgAssistanceKeepDiskCache(TNgAssistance *assistance)
 {
     if (assistance->dirty) {
@@ -271,8 +265,18 @@ void NgAssistanceKeepDiskCache(TNgAssistance *assistance)
     }
 }
 
+/** Coalesced status. No I/O or string formatting on the sample path. */
+typedef struct {
+    uint64_t sample;      /**< Common RF sample number. */
+    unsigned provisional; /**< Number of provisional code rows actually used. */
+    unsigned cache[3];    /**< Healthy current records per constellation. */
+    uint64_t doppler[3], code[3], confirmed[3]; /**< Cumulative PRN masks per search stage. */
+    uint64_t used[3];                           /**< PRNs using cached orbits in this solution. */
+} TNgAssistUsage;
+
 /** Native provider worker and the latest immutable import for the receiver. */
 struct TNgAssistanceFeed {
+    TNgAssistUsage usage; /**< Most recent pending summary guarded by mutex. */
     TNgAssistRecord records[3][NG_SATELLITE_MAX_PRN]; /**< Snapshot under mutex. */
     TNgAssistTime clock;    /**< Coarse host UTC correction guarded by mutex. */
     TNgMutex mutex;         /**< Bounded handoff; receiver uses try-lock. */
@@ -282,6 +286,7 @@ struct TNgAssistanceFeed {
     int ready;              /**< One newer snapshot is waiting for the receiver. */
     char directory[384];    /**< Absolute receiver profile path. */
     char importPath[384];   /**< Normalized import atomically replaced by the providers. */
+    char sntpPath[416];     /**< Last validated SNTP measurement for offline reuse. */
     char timePath[416];     /**< Provider UTC estimate atomically replaced alongside status. */
     TNgStartMode mode;      /**< Provider selection for this receiver run. */
 };
@@ -310,6 +315,32 @@ static TNgAssistTime ReadTimeReference(const char *path)
     return clock;
 }
 
+/** Prefer a current explicit reference, then the last bounded SNTP estimate. */
+static TNgAssistTime LocalReference(const TNgAssistanceFeed *feed)
+{
+    const TNgAssistTime manual = ReadTimeReference(feed->timePath);
+    const double age = NgAssistanceHostTime() - manual.measuredUnix;
+    return age >= 0 && age < manual.validSeconds ? manual : ReadTimeReference(feed->sntpPath);
+}
+
+/** Persist only fresh network measurements. Never overwrite an operator's time input. */
+static void SaveReference(const TNgAssistanceFeed *feed, const TNgAssistTime *clock)
+{
+    char temporary[448];
+    snprintf(temporary, sizeof(temporary), "%s.tmp", feed->sntpPath);
+    FILE *output = fopen(temporary, "w");
+    if (output) {
+        const int written =
+            fprintf(output, "NGTIME1\n%.17g %.17g %.17g %.17g\n", clock->measuredUnix,
+                    clock->offsetSeconds, clock->uncertaintySeconds, clock->validSeconds);
+        if (fclose(output) == 0 && written > 0 && NgFileReplace(temporary, feed->sntpPath) == 0) {
+            return;
+        }
+        remove(temporary);
+    }
+    fprintf(stderr, "A-GNSS cannot persist SNTP reference\n");
+}
+
 /** Read high-resolution wall time for coarse UTC and provider diagnostics. */
 double NgAssistanceHostTime(void)
 {
@@ -327,6 +358,85 @@ double NgAssistanceNow(const TNgAssistance *assistance, double hostUnix)
     return age >= 0 && age < clock->validSeconds ? hostUnix + clock->offsetSeconds : hostUnix;
 }
 
+/** Transfer one summary per navigation epoch. Dropping telemetry never delays the receiver. */
+void NgAssistanceReport(TNgAssistance *assistance, const TNgPvtSnapshot *solution,
+                        const TNgAcquisitionSnapshot searches[NG_CONSTELLATION_COUNT])
+{
+    TNgAssistanceFeed *feed = assistance->feed;
+    if (!feed || !NgMutexTryLock(&feed->mutex)) {
+        return;
+    }
+    TNgAssistUsage *usage = &feed->usage;
+    usage->sample = solution->sample;
+    usage->provisional = solution->provisionalCodes;
+    for (unsigned bank = 0; bank < 3; ++bank) {
+        usage->cache[bank] = solution->validCache[bank];
+        usage->doppler[bank] = searches[bank].narrowed;
+        usage->code[bank] = searches[bank].codeLimited;
+        usage->confirmed[bank] = searches[bank].assistedLocks;
+        usage->used[bank] = 0;
+    }
+    for (unsigned row = 0; solution->available && row < solution->skyCount; ++row) {
+        const TNgPvtSatelliteView *view = &solution->sky[row];
+        if (view->assistedOrbit) {
+            usage->used[view->constellation - 1] |= UINT64_C(1) << (view->prn - 1);
+        }
+    }
+    NgMutexUnlock(&feed->mutex);
+}
+
+/** Render PRN masks off the sample path. A PRN occupies at most two digits and a comma. */
+static const char *PrnList(uint64_t mask, char output[192])
+{
+    unsigned count = 0;
+    for (unsigned prn = 1; prn <= NG_SATELLITE_MAX_PRN; ++prn) {
+        if (mask & (UINT64_C(1) << (prn - 1))) {
+            if (count) {
+                output[count++] = ',';
+            }
+            if (prn >= 10) {
+                output[count++] = (char)('0' + prn / 10);
+            }
+            output[count++] = (char)('0' + prn % 10);
+        }
+    }
+    output[count] = 0;
+    return count ? output : "-";
+}
+
+/** Log only changes, including loss of assisted PVT. */
+static void LogUsage(TNgAssistanceFeed *feed, TNgAssistUsage *previous)
+{
+    NgMutexLock(&feed->mutex);
+    TNgAssistUsage current = feed->usage;
+    feed->usage.sample = 0;
+    NgMutexUnlock(&feed->mutex);
+    if (!current.sample) {
+        return;
+    }
+    const uint64_t sample = current.sample;
+    static const char *const names[] = {"GPS", "Galileo", "BeiDou"};
+    for (unsigned bank = 0; bank < 3; ++bank) {
+        if (previous->sample && current.cache[bank] == previous->cache[bank] &&
+            current.doppler[bank] == previous->doppler[bank] &&
+            current.code[bank] == previous->code[bank] &&
+            current.confirmed[bank] == previous->confirmed[bank] &&
+            current.used[bank] == previous->used[bank] &&
+            current.provisional == previous->provisional) {
+            continue;
+        }
+        char lists[4][192];
+        fprintf(stderr,
+                "A-GNSS %.3f sample=%" PRIu64 " %s valid=%u PRNs Doppler=%s "
+                "code=%s confirmed=%s PVT=%s provisional_total=%u\n",
+                NgAssistanceHostTime(), sample, names[bank], current.cache[bank],
+                PrnList(current.doppler[bank], lists[0]), PrnList(current.code[bank], lists[1]),
+                PrnList(current.confirmed[bank], lists[2]), PrnList(current.used[bank], lists[3]),
+                current.provisional);
+    }
+    *previous = current;
+}
+
 /** Keep provider network transfers, filesystem work and parsing off the receiver thread. */
 static void FeedWorker(void *context)
 {
@@ -337,11 +447,16 @@ static void FeedWorker(void *context)
     }
     TNgNativeProviders *providers = feed->mode != NG_START_COLD ? NgNativeProvidersCreate() : NULL;
     double nextRead = 0;
+    TNgAssistUsage previousUsage = {0};
     NgThreadSchedulingPriority(-1);
     /* Never queue the first UTC query behind RINEX downloads or NTRIP. */
     if (providers && feed->mode == NG_START_ASSISTED) {
-        snapshot->clock = ReadTimeReference(feed->timePath);
+        snapshot->clock = LocalReference(feed);
+        const double previous = snapshot->clock.measuredUnix;
         NgNativeProvidersPoll(providers, feed->directory, feed->mode, &feed->stop, snapshot, 1);
+        if (snapshot->clock.measuredUnix > previous) {
+            SaveReference(feed, &snapshot->clock);
+        }
         NgMutexLock(&feed->mutex);
         feed->clock = snapshot->clock;
         NgMutexUnlock(&feed->mutex);
@@ -351,11 +466,15 @@ static void FeedWorker(void *context)
         const double now = NgMonotonicSeconds();
         if (now >= nextRead) {
             memset(snapshot, 0, sizeof(*snapshot));
-            snapshot->clock = ReadTimeReference(feed->timePath);
+            snapshot->clock = LocalReference(feed);
+            const double previous = snapshot->clock.measuredUnix;
             const int imported = Load(snapshot, feed->importPath, 0);
             int refreshed =
                 providers && NgNativeProvidersPoll(providers, feed->directory, feed->mode,
                                                    &feed->stop, snapshot, 0);
+            if (snapshot->clock.measuredUnix > previous) {
+                SaveReference(feed, &snapshot->clock);
+            }
             if (refreshed && !NgAtomicGet(&feed->stop)) {
                 memcpy(snapshot->path, feed->importPath, sizeof(snapshot->path));
                 snapshot->dirty = 1;
@@ -373,8 +492,10 @@ static void FeedWorker(void *context)
             NgMutexUnlock(&feed->mutex);
             nextRead = now + 2.0;
         }
+        LogUsage(feed, &previousUsage);
         NgSleepMs(100u);
     }
+    LogUsage(feed, &previousUsage);
     NgNativeProvidersDestroy(providers);
     free(snapshot);
 }
@@ -382,9 +503,6 @@ static void FeedWorker(void *context)
 /** Start the worker before any sample callbacks can access the cache. */
 void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNgStartMode mode)
 {
-    if (mode == NG_START_HOT_LOCAL) {
-        return;
-    }
     TNgAssistanceFeed *feed = calloc(1, sizeof(*feed));
     if (!feed) {
         return;
@@ -397,9 +515,10 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNg
     }
     memcpy(feed->importPath, assistance->importPath, sizeof(feed->importPath));
     snprintf(feed->timePath, sizeof(feed->timePath), "%s/assistance-time.txt", directory);
+    snprintf(feed->sntpPath, sizeof(feed->sntpPath), "%s/assistance-sntp.txt", directory);
     feed->mode = mode;
     if (mode != NG_START_COLD) {
-        assistance->clock = ReadTimeReference(feed->timePath);
+        assistance->clock = LocalReference(feed);
         feed->clock = assistance->clock;
     }
     NgAtomicSet(&feed->timeReady, 0);
@@ -413,11 +532,18 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNg
     /* Setup only, before publishing channels. Keep offline startup bounded even
      * during DNS stalls. A late reply still enters through the normal poll. */
     if (mode == NG_START_ASSISTED) {
-        const double deadline = NgMonotonicSeconds() + 0.250;
+        const double deadline = NgMonotonicSeconds() + 2.1;
         while (!NgAtomicGet(&feed->timeReady) && NgMonotonicSeconds() < deadline) {
             NgSleepMs(1);
         }
-        NgAssistancePollFeed(assistance);
+        NgMutexLock(&feed->mutex);
+        assistance->clock = feed->clock;
+        NgMutexUnlock(&feed->mutex);
+        const double age = NgAssistanceHostTime() - assistance->clock.measuredUnix;
+        fprintf(stderr, "A-GNSS pre-acquisition UTC=%s uncertainty_s=%.6f initial_pass=%s\n",
+                age >= 0 && age < assistance->clock.validSeconds ? "corrected" : "host",
+                assistance->clock.uncertaintySeconds,
+                NgAtomicGet(&feed->timeReady) ? "complete" : "timeout");
     }
 }
 
@@ -730,7 +856,8 @@ int NgAssistanceApplyBroadcast(const TNgAssistance *assistance, TNgTrackingSnaps
             *live = cached->broadcast;
             live->iono = current.iono;
             live->ionoReceived = current.ionoReceived;
-            applied |= Fresh(cached, now);
+            channel->assistedOrbit = Fresh(cached, now);
+            applied |= channel->assistedOrbit;
         }
     }
     return applied;
@@ -821,6 +948,43 @@ static int CodeRange(const TNgBroadcast *broadcast, unsigned system, const doubl
     return isfinite(*range) && *range > 1e7 && *range < 4e7;
 }
 
+/** Derive transmit phase at the solution sample from measured receiver time minus
+ * clock-corrected flight time. Reuse the short-bridge position allowance. Only
+ * constellations with an independently solved clock can supply a phase reference. */
+void NgAssistanceCodeWindows(const TNgAssistance *assistance, const TNgPvtSnapshot *solution,
+                             double now, TNgCodeWindows windows[2])
+{
+    memset(windows, 0, 2 * sizeof(*windows));
+    if (!NgPvtCodeQualified(solution) || !solution->velocityAvailable) {
+        return;
+    }
+    for (unsigned bank = 0; bank < 2; ++bank) {
+        if (!(bank ? solution->galileo : solution->gps)) {
+            continue;
+        }
+        TNgCodeWindows *table = &windows[bank];
+        const double bias = bank ? solution->clockGalileo : solution->clockGps;
+        const double reception = solution->towSeconds - bias / NG_ASSIST_C;
+        table->epoch = solution->epoch;
+        table->sample = solution->sample;
+        table->radius = 3000.0 * 1023000.0 / NG_ASSIST_C;
+        for (unsigned prn = 1; prn <= 32; ++prn) {
+            const TNgBroadcast *orbit =
+                NgAssistanceBroadcast(assistance, bank + 1, prn, NG_GPS_L1_CA, now);
+            double range;
+            double rate, elevation, speed, geometricRange;
+            if (orbit &&
+                Geometry(orbit, bank + 1, solution->ecef, Tow(reception - 0.070), &range, &rate,
+                         &elevation, &speed, &geometricRange) &&
+                elevation > 0) {
+                table->phase[prn - 1] =
+                    remainder(reception - range / NG_ASSIST_C, PrimaryPeriod(bank + 1)) * 1023000.0;
+                table->valid |= UINT64_C(1) << (prn - 1);
+            }
+        }
+    }
+}
+
 /** Restrict tentative rows to current, qualified primary-code tracking. */
 static int CodeEligible(const TNgTrackingSnapshot *channel, uint64_t epoch, uint64_t sample,
                         double sampleRate)
@@ -854,8 +1018,7 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
                               TNgPvtSnapshot *solution)
 {
     if (history->blocked || solution->available || !(sampleRate > 0) || !isfinite(sampleRate) ||
-        (config->startMode != NG_START_HOT_LOCAL && config->startMode != NG_START_ASSISTED) ||
-        config->assistanceRadioOrbitOnly ||
+        config->startMode != NG_START_ASSISTED || config->assistanceRadioOrbitOnly ||
         (config->pvtMethod != NG_PVT_LMS && config->pvtMethod != NG_PVT_WEIGHTED_LMS)) {
         return;
     }
@@ -974,6 +1137,7 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
          * record. Preserve the RF model or let ApplyIono qualify a local one. */
         const TNgBroadcast current = nav->broadcast;
         nav->broadcast = *orbit;
+        channel->assistedOrbit = 1;
         nav->broadcast.iono = current.iono;
         nav->broadcast.ionoReceived = current.ionoReceived;
         tentative |= UINT64_C(1) << slot;

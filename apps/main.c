@@ -181,8 +181,14 @@ int main(int argc, char **argv)
                 result = NgConfigRead(saved, &config, &error);
                 fclose(saved);
                 if (result != NG_OK) {
-                    fprintf(stderr, "%s\n", error.message);
-                    return 1;
+                    fprintf(stderr,
+                            "NGene: cannot load saved profile %s (%s). Opening the "
+                            "stopped console with defaults. Save to replace it.\n",
+                            profile, error.message);
+                    NgConfigDefaults(&config);
+                    config.frontend = NgHackrfAvailable() ? NG_FRONTEND_HACKRF : NG_FRONTEND_FILE;
+                    config.runSeconds = 0;
+                    error.message[0] = 0;
                 }
             }
         }

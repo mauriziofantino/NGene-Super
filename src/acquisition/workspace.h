@@ -3,6 +3,23 @@
 #define NGENE_ACQUISITION_WORKSPACE_H
 #include "ngene/acquisition.h"
 
+/** RF-derived transmit phase at one common sample, never extrapolated across a gap. */
+typedef struct {
+    uint64_t epoch, sample, valid; /**< Continuity, anchor index and predicted PRN mask. */
+    double phase[32];              /**< GPS C/A or E1 primary phase in chips. */
+    double radius; /**< Conservative half-width including propagation uncertainty [chips]. */
+} TNgCodeWindows;
+
+/** Copy a fresh code prediction under the runner mutex. NULL runner is allowed. */
+void NgAcquisitionCodeWindows(TNgAcquisition *acquisition, const TNgCodeWindows *windows);
+
+/** Publish the first actual restriction of a running coarse search. */
+void NgAcquisitionReportRestriction(const TNgAcquisitionCapture *capture, unsigned prn);
+
+/** Compute inclusive circular FFT delay bounds. Noise estimation still uses every cell. */
+int NgAcquisitionDelayBounds(const TNgAcquisitionCapture *capture, unsigned prn, double period,
+                             size_t size, size_t *first, size_t *last);
+
 int NgAcquisitionGpsWorkspace(const TNgStreamInfo *stream, TNgSearchFftMode mode, void **out,
                               TNgError *error);
 int NgAcquisitionGalileoWorkspace(const TNgStreamInfo *stream, unsigned fftSize,

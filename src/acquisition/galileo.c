@@ -545,6 +545,14 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
         if (!(threshold > 0)) {
             return NG_OK;
         }
+        size_t first = 0, last = 0;
+        if (search->periodChips == 4092) {
+            result->limitedCode =
+                NgAcquisitionDelayBounds(capture, prn, 4092, search->size, &first, &last);
+        }
+        if (result->limitedCode) {
+            NgAcquisitionReportRestriction(capture, prn);
+        }
         /* Classic Galileo's 87-Hz grid: -5000 through +5005 Hz (116 trials). */
         unsigned step = search->periodsPerSecond == 100 ? 50u : 87u;
         unsigned bins = search->periodsPerSecond == 100 ? 201u : 116u;
@@ -553,6 +561,9 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
             if (capture->displayPrn != prn && capture->assistedHalfWidthHz > 0 &&
                 fabs(frequency - capture->assistedDopplerHz) >
                     capture->assistedHalfWidthHz + 0.5 * step) {
+                if (result->skippedRows++ == 0 && !result->limitedCode) {
+                    NgAcquisitionReportRestriction(capture, prn);
+                }
                 continue;
             }
             if (cancel(cancelContext)) {
@@ -571,6 +582,10 @@ static int SearchBoc(void *context, const TNgAcquisitionCapture *capture, unsign
                     }
                 }
                 const double codePhase = -(double)k * search->periodChips / (double)search->size;
+                if (result->limitedCode &&
+                    (first <= last ? k < first || k > last : k > last && k < first)) {
+                    continue;
+                }
                 if (search->power[k] > best) {
                     best = search->power[k];
                     doppler = frequency;

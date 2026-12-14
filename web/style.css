@@ -407,7 +407,12 @@ td a{color:#80dce4}
 .plot-fullscreen-toggle[aria-pressed="false"] .fullscreen-exit, .plot-fullscreen-toggle[aria-pressed="true"] .fullscreen-enter { display:none; }
 .plot-fullscreen:is(:fullscreen,.plot-expanded) > svg { height:0; align-self:stretch; }
 .tracking-active{color:#34d399}
-.acquisition-active{color:#f87171}
+.acquisition-active{color:#c3d6e5}
+.channel-list th:nth-child(4){width:190px}
+.channel-list td.search-aided,.acquisition-legend .search-aided{color:#65aaff;font-weight:600}
+.channel-list td.search-full,.acquisition-legend .search-full{color:#ff7373;font-weight:600}
+.acquisition-legend{font-size:.875rem;line-height:1.55}
+#assistanceStatus{overflow-wrap:anywhere;line-height:1.6}
 .navigation-pending{color:#f4bc68}
 
 .osnma-dialog form{display:grid;gap:14px}

@@ -329,6 +329,7 @@
           "fields": [
             {
               "key": "tracking.galileo_coherent_ms",
+              "hint": "Coherent accumulation time for Galileo E1 loop updates, in multiples of the 4 ms primary code.",
               "label": "Coherent loop integration (ms)",
               "type": "select",
               "default": "4",
@@ -418,6 +419,7 @@
           "fields": [
             {
               "key": "tracking.beidou_coherent_ms",
+              "hint": "Coherent accumulation time for BeiDou B1C loop updates, in multiples of the 10 ms primary code.",
               "label": "Coherent loop integration (ms)",
               "type": "select",
               "default": "10",
@@ -693,13 +695,12 @@
             {
               "key": "navigation.start_mode",
               "label": "Receiver start",
-              "hint": "Cold uses radio data. Warm reuses local data and refreshes RINEX. Hot uses local data only. Hot and Assisted can resolve code periods with a bounded position. Assisted also supports RINEX, NTRIP and SNTP.",
+              "hint": "Cold uses radio data. Warm reuses local data and refreshes RINEX. Assisted reuses local data offline and refreshes RINEX, NTRIP and SNTP when configured. Set a position radius and Doppler uncertainty for narrower searches.",
               "type": "select",
               "default": "cold",
               "options": [
                 {"value": "cold", "label": "Cold"},
                 {"value": "warm", "label": "Warm"},
-                {"value": "hot_local", "label": "Hot (local)"},
                 {"value": "assisted", "label": "Assisted (A-GNSS)"}
               ]
             },

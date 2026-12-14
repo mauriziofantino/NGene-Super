@@ -12,7 +12,8 @@
       "url": "https://igs.bkg.bund.de/root_ftp/NTRIP/BRDC/brdc_last.rnx.Z"
     },
     {
-      "name": "DLR daily broadcast",
+      "name": "DLR previous UTC day (archive)",
+      "day_offset": -1,
       "enabled": false,
       "protocol": "rinex",
       "priority": 90,

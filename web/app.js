@@ -325,7 +325,7 @@ function parseIni(text) {
     }
   }
   delete parsed['beidou_acquisition.enabled'];
-  if (parsed['navigation.start_mode'] === 'hot') parsed['navigation.start_mode'] = 'assisted';
+  if (['hot','hot_local'].includes(parsed['navigation.start_mode'])) parsed['navigation.start_mode'] = 'assisted';
   delete parsed['navigation.assistance_position_m'];
   if (Object.hasOwn(parsed, 'tracking.egnos')) {
     parsed['receiver.egnos'] ??= parsed['tracking.egnos'];
@@ -818,22 +818,47 @@ async function refreshAssistanceStatus() {
         item.textContent = message;
         statusList.append(item);
       }
+      const aid = status?.assistance;
+      if (aid && status.receiver_active) {
+        line('Active start mode ' + aid.mode + (aid.utc_measured_unix_s ?
+          ' \u00b7 UTC corrected \u00b1' + aid.utc_uncertainty_s.toFixed(4) + ' s \u00b7 ' +
+          new Date(aid.utc_measured_unix_s * 1000).toLocaleString() : ' \u00b7 host clock'));
+        for (const name of ['GPS','Galileo','BeiDou']) {
+          const data = aid[name];
+          if (!data) continue;
+          const list = values => values.join(', ') || 'none';
+          line(name + ' \u00b7 ' + data.valid_orbits + ' reusable orbits \u00b7 predicted PRNs ' + list(data.predicted) +
+            ' \u00b7 Doppler restricted ' + list(data.doppler) + ' (' + data.rows_saved + ' rows skipped)' +
+            ' \u00b7 code restricted ' + list(data.code) + ' \u00b7 assisted confirmations ' + list(data.confirmed));
+        }
+      }
       if (result.configuration_error) line(result.configuration_error);
-      if (!result.providers?.length) line('No active provider status.');
-      if (result.updated_unix_s && Date.now() / 1000 - result.updated_unix_s > 15)
+      if (result.in_progress) line(result.in_progress.name + ' \u00b7 ' + result.in_progress.operation +
+        ' started ' + new Date(result.in_progress.started_unix_s * 1000).toLocaleTimeString());
+      if (!result.providers?.length && !result.in_progress) line('No active provider status.');
+      if (result.updated_unix_s && (!status?.receiver_active || aid?.mode === 'cold' ||
+          Date.now() / 1000 - result.updated_unix_s > 15))
         line('Last saved provider status');
       for (const provider of result.providers || []) {
         const details = [provider.protocol, provider.state];
+        if (provider.last_attempt_unix_s) {
+          details.push(new Date(provider.last_attempt_unix_s * 1000).toLocaleString());
+          if (!provider.local) details.push(provider.last_response ? 'server replied' : 'no validated reply');
+          if (provider.http_status) details.push('HTTP ' + provider.http_status);
+          if (provider.protocol !== 'sntp') details.push(provider.bytes + ' bytes', provider.updates + ' record updates');
+          if (provider.protocol === 'ntrip') details.push(provider.rtcm_frames + ' RTCM frames');
+          if (provider.next_attempt_unix_s) details.push('next ' + new Date(provider.next_attempt_unix_s * 1000).toLocaleTimeString());
+        }
         if (provider.mountpoint) details.push(provider.mountpoint);
         if (provider.cache_reused) details.push("reused cached download");
         if (provider.error) details.push(provider.error);
-        if (Number.isFinite(provider.latency_ms)) details.push(Math.round(provider.latency_ms) + ' ms');
-        if (provider.last_success_unix_s) details.push(new Date(provider.last_success_unix_s * 1000).toLocaleTimeString());
+        if (provider.last_attempt_unix_s && Number.isFinite(provider.latency_ms)) details.push(Math.round(provider.latency_ms) + ' ms');
+        if (provider.last_success_unix_s) details.push("last success " + new Date(provider.last_success_unix_s * 1000).toLocaleTimeString());
         if (provider.time_reference) details.push('UTC ±' + provider.time_reference.uncertainty_s.toFixed(3) + ' s');
         line(provider.name + ' · ' + details.join(' · '));
       }
       if (result.valid_orbits)
-        line(Object.entries(result.valid_orbits).map(([system, count]) => system + ' ' + count).join(' · ') + ' valid ephemerides');
+        line(Object.entries(result.valid_orbits).map(([system, count]) => system + ' ' + count).join(' · ') + ' valid provider ephemerides');
     } catch (error) {
       statusList.textContent = error.message;
     }
@@ -2070,6 +2095,9 @@ $('assistanceSettings').addEventListener('toggle', () => {
   refreshAssistanceStatus();
 });
 $('saveAssistanceProviders').addEventListener('click', saveAssistanceProviders);
+setInterval(() => {
+  if (connected() && !document.hidden && $('assistanceSettings').open) refreshAssistanceStatus();
+}, 2000);
 $('refreshAssistanceStatus').addEventListener('click', refreshAssistanceStatus);
 $('apply').addEventListener('click', () => applyConfig()); $('validate').addEventListener('click', () => applyConfig(true));
 async function startRx(module) {

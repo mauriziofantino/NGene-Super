@@ -7,12 +7,15 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
 (async()=>{
  const executable=path.resolve(process.env.NGENE_EXECUTABLE||'build/ngene');
  const root=path.resolve('build/pvt-map-test-'+Date.now());fs.mkdirSync(root,{recursive:true});
+ const obsolete='[frontend]\ntype=b210\n';
+ fs.writeFileSync(path.join(root,'receiver.ini'),obsolete);
  const port=18296,base=`http://127.0.0.1:${port}`;
  const child=spawn(executable,['--web','--port',String(port),'--output-dir',root],{stdio:'ignore'});
  let browser;
  try {
   let bootstrap;for(let k=0;k<100;k++){try{bootstrap=await(await fetch(base+'/api/v1/bootstrap')).json();break;}catch{await delay(100);}}
   assert(bootstrap,'service starts');
+  assert.equal(fs.readFileSync(path.join(root,'receiver.ini'),'utf8'),obsolete);
   assert.equal(bootstrap.beidou_b1c_operational,true);
   const realStatus=await (await fetch(base+'/api/v1/status')).json();
   assert.equal(realStatus.pvt.beidou,0,'Live API advertises zero BeiDou measurements while the receiver is stopped');
@@ -38,6 +41,49 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   assert.equal(await page.locator('[data-pvt-sky] circle').count(),5,'Three elevation rings and two real satellites');
   assert(Math.abs(Number(await page.locator('[data-pvt-sky] circle').nth(3).getAttribute('cy'))-80)<1e-10,'North is up');
   assert.equal(await page.locator('[data-pvt-sky] circle').nth(3).getAttribute('fill'),'#91aaff');
+  await page.evaluate(() => {
+    const snapshot = window.geometrySnapshot;
+    snapshot.status.tracking[0].state = 1;
+    snapshot.status.tracking[0].search_assisted = false;
+    snapshot.status.tracking[1].acquisition_seed = {assisted:true,doppler_rows_saved:12,code_limited:false};
+    window.geometryWorkspace.update(snapshot);
+  });
+  const colors = await page.locator('.channel-list tbody td:nth-child(4)').evaluateAll(cells =>
+    cells.map(cell => getComputedStyle(cell).color));
+  assert.deepEqual(colors, ['rgb(255, 115, 115)', 'rgb(101, 170, 255)']);
+  await page.evaluate(() => {
+    const snapshot = window.geometrySnapshot;
+    snapshot.status.assistance = {mode:'warm', GPS:{predicted:[1]}};
+    snapshot.status.tracking[0].prn = 1;
+    snapshot.status.tracking[0].constellation = 1;
+    snapshot.status.tracking[1].acquisition_seed = {assisted:true,doppler_rows_saved:0,code_limited:true};
+    window.geometryWorkspace.update(snapshot);
+  });
+  const labels = page.locator('.channel-list tbody td:nth-child(4)');
+  assert.match(await labels.first().textContent(), /Full grid/);
+  assert.match(await labels.last().getAttribute('title'), /Code phase restricted/);
+  await page.evaluate(() => {
+    const snapshot = window.geometrySnapshot;
+    snapshot.status.tracking[1].acquisition_seed = {assisted:false,doppler_rows_saved:0,code_limited:false};
+    window.geometryWorkspace.update(snapshot);
+  });
+  assert.equal(await labels.last().evaluate(cell=>getComputedStyle(cell).color),'rgb(255, 115, 115)');
+  await page.evaluate(() => {
+    const snapshot = window.geometrySnapshot;
+    delete snapshot.status.assistance;
+    snapshot.status.tracking[0].prn = snapshot.status.tracking[0].constellation = 0;
+    snapshot.status.tracking[0].state = 0;
+    delete snapshot.status.tracking[1].acquisition_seed;
+    const saved = snapshot.status.pvt;
+    snapshot.status.pvt = {...saved, current:false, state:'solver pending', age_seconds:3,
+      last_qualified:{sample:'10', latitude_deg:45, longitude_deg:8, age_seconds:3}};
+    window.geometryWorkspace.update(snapshot);
+    snapshot.status.pvt = saved;
+  });
+  assert.match(await page.locator('[data-pvt-history]').textContent(), /Last qualified fix/);
+  assert.match(await page.locator('[data-pvt-state]').textContent(), /No solution.*solver pending/);
+  assert.equal(await page.locator('[data-pvt-sky] circle').count(),0);
+  await page.evaluate(() => window.geometryWorkspace.update(window.geometrySnapshot));
   const hover=await page.locator('[data-pvt-sky] circle').nth(3).locator('title').textContent();
   assert.match(hover,/GPS L1C/);
   assert.match(hover,/Ionosphere 0\.00 m\nTroposphere 4\.70 m\nCode residual -1\.25 m/);
@@ -203,6 +249,7 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   await delay(150);assert.equal(tiles,0,'hidden map does not request tiles');
   await page.evaluate(()=>window.testMap.setVisible(true));
   await until(page,()=>document.querySelector('canvas').dataset.latitude==='45.07');
+  for(let k=0;k<50 && tiles===0;k++)await delay(20);
   assert(tiles>0&&tiles<30,'only viewport tiles load');
   await page.evaluate(()=>{window.testMap.update({...window.testFix,sample:'200',longitude_deg:7.6901},'1',true);});
   await until(page,()=>document.querySelector('canvas').dataset.points==='2');

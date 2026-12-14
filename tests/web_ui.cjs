@@ -93,7 +93,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.locator('#showRxSettings').click();
     await page.locator('#filePreset').click();
     assert.equal(await page.locator('[name="frontend.center_frequency_hz"]').inputValue(), '1575.42');
-    assert.equal(await page.locator('[name="frontend.signal_frequency_hz"]').inputValue(), '0', 'Default reference follows hardware');
+    assert.equal(await page.locator('[name="frontend.signal_frequency_hz"]').inputValue(), '1.57542', 'File preset selects the L1 reference in GHz');
     assert.equal(await page.locator('[name="frontend.signal_frequency_hz"]').locator('..').locator('.unit').textContent(), 'GHz');
     await page.locator('[name="frontend.sample_rate_hz"]').fill('0.1');
     await page.locator('#browseReplay').click();
@@ -159,7 +159,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
       !document.getElementById('apply').disabled);
     assert.equal(await startMode.inputValue(), 'warm', 'A timed-out save preserves the draft');
     assert(await startMode.locator('option[value="assisted"]').isEnabled());
-    assert.equal(await startMode.locator('option[value="hot"]').count(), 0);
+    assert.equal(await startMode.locator('option[value="hot"],option[value="hot_local"]').count(), 0);
     for (const mode of ['warm', 'assisted', 'cold']) {
       await startMode.selectOption(mode);
       await page.locator('#apply').click();

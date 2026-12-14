@@ -445,11 +445,20 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
     if (!(threshold > 0)) {
         return NG_OK;
     }
+    size_t first, last;
+    result->limitedCode =
+        NgAcquisitionDelayBounds(capture, prn, NG_GPS_CA_LENGTH, search->size, &first, &last);
+    if (result->limitedCode) {
+        NgAcquisitionReportRestriction(capture, prn);
+    }
     /* Same 667 Hz grid as Classic; explicitly cover both search edges. */
     for (bin = 0; bin <= 15; ++bin) {
         double frequency = bin == 15 ? 5000 : -5000 + (double)bin * 667;
         if (capture->displayPrn != prn && capture->assistedHalfWidthHz > 0 &&
             fabs(frequency - capture->assistedDopplerHz) > capture->assistedHalfWidthHz + 333.5) {
+            if (result->skippedRows++ == 0 && !result->limitedCode) {
+                NgAcquisitionReportRestriction(capture, prn);
+            }
             continue;
         }
         if (cancel(cancelContext)) {
@@ -468,6 +477,10 @@ static int Search(void *context, const TNgAcquisitionCapture *capture, unsigned 
                 }
             }
             const double codePhase = -(double)k * NG_GPS_CA_LENGTH / (double)search->size;
+            if (result->limitedCode &&
+                (first <= last ? k < first || k > last : k > last && k < first)) {
+                continue;
+            }
             if (search->power[k] > best) {
                 best = search->power[k];
                 doppler = frequency;

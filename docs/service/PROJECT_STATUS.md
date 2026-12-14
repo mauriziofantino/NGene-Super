@@ -219,14 +219,18 @@ on hover. A gross code displacement inconsistent with Doppler is flagged and
 omitted from map history. Robustness under motion and full integrity
 qualification remain open.
 
-Live startup offers [Cold, Warm, Hot (local) and Assisted (A-GNSS)](STARTUP_ASSISTANCE.md).
+Live startup offers [Cold, Warm and Assisted (A-GNSS)](STARTUP_ASSISTANCE.md).
 Warm and Assisted share local navigation data and native C11 RINEX refresh. The receiver no longer launches an interpreter. HTTP(S) and NTRIP use libcurl, and compressed RINEX uses libarchive when available.
 Assisted can also use configured NTRIP/RTCM and SNTP providers.
-Hot and Assisted can use a parity-checked GPS HOW with bounded prior
+Assisted retains valid local position, orbits and time offline. It can use a parity-checked GPS HOW with bounded prior
 position and measured code phase for provisional LMS or weighted LMS.
 Conventional time validation and fallback remain independent. Pilot peak
 checks at B1C handover corrected the historical C32 and C12 discrepancies.
-Windows live TTFF and fixed-site replay results are documented separately.
+Channel colors show actual Doppler or code restrictions, independently of visibility order.
+The PVT API separates current epochs from the last qualified fix. The auxiliary
+EGNOS channel publishes the same tracking state as the main slots.
+[Windows live and replay checks](validation/REGRESSION_2026-12-14.md) document
+the observed RF timing losses and remaining deadline excursions.
 A hard 1 ms deadline, unanchored UTC starts and native Linux and macOS
 qualification remain open. [TTFF validation](validation/TTFF_HACKRF_2026-12-12.md).
 

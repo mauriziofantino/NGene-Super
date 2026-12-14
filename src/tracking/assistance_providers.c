@@ -26,7 +26,17 @@ typedef struct {
     size_t limit;  /**< Maximum payload size in bytes. */
 } TNgProviderData;
 
+/** Last transaction, kept separate from the shared, age-checked orbit cache. */
+typedef struct {
+    double attempted, succeeded, latency; /**< Host Unix seconds, Unix seconds and elapsed ms. */
+    size_t bytes;                         /**< Payload bytes before decompression. */
+    long response;                        /**< HTTP response code, or zero when unavailable. */
+    unsigned frames, updates;             /**< CRC-valid RTCM frames and merged record changes. */
+    int responded; /**< Remote endpoint returned a response on this attempt. */
+} TNgProviderReport;
+
 struct TNgNativeProviders {
+    TNgProviderReport reports[NG_PROVIDER_COUNT]; /**< Last transaction per profile entry. */
     char *configuration; /**< Last checked JSON text, or NULL for default configuration. */
     double
         due[NG_PROVIDER_COUNT]; /**< Next eligible start in monotonic seconds by profile index. */
@@ -126,7 +136,13 @@ static int TransferProgress(void *context, curl_off_t totalDownload, curl_off_t 
 static int ExpandUrl(const cJSON *provider, const char *input, int gpsUtc, char *output,
                      size_t capacity)
 {
-    const time_t now = time(NULL);
+    /* Completed daily products can appear only after the end of their UTC day.
+     * Shift the URL calendar, never the freshness checks on decoded records. */
+    const double dayOffset = NumberValue(provider, "day_offset", 0, -366, 0);
+    if (dayOffset != floor(dayOffset)) {
+        return 0;
+    }
+    const time_t now = time(NULL) + (time_t)(86400 * dayOffset);
     struct tm utc;
 #ifdef _WIN32
     if (gmtime_s(&utc, &now) != 0) {
@@ -182,7 +198,7 @@ static int ExpandUrl(const cJSON *provider, const char *input, int gpsUtc, char 
 
 /** @brief Fetch a single RINEX URL with bounded deadline and verified TLS defaults. */
 static const char *Download(const cJSON *provider, const char *url, TNgAtomicInt *stop,
-                            TNgProviderData *buffer, int ntrip)
+                            TNgProviderData *buffer, int ntrip, TNgProviderReport *report)
 {
     const char *auth = StringValue(provider, "auth");
     const char *credentialVariable = StringValue(provider, "credential_env");
@@ -191,12 +207,12 @@ static const char *Download(const cJSON *provider, const char *url, TNgAtomicInt
     const int bearer = strcmp(auth, "bearer") == 0;
     const int secure = strncmp(url, "https://", 8) == 0;
     if (*auth && strcmp(auth, "none") != 0 && !basic && !bearer) {
-        return "Unsupported RINEX authentication";
+        return "Unsupported provider authentication";
     }
     if ((basic || bearer) && (!credential || !*credential ||
                               (!secure && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
                                               provider, "allow_cleartext_auth"))))) {
-        return "RINEX credentials unavailable or cleartext authentication disabled";
+        return "Provider credentials unavailable or cleartext authentication disabled";
     }
     CURL *transfer = curl_easy_init();
     if (!transfer) {
@@ -206,10 +222,9 @@ static const char *Download(const cJSON *provider, const char *url, TNgAtomicInt
     const long maximum =
         ntrip ? timeout + (long)NumberValue(provider, "stream_seconds", 12, 1, 120) : timeout;
     struct curl_slist *headers = NULL;
-    struct curl_slist *aliases = NULL;
-    if (ntrip) {
+    const int legacy = ntrip && NumberValue(provider, "version", 2, 1, 2) == 1;
+    if (ntrip && !legacy) {
         headers = curl_slist_append(NULL, "Ntrip-Version: Ntrip/2.0");
-        aliases = curl_slist_append(NULL, "ICY 200 OK");
     }
     const char *caFile = StringValue(provider, "ca_file");
     int configured =
@@ -230,15 +245,16 @@ static const char *Download(const cJSON *provider, const char *url, TNgAtomicInt
         curl_easy_setopt(transfer, CURLOPT_XFERINFODATA, stop) == CURLE_OK &&
         (!*caFile || curl_easy_setopt(transfer, CURLOPT_CAINFO, caFile) == CURLE_OK);
     if (configured && ntrip) {
-        const double version = NumberValue(provider, "version", 2, 1, 2);
+        /* Legacy casters send one ICY status line immediately followed by binary RTCM.
+         * Accept raw bytes only for v1 and validate the prefix before parsing frames. */
         configured =
-            aliases && headers &&
-            curl_easy_setopt(transfer, CURLOPT_HTTP200ALIASES, aliases) == CURLE_OK &&
+            (!legacy || curl_easy_setopt(transfer, CURLOPT_HTTP09_ALLOWED, 1L) == CURLE_OK) &&
             curl_easy_setopt(transfer, CURLOPT_USERAGENT, "NTRIP NGene") == CURLE_OK &&
             curl_easy_setopt(transfer, CURLOPT_HTTP_VERSION,
-                             version == 1 ? (long)CURL_HTTP_VERSION_1_0
-                                          : (long)CURL_HTTP_VERSION_1_1) == CURLE_OK &&
-            (version == 1 || curl_easy_setopt(transfer, CURLOPT_HTTPHEADER, headers) == CURLE_OK);
+                             legacy ? (long)CURL_HTTP_VERSION_1_0 : (long)CURL_HTTP_VERSION_1_1) ==
+                CURLE_OK &&
+            (legacy ||
+             (headers && curl_easy_setopt(transfer, CURLOPT_HTTPHEADER, headers) == CURLE_OK));
     }
     if (configured && basic) {
         configured =
@@ -252,9 +268,20 @@ static const char *Download(const cJSON *provider, const char *url, TNgAtomicInt
             curl_easy_setopt(transfer, CURLOPT_XOAUTH2_BEARER, credential) == CURLE_OK;
     }
     const CURLcode result = configured ? curl_easy_perform(transfer) : CURLE_FAILED_INIT;
+    curl_easy_getinfo(transfer, CURLINFO_RESPONSE_CODE, &report->response);
+    report->responded = report->response != 0 || result == CURLE_OK || buffer->length != 0;
     curl_easy_cleanup(transfer);
     curl_slist_free_all(headers);
-    curl_slist_free_all(aliases);
+    if (legacy && !report->response && buffer->length) {
+        static const char prefix[] = "ICY 200 OK\r\n";
+        const size_t length = sizeof(prefix) - 1;
+        if (buffer->length < length || memcmp(buffer->data, prefix, length)) {
+            return "Invalid NTRIP v1 status";
+        }
+        report->response = 200;
+        buffer->length -= length;
+        memmove(buffer->data, buffer->data + length, buffer->length);
+    }
     return result == CURLE_OK || (ntrip && result == CURLE_OPERATION_TIMEDOUT && buffer->length)
                ? NULL
                : curl_easy_strerror(result);
@@ -306,7 +333,7 @@ static const char *Expand(TNgProviderData *buffer)
 /** @brief Refresh a configured RINEX input and merge its validated records. */
 static const char *RefreshRinex(const TNgNativeProviders *state, const cJSON *provider,
                                 const char *directory, int gpsUtc, TNgAtomicInt *stop,
-                                TNgAssistance *cache, int *changed)
+                                TNgAssistance *cache, int *changed, TNgProviderReport *report)
 {
     TNgProviderData input = {NULL, 0, NG_PROVIDER_DATA_BYTES};
     const char *file = StringValue(provider, "file");
@@ -326,7 +353,7 @@ static const char *RefreshRinex(const TNgNativeProviders *state, const cJSON *pr
         if (!ExpandUrl(provider, url, gpsUtc, expanded, sizeof(expanded))) {
             error = "Invalid RINEX URL template";
         } else {
-            error = state->curlReady ? Download(provider, expanded, stop, &input, 0)
+            error = state->curlReady ? Download(provider, expanded, stop, &input, 0, report)
                                      : "HTTP backend initialization failed";
         }
 #else
@@ -336,17 +363,19 @@ static const char *RefreshRinex(const TNgNativeProviders *state, const cJSON *pr
     } else {
         error = "Configure one RINEX file or URL";
     }
+    report->bytes = input.length;
     if (!error && !NgAtomicGet(stop)) {
         error = Expand(&input);
         if (!error) {
             const int imported =
-                input.data
-                    ? NgAssistanceImportRinex(cache, input.data,
-                                              NgAssistanceNow(cache, (double)time(NULL)), gpsUtc)
-                    : -1;
+                input.data ? NgAssistanceImportRinex(cache, input.data,
+                                                     NgAssistanceNow(cache, NgAssistanceHostTime()),
+                                                     gpsUtc)
+                           : -1;
             if (imported < 0) {
                 error = "Expected a RINEX 3 or 4 navigation file";
             } else {
+                report->updates = (unsigned)imported;
                 *changed |= imported != 0;
             }
         }
@@ -357,7 +386,8 @@ static const char *RefreshRinex(const TNgNativeProviders *state, const cJSON *pr
 
 /** @brief Receive and decode a bounded NTRIP stream with an explicit mountpoint. */
 static const char *RefreshNtrip(const TNgNativeProviders *state, const cJSON *provider, int gpsUtc,
-                                TNgAtomicInt *stop, TNgAssistance *cache, int *changed)
+                                TNgAtomicInt *stop, TNgAssistance *cache, int *changed,
+                                TNgProviderReport *report)
 {
 #ifdef NGENE_ASSIST_CURL
     if (!state->curlReady) {
@@ -390,13 +420,16 @@ static const char *RefreshNtrip(const TNgNativeProviders *state, const cJSON *pr
         return "NTRIP URL exceeds the supported size";
     }
     TNgProviderData input = {NULL, 0, 4u * 1024u * 1024u};
-    const char *error = Download(provider, url, stop, &input, 1);
+    const char *error = Download(provider, url, stop, &input, 1, report);
+    report->bytes = input.length;
     if (!error && !NgAtomicGet(stop)) {
         unsigned frames;
         const double maxAge = NumberValue(provider, "max_age_seconds", 7200, 1, 7200);
-        *changed |= NgAssistanceImportRtcm(cache, (const unsigned char *)input.data, input.length,
-                                           NgAssistanceNow(cache, (double)time(NULL)), gpsUtc,
-                                           maxAge, &frames) != 0;
+        report->updates = (unsigned)NgAssistanceImportRtcm(
+            cache, (const unsigned char *)input.data, input.length,
+            NgAssistanceNow(cache, NgAssistanceHostTime()), gpsUtc, maxAge, &frames);
+        report->frames = frames;
+        *changed |= report->updates != 0;
         if (!frames) {
             error = "No valid RTCM frames received";
         }
@@ -409,6 +442,7 @@ static const char *RefreshNtrip(const TNgNativeProviders *state, const cJSON *pr
     (void)gpsUtc;
     (void)stop;
     (void)cache;
+    (void)report;
     (void)changed;
     return "NTRIP requires native libcurl support";
 #endif
@@ -428,8 +462,11 @@ static void WriteStatus(const char *directory, cJSON *status)
     if (output) {
         const int written = fputs(json, output) >= 0;
         if (fclose(output) != 0 || !written || NgFileReplace(temporary, path) != 0) {
+            fprintf(stderr, "A-GNSS cannot publish provider status\n");
             remove(temporary);
         }
+    } else {
+        fprintf(stderr, "A-GNSS cannot open temporary provider status\n");
     }
     cJSON_free(json);
 }
@@ -492,6 +529,7 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
         strcpy(copy, text);
         free(state->configuration);
         state->configuration = copy;
+        memset(state->reports, 0, sizeof(state->reports));
         memset(state->due, 0, sizeof(state->due));
         memset(state->errors, 0, sizeof(state->errors));
         memset(state->clocks, 0, sizeof(state->clocks));
@@ -518,11 +556,14 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
         int order[NG_PROVIDER_COUNT];
         for (int index = 0; index < count; ++index) {
             const cJSON *candidate = cJSON_GetArrayItem(providers, index);
-            const double priority = NumberValue(candidate, "priority", 0, -1000, 1000);
+            const double priority = strcmp(StringValue(candidate, "protocol"), "sntp") == 0
+                                        ? 1001
+                                        : NumberValue(candidate, "priority", 0, -1000, 1000);
             int position = index;
             while (position > 0) {
                 const cJSON *previous = cJSON_GetArrayItem(providers, order[position - 1]);
-                if (priority <= NumberValue(previous, "priority", 0, -1000, 1000)) {
+                if (strcmp(StringValue(previous, "protocol"), "sntp") == 0 ||
+                    priority <= NumberValue(previous, "priority", 0, -1000, 1000)) {
                     break;
                 }
                 order[position] = order[position - 1];
@@ -535,21 +576,37 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
             const cJSON *provider = cJSON_GetArrayItem(providers, index);
             const char *protocol = StringValue(provider, "protocol");
             const int rinex = strcmp(protocol, "rinex") == 0;
-            if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(provider, "enabled")) ||
-                (mode == NG_START_WARM && !rinex)) {
-                continue;
-            }
+            const int enabled = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(provider, "enabled"));
+            const int selected = enabled && (mode != NG_START_WARM || rinex);
             const int sntp = strcmp(protocol, "sntp") == 0;
-            if (timeOnly && !sntp) {
-                continue;
-            }
-            if (now >= state->due[index]) {
+            const int local = rinex && *StringValue(provider, "file");
+            TNgProviderReport *report = &state->reports[index];
+            if (selected && (!timeOnly || sntp) && now >= state->due[index]) {
+                const double previousSuccess = report->succeeded;
+                const double started = NgMonotonicSeconds();
+                memset(report, 0, sizeof(*report));
+                report->attempted = NgAssistanceHostTime();
+                cJSON *activity = cJSON_AddObjectToObject(status, "in_progress");
+                cJSON_AddStringToObject(activity, "name", StringValue(provider, "name"));
+                cJSON_AddStringToObject(activity, "operation",
+                                        sntp    ? "UTC query"
+                                        : local ? "local read"
+                                                : "download");
+                cJSON_AddNumberToObject(activity, "started_unix_s", report->attempted);
+                WriteStatus(directory, status);
+                cJSON_DeleteItemFromObjectCaseSensitive(status, "in_progress");
+                fprintf(stderr, "A-GNSS %.3f provider %d (%s) starting %s\n", report->attempted,
+                        index + 1, protocol,
+                        local  ? "local read"
+                        : sntp ? "UTC query"
+                               : "download");
                 const double interval = NumberValue(provider, "interval_seconds", 900, 1, 86400);
                 const char *error;
                 if (rinex) {
-                    error = RefreshRinex(state, provider, directory, gpsUtc, stop, cache, &changed);
+                    error = RefreshRinex(state, provider, directory, gpsUtc, stop, cache, &changed,
+                                         report);
                 } else if (strcmp(protocol, "ntrip") == 0) {
-                    error = RefreshNtrip(state, provider, gpsUtc, stop, cache, &changed);
+                    error = RefreshNtrip(state, provider, gpsUtc, stop, cache, &changed, report);
                 } else if (sntp) {
                     const unsigned port = (unsigned)NumberValue(provider, "port", 123, 1, 65535);
                     const double timeout = NumberValue(provider, "timeout_seconds", 2, 1, 120);
@@ -560,6 +617,16 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
                 } else {
                     error = "Unsupported provider protocol";
                 }
+                report->latency = (NgMonotonicSeconds() - started) * 1000;
+                report->succeeded = error ? previousSuccess : NgAssistanceHostTime();
+                if (sntp) {
+                    report->responded = !error;
+                }
+                fprintf(stderr,
+                        "A-GNSS %.3f provider %d response=%ld bytes=%zu frames=%u "
+                        "updates=%u elapsed_ms=%.1f %s\n",
+                        NgAssistanceHostTime(), index + 1, report->response, report->bytes,
+                        report->frames, report->updates, report->latency, error ? error : "ok");
                 snprintf(state->errors[index], sizeof(state->errors[index]), "%s",
                          error ? error : "");
                 state->due[index] = NgMonotonicSeconds() + (error ? fmin(interval, 60) : interval);
@@ -570,6 +637,7 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
             const double currentAge = hostUnix - cache->clock.measuredUnix;
             if (sntp && clockAge >= 0 && clockAge < clock->validSeconds &&
                 (currentAge < 0 || currentAge >= cache->clock.validSeconds ||
+                 clock->measuredUnix > cache->clock.measuredUnix ||
                  clock->uncertaintySeconds < cache->clock.uncertaintySeconds)) {
                 cache->clock = *clock;
             }
@@ -577,7 +645,31 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
             if (item && cJSON_AddItemToArray(statuses, item)) {
                 cJSON_AddStringToObject(item, "name", StringValue(provider, "name"));
                 cJSON_AddStringToObject(item, "protocol", protocol);
-                cJSON_AddStringToObject(item, "state", state->errors[index][0] ? "error" : "ok");
+                const char *phase =
+                    !enabled                  ? "disabled"
+                    : !selected               ? "inactive"
+                    : !report->attempted      ? "pending"
+                    : state->errors[index][0] ? "error"
+                    : sntp ? (clockAge >= 0 && clockAge < clock->validSeconds ? "UTC valid"
+                                                                              : "expired")
+                    : report->updates ? "updated"
+                                      : "no new records";
+                cJSON_AddStringToObject(item, "state", phase);
+                cJSON_AddBoolToObject(item, "enabled", enabled);
+                cJSON_AddBoolToObject(item, "local", local);
+                cJSON_AddBoolToObject(item, "last_response", report->responded);
+                cJSON_AddNumberToObject(item, "last_attempt_unix_s", report->attempted);
+                cJSON_AddNumberToObject(item, "last_success_unix_s", report->succeeded);
+                cJSON_AddNumberToObject(item, "latency_ms", report->latency);
+                cJSON_AddNumberToObject(item, "http_status", (double)report->response);
+                cJSON_AddNumberToObject(item, "bytes", (double)report->bytes);
+                cJSON_AddNumberToObject(item, "rtcm_frames", report->frames);
+                cJSON_AddNumberToObject(item, "updates", report->updates);
+                if (selected) {
+                    cJSON_AddNumberToObject(item, "next_attempt_unix_s",
+                                            hostUnix +
+                                                fmax(0, state->due[index] - NgMonotonicSeconds()));
+                }
                 cJSON_AddStringToObject(item, "error", state->errors[index]);
                 if (sntp && clockAge >= 0 && clockAge < clock->validSeconds) {
                     cJSON *reference = cJSON_AddObjectToObject(item, "time_reference");
@@ -590,21 +682,20 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
             }
         }
     }
-    if (!timeOnly && !NgAtomicGet(stop)) {
+    if (!NgAtomicGet(stop) && !timeOnly) {
         static const char *const systems[] = {"GPS", "Galileo", "BeiDou"};
         cJSON *counts = cJSON_AddObjectToObject(status, "valid_orbits");
-        const double current = NgAssistanceNow(cache, (double)time(NULL));
+        const double current = NgAssistanceNow(cache, NgAssistanceHostTime());
         for (unsigned bank = 0; bank < 3; ++bank) {
             unsigned valid = 0;
             for (unsigned prnIndex = 0; prnIndex < NG_SATELLITE_MAX_PRN; ++prnIndex) {
-                const TNgAssistRecord *record = &cache->records[bank][prnIndex];
-                const double age = current - record->unixSeconds;
-                if (record->broadcast.ephemeridesReceived && age >= 0 && age <= 7200) {
+                if (NgAssistanceBroadcast(cache, bank + 1, prnIndex + 1, NG_GPS_L1_CA, current)) {
                     ++valid;
                 }
             }
             cJSON_AddNumberToObject(counts, systems[bank], valid);
         }
+        cJSON_AddNumberToObject(status, "published_unix_s", NgAssistanceHostTime());
         WriteStatus(directory, status);
     }
     cJSON_Delete(status);

@@ -14,7 +14,8 @@ typedef struct {
     double codeResidual;    /**< Post-fit code residual in metres before temporal filtering. */
     double ionosphere;      /**< Slant code delay subtracted in the final iteration [m]. */
     double
-        troposphere; /**< Slant neutral atmosphere delay subtracted in the final iteration [m]. */
+        troposphere;   /**< Slant neutral atmosphere delay subtracted in the final iteration [m]. */
+    int assistedOrbit; /**< This row used a cached orbit, including provisional code solutions. */
 } TNgPvtSatelliteView;
 
 /** Copied solution; availability is an estimation result, not an integrity guarantee. */
@@ -56,6 +57,16 @@ typedef struct {
     unsigned ionosphereCorrected[3];   /**< Applied delays for GPS, Galileo and BeiDou. */
     unsigned beidou;                   /**< Admitted B1C measurements. */
     double clockBeidou;                /**< Independent B1C receiver code bias [m]. */
+    unsigned lockedChannels, timedChannels; /**< PLL and PLL with RF time at submission. */
+    double publishedSeconds;  /**< Monotonic result publication instant, zero until first result. */
+    double signalAge;         /**< Sample time elapsed since the computed epoch in seconds. */
+    uint64_t submittedSample; /**< Latest submission, including pending work. */
+    uint64_t qualifiedSample; /**< Last conventional code-qualified solution, zero if absent. */
+    double qualifiedPosition[3]; /**< Last qualified latitude/longitude [rad] and height [m]. */
+    double qualifiedAge;         /**< Elapsed signal seconds since the last qualified position. */
+    unsigned validCache[3];      /**< Reusable C/A, E1 and B1C orbits at this epoch. */
+    double utcMeasured, utcUncertainty; /**< Applied host UTC measurement and uncertainty [s]. */
+    int assistanceMode; /**< Effective live start policy, zero for cold or replay. */
 } TNgPvtSnapshot;
 
 /** @brief Check code redundancy, geometry and residuals for reuse of a conventional fix.

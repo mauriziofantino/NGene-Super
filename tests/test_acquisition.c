@@ -1,6 +1,8 @@
 /** @file test_acquisition.c @brief End-to-end acquisition with independent sample-time oracle. */
 #include "ngene/acquisition.h"
 #include "ngene/tracking.h"
+#include "tracking/egnos.h"
+#include "dsp/egnos_code.h"
 #include "ngene/dsp/gps_ca.h"
 #include "platform/platform.h"
 #include <math.h>
@@ -26,6 +28,56 @@ static double Noise(uint32_t *state)
 {
     *state = *state * 1664525u + 1013904223u;
     return (double)(*state >> 8) / 16777216.0 - 0.5;
+}
+
+/** Exercise the real GEO worker across repeated admission stalls shorter than a capture.
+ * No frame is injected here. The stream decoder has a separate FEC and CRC fixture. */
+static int GeoAssignment(unsigned index)
+{
+    TNgTrackingConfig profile;
+    TNgTrackingSnapshot snapshot;
+    TNgError error = {{0}};
+    TNgEgnos *receiver = NULL;
+    TNgStreamInfo stream = {0};
+    TNgIqView window = {0};
+    int8_t chips[1023];
+    TNgIq8 samples[2400];
+    uint32_t noise = 17;
+    NgEgnosCode(index, chips);
+    NgTrackingDefaults(&profile);
+    stream.sampleRateHz = 2400000;
+    stream.format = NG_FORMAT_CI8;
+    window.format = NG_FORMAT_CI8;
+    window.samples = samples;
+    window.meta.count = 2400;
+    window.meta.epoch = 1;
+    CHECK(NgEgnosCreate(&stream, &profile, &receiver, &error) == NG_OK);
+    NgEgnosRead(receiver, &snapshot);
+    CHECK(!snapshot.active && snapshot.state == 1 && snapshot.channelId == 65);
+    for (unsigned step = 0; step < 3000 && !snapshot.active; ++step) {
+        /* Independent noise per millisecond avoids a coherent, periodic interferer. */
+        for (unsigned sample = 0; sample < 2400; ++sample) {
+            samples[sample].i =
+                (int8_t)lround(3 * chips[sample * 1023 / 2400] + 30 * Noise(&noise));
+            samples[sample].q = (int8_t)lround(30 * Noise(&noise));
+        }
+        window.meta.firstSample = (uint64_t)step * 2400;
+        CHECK(NgEgnosProcess(receiver, &window, step % 20 != 0, &error) == NG_OK);
+        NgEgnosRead(receiver, &snapshot);
+        if (step % 4 == 0) {
+            NgSleepMs(2);
+        }
+    }
+    CHECK(snapshot.active && snapshot.state == 2 && snapshot.geoSearches);
+    CHECK(snapshot.prn == (index ? 136u : 121u));
+    CHECK(snapshot.acquisitionSeed.prn == snapshot.prn && snapshot.acquisitionSeed.confirmed);
+    window.meta.flags = NG_BLOCK_GAP;
+    ++window.meta.epoch;
+    CHECK(NgEgnosProcess(receiver, &window, 1, &error) == NG_OK);
+    NgEgnosRead(receiver, &snapshot);
+    CHECK(!snapshot.active && snapshot.state == 1 && !snapshot.prn);
+    NgEgnosDestroy(receiver);
+    return 0;
 }
 
 /** Native-rate waveform oracle: double trigonometry and direct continuous code indexing. */
@@ -675,6 +727,8 @@ static int AssistanceBenchmark(void)
             capture.origin.firstSample += capture.count;
             capture.assistedDopplerHz = 1200;
             capture.assistedHalfWidthHz = useAssistance ? 400 : 0;
+            capture.codeCenterChips = injectedPhase;
+            capture.codeRadiusChips = useAssistance ? 12 : 0;
             TNgAcquisitionResult *result = useAssistance ? &assisted : &baseline;
             const double start = NgMonotonicSeconds();
             CHECK(ngGpsAcquisitionStrategy.search(workspace, &capture, prn, &config, NeverCancel,
@@ -684,11 +738,18 @@ static int AssistanceBenchmark(void)
             CHECK(fabs(result->dopplerHz - injectedDoppler) < 25);
             CHECK(fabs(result->codePhaseChips - injectedPhase) < 0.6);
         }
+        CHECK(!baseline.limitedCode && assisted.limitedCode && assisted.skippedRows == 14);
         CHECK(baseline.dopplerHz == assisted.dopplerHz);
         CHECK(baseline.codePhaseChips == assisted.codePhaseChips);
         CHECK(baseline.peakRatio == assisted.peakRatio);
     }
     capture.origin.firstSample += capture.count;
+    capture.codeCenterChips = 0;
+    capture.codeRadiusChips = 10;
+    CHECK(ngGpsAcquisitionStrategy.search(workspace, &capture, prn, &config, NeverCancel, NULL,
+                                          &assisted, &error) == NG_OK);
+    CHECK(assisted.limitedCode && !assisted.confirmed);
+    capture.codeRadiusChips = 0;
     capture.assistedDopplerHz = -4200;
     capture.assistedHalfWidthHz = 400;
     CHECK(ngGpsAcquisitionStrategy.search(workspace, &capture, prn, &config, NeverCancel, NULL,
@@ -805,6 +866,8 @@ int main(int argc, char **argv)
         return BeidouScenario(NULL);
     }
     if (argc == 2 && strcmp(argv[1], "--benchmark-assistance") == 0) {
+        CHECK(GeoAssignment(0) == 0);
+        CHECK(GeoAssignment(1) == 0);
         return AssistanceBenchmark();
     }
     if (argc == 2 && strcmp(argv[1], "--benchmark") == 0) {

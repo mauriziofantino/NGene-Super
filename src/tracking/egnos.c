@@ -20,6 +20,7 @@ struct TNgEgnos {
     uint64_t used[2];        /**< Last assigned capture origin per GEO. */
     unsigned usedMask;       /**< Indicates which previous origins are meaningful. */
     unsigned active;         /**< One-based search index of the assigned GEO, or zero. */
+    int deferred;            /**< Receiver load currently defers the private worker. */
     int haveInput;           /**< Set after the first observed window. */
 };
 
@@ -158,8 +159,12 @@ int NgEgnosProcess(TNgEgnos *egnos, const TNgIqView *view, int searchAllowed, TN
             ResetAssignment(egnos);
         }
     }
-    NgAcquisitionSetParallelism(egnos->search, 1, 1, searchAllowed ? 1u : 0u);
-    NgAcquisitionSetAdmission(egnos->search, 0, egnos->active || !searchAllowed);
+    /* Backpressure defers worker execution. Pausing admission on every short load spike
+     * used to discard a partial capture and skip the remaining GEO of the sweep. */
+    egnos->deferred = !searchAllowed && !egnos->active;
+    const unsigned permit = searchAllowed ? 1u : 0u;
+    NgAcquisitionSetParallelism(egnos->search, permit, 1, permit);
+    NgAcquisitionSetAdmission(egnos->search, 0, egnos->active != 0);
     TNgChannelState next = NG_CHANNEL_ACQUISITION;
     return egnos->capture.ops->process(egnos->capture.context, &egnos->capture.id,
                                        NG_CHANNEL_ACQUISITION, view, &next, error);
@@ -194,8 +199,17 @@ void NgEgnosRead(const TNgEgnos *egnos, TNgTrackingSnapshot *snapshot)
         NgTrackingRead(egnos->tracker, snapshot);
         snapshot->navigation.validSubframes = egnos->bank.frameCount;
     }
+    TNgAcquisitionSnapshot search;
+    NgAcquisitionRead(egnos->search, &search);
+    snapshot->geoSearches = search.searches;
+    snapshot->geoDeferred = egnos->deferred;
+    snapshot->geoSearchPrn = search.currentPrn == 1 ? 121u : search.currentPrn == 2 ? 136u : 0;
     snapshot->channelId = NG_TRACKING_EGNOS_CHANNEL;
     snapshot->constellation = NG_TRACKING_EGNOS_SIGNAL;
     snapshot->prn = NgEgnosPrn(egnos);
-    snapshot->state = egnos->active ? NG_CHANNEL_TRACKING : NG_CHANNEL_ACQUISITION;
+    /* Public snapshots reserve zero for waiting. Dispatcher states start at acquisition. */
+    snapshot->state = snapshot->holdover ? 3u : egnos->active ? 2u : 1u;
+    if (egnos->active) {
+        snapshot->acquisitionSeed.prn = snapshot->prn;
+    }
 }

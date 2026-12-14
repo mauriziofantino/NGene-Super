@@ -31,7 +31,7 @@ typedef struct {
 enum { NG_LOOP_DLL, NG_LOOP_FLL, NG_LOOP_PLL, NG_LOOP_COUNT };
 
 /** Navigation assistance policy for a newly started live receiver. */
-typedef enum { NG_START_COLD, NG_START_WARM, NG_START_ASSISTED, NG_START_HOT_LOCAL } TNgStartMode;
+typedef enum { NG_START_COLD, NG_START_WARM, NG_START_ASSISTED } TNgStartMode;
 
 /** GPS code used to form a tracking observation. */
 
@@ -115,6 +115,11 @@ typedef struct {
     double i[NG_TRACKING_MAX_TAPS];      /**< Mean coherent I. */
     double q[NG_TRACKING_MAX_TAPS];      /**< Mean coherent Q. */
     uint64_t trackingStartSample;        /**< First input sample accepted for this assignment. */
+    int searchAssisted;                  /**< Current search has a restricted grid. */
+    int assistedOrbit;     /**< Set only on navigation copies with an imported orbit. */
+    uint64_t geoSearches;  /**< Completed auxiliary searches across both GEOs. */
+    unsigned geoSearchPrn; /**< Actual GEO PRN being tested, zero while idle. */
+    int geoDeferred;       /**< Foreground pressure currently prevents GEO searches. */
 } TNgTrackingSnapshot;
 /** Opaque private tracking state; no shared mutable DSP buffers. */
 typedef struct TNgTracking TNgTracking;

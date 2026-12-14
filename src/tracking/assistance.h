@@ -3,6 +3,7 @@
 #define NG_TRACKING_ASSISTANCE_H
 #include "ngene/tracking.h"
 #include "ngene/pvt.h"
+#include "acquisition/workspace.h"
 
 typedef struct {
     TNgBroadcast broadcast; /**< Committed orbit and clock; no receive-sample anchor. */
@@ -76,10 +77,17 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
                               double sampleRate, double now, const TNgSbasCorrections *corrections,
                               TNgPvtSnapshot *solution);
 
+/** Predict first-attempt C/A and E1 windows from a conventional sample-anchored solution.
+ * @param assistance Immutable current broadcast cache.
+ * @param solution Qualified RF epoch with independent constellation clocks.
+ * @param now Current assisted Unix seconds for cache expiry.
+ * @param windows Two worker-owned output tables. Invalid anchors clear both masks.
+ */
+void NgAssistanceCodeWindows(const TNgAssistance *assistance, const TNgPvtSnapshot *solution,
+                             double now, TNgCodeWindows windows[2]);
+
 /** Load the local cache and a separately imported navigation file from one profile. */
 void NgAssistanceOpen(TNgAssistance *assistance, const char *directory, int usePrevious);
-/** Load only the profile-local navigation cache, without provider imports. */
-void NgAssistanceOpenLocal(TNgAssistance *assistance, const char *directory);
 /** Merge persisted RF data at cold shutdown, preserving any fresher generations. */
 void NgAssistanceKeepDiskCache(TNgAssistance *assistance);
 /** @brief Start the profile provider worker before live processing begins.
@@ -93,6 +101,14 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNg
  * @return Nonzero if the snapshot changes the working records or time reference.
  */
 int NgAssistancePollFeed(TNgAssistance *assistance);
+/** @brief Hand one usage summary to the provider logger without waiting for it.
+ * @param assistance Receiver cache. Ignored for offline replay or a stopped feed.
+ * @param solution Most recently published navigation epoch.
+ * @param searches Current per-constellation snapshots owned by the receiver thread.
+ */
+void NgAssistanceReport(TNgAssistance *assistance, const TNgPvtSnapshot *solution,
+                        const TNgAcquisitionSnapshot searches[NG_CONSTELLATION_COUNT]);
+
 /** @brief Stop and join the background worker.
  * @param assistance Receiver-owned cache after sample processing has stopped.
  */

@@ -56,7 +56,6 @@
 /** @brief Forward declaration for bounded diagnostic subscriber state. */
 typedef struct TNgWebSession TNgWebSession;
 
-
 /** @brief Profile-owned schedule entry and its transient controller command. */
 typedef enum {
     NG_SCHEDULE_WAITING,
@@ -502,8 +501,9 @@ static int OsnmaRequest(TNgWebServer *server, struct mg_connection *connection, 
 /** @brief Return the profile name for the selected FFT arithmetic. */
 static const char *AnalysisFftMode(TNgSearchFftMode mode)
 {
-    return mode == NG_SEARCH_FFT_INTEGER_PRECISE ? "integer_precise"
-           : mode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled" : "float";
+    return mode == NG_SEARCH_FFT_INTEGER_PRECISE  ? "integer_precise"
+           : mode == NG_SEARCH_FFT_INTEGER_SCALED ? "integer_scaled"
+                                                  : "float";
 }
 
 /** @brief Serialize the active analysis settings. */
@@ -755,8 +755,8 @@ static int ReadAnalysisConfig(cJSON *body, TNgAnalysisConfig *out, TNgError *err
             return NgFail(error, "Expected string: %s", key);
         }
         if (strcmp(key, "fft_mode") == 0 || strcmp(key, "wavelet_fft_mode") == 0) {
-            TNgSearchFftMode *mode = strcmp(key, "wavelet_fft_mode") == 0 ? &out->waveletFftMode
-                                                                       : &out->fftMode;
+            TNgSearchFftMode *mode =
+                strcmp(key, "wavelet_fft_mode") == 0 ? &out->waveletFftMode : &out->fftMode;
             if (strcmp(v->valuestring, "float") == 0) {
                 *mode = NG_SEARCH_FFT_FLOAT;
             } else if (strcmp(v->valuestring, "integer_precise") == 0) {
@@ -844,6 +844,14 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             row = cJSON_CreateObject();
             cJSON_AddItemToArray(channels, row);
             Number(row, "channel_id", t->channelId);
+            if (t->constellation == 4) {
+                Counter(row, "geo_searches", t->geoSearches);
+                Number(row, "geo_search_prn", t->geoSearchPrn);
+                cJSON_AddBoolToObject(row, "geo_deferred", t->geoDeferred);
+            }
+            if (t->state == 1u && (t->constellation != 4 || t->geoSearchPrn)) {
+                cJSON_AddBoolToObject(row, "search_assisted", t->searchAssisted);
+            }
             Number(row, "state", t->state);
             Number(row, "reservation", t->reservation);
             cJSON_AddBoolToObject(row, "bit_synchronized", t->navigation.bitSynchronized);
@@ -884,6 +892,9 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
                 const TNgAcquisitionResult *seed = &t->acquisitionSeed;
                 cJSON *item = cJSON_AddObjectToObject(row, "acquisition_seed");
                 Number(item, "prn", seed->prn);
+                cJSON_AddBoolToObject(item, "assisted", seed->skippedRows || seed->limitedCode);
+                Number(item, "doppler_rows_saved", seed->skippedRows);
+                cJSON_AddBoolToObject(item, "code_limited", seed->limitedCode);
                 cJSON_AddBoolToObject(item, "confirmed", seed->confirmed);
                 Number(item, "doppler_hz", seed->dopplerHz);
                 Number(item, "code_phase_chips", seed->codePhaseChips);
@@ -913,7 +924,68 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         const TNgPvtSnapshot *s = &status->pvt;
         cJSON *p = cJSON_AddObjectToObject(object, "pvt");
         String(p, "method", NgPvtMethodName(s->method));
+        const int running =
+            status->state == NG_RUNNING && (!status->modular || status->receiverActive);
+        const double wallAge = s->publishedSeconds ? NgMonotonicSeconds() - s->publishedSeconds : 0;
+        const double age = fmax(wallAge, s->signalAge);
+        const int stale = s->publishedSeconds && age > 2.0;
+        const unsigned unknowns = 3u + (s->gps != 0) + (s->galileo != 0) + (s->beidou != 0);
+        const char *reason =
+            !running               ? "stopped"
+            : !s->publishedSeconds ? "waiting"
+            : stale        ? (s->submittedSample != s->sample ? "solver pending" : "no new epoch")
+            : s->available ? (s->motionInconsistent   ? "degraded"
+                              : s->provisionalCodes   ? "provisional"
+                              : NgPvtCodeQualified(s) ? "qualified"
+                                                      : "unqualified")
+            : !s->lockedChannels       ? "waiting for PLL"
+            : !s->timedChannels        ? "waiting for RF time"
+            : s->satellites < unknowns ? "insufficient observations"
+                                       : "solver rejected epoch";
+        String(p, "state", reason);
         cJSON_AddBoolToObject(p, "available", s->available);
+        cJSON_AddBoolToObject(p, "current", running && !stale && s->available);
+        cJSON_AddBoolToObject(p, "stale", stale);
+        Number(p, "age_seconds", age);
+        Number(p, "signal_age_seconds", s->signalAge);
+        Number(p, "locked", s->lockedChannels);
+        Number(p, "timed", s->timedChannels);
+        Counter(p, "submitted_sample", s->submittedSample);
+        if (s->qualifiedSample) {
+            cJSON *last = cJSON_AddObjectToObject(p, "last_qualified");
+            Counter(last, "sample", s->qualifiedSample);
+            Number(last, "age_seconds", s->qualifiedAge + fmax(0, wallAge - s->signalAge));
+            Number(last, "latitude_deg", s->qualifiedPosition[0] * 57.29577951308232);
+            Number(last, "longitude_deg", s->qualifiedPosition[1] * 57.29577951308232);
+            Number(last, "height_m", s->qualifiedPosition[2]);
+        }
+        cJSON *aid = cJSON_AddObjectToObject(object, "assistance");
+        String(aid, "mode",
+               s->assistanceMode == NG_START_ASSISTED ? "assisted"
+               : s->assistanceMode == NG_START_WARM   ? "warm"
+                                                      : "cold");
+        Number(aid, "utc_measured_unix_s", s->utcMeasured);
+        Number(aid, "utc_uncertainty_s", s->utcUncertainty);
+        const TNgAcquisitionSnapshot *banks[] = {&status->acquisition, &status->galileoAcquisition,
+                                                 &status->beidouAcquisition};
+        const char *names[] = {"GPS", "Galileo", "BeiDou"};
+        for (unsigned bank = 0; bank < 3; ++bank) {
+            const TNgAcquisitionSnapshot *search = banks[bank];
+            cJSON *system = cJSON_AddObjectToObject(aid, names[bank]);
+            Number(system, "valid_orbits", s->validCache[bank]);
+            Counter(system, "rows_saved", search->rowsSaved);
+            const uint64_t masks[] = {search->predicted, search->narrowed, search->codeLimited,
+                                      search->assistedLocks};
+            const char *keys[] = {"predicted", "doppler", "code", "confirmed"};
+            for (unsigned field = 0; field < 4; ++field) {
+                cJSON *list = cJSON_AddArrayToObject(system, keys[field]);
+                for (unsigned bit = 0; bit < NG_SATELLITE_MAX_PRN; ++bit) {
+                    if (masks[field] & (UINT64_C(1) << bit)) {
+                        cJSON_AddItemToArray(list, cJSON_CreateNumber(bit + 1));
+                    }
+                }
+            }
+        }
         cJSON_AddBoolToObject(p, "velocity_available", s->velocityAvailable);
         cJSON_AddNumberToObject(p, "startup_assistance", s->startupAssistance);
         cJSON_AddBoolToObject(p, "motion_inconsistent", s->motionInconsistent);
@@ -945,7 +1017,8 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             Number(satellite, "gps_signal", s->sky[k].gpsSignal);
             Number(satellite, "azimuth_deg", s->sky[k].azimuth * 57.29577951308232);
             Number(satellite, "elevation_deg", s->sky[k].elevation * 57.29577951308232);
-            cJSON_AddBoolToObject(satellite, "used", 1);
+            cJSON_AddBoolToObject(satellite, "assisted_orbit", s->sky[k].assistedOrbit);
+            cJSON_AddBoolToObject(satellite, "used", s->available);
             cJSON_AddItemToArray(sky, satellite);
         }
         if (s->available) {
@@ -1487,7 +1560,6 @@ static int GuardedCommand(TNgWebServer *server, TNgControl *control, TNgCommand 
     return result;
 }
 
-
 /** @brief Atomically save the queue, with command ownership confined to this process. */
 static int SaveSchedule(TNgWebServer *server)
 {
@@ -1652,8 +1724,7 @@ static void TickSchedule(TNgWebServer *server)
 {
     NgMutexLock(&server->commandMutex);
     unsigned first = 0;
-    while (first < server->scheduleCount &&
-           server->schedule[first].state > NG_SCHEDULE_FINISHING) {
+    while (first < server->scheduleCount && server->schedule[first].state > NG_SCHEDULE_FINISHING) {
         ++first;
     }
     if (first == server->scheduleCount) {

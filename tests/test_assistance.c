@@ -214,6 +214,25 @@ static int NativeRtcm(void)
 /** Exercise measured time, cached orbit and known primary phase without RF hardware. */
 int main(int argc, char **argv)
 {
+    if (argc == 3 && strcmp(argv[1], "--providers-loopback") == 0) {
+        static TNgAssistance feed;
+        NgAssistanceOpen(&feed, argv[2], 1);
+        NgAssistanceStartFeed(&feed, argv[2], NG_START_ASSISTED);
+        for (unsigned attempt = 0; attempt < 1200; ++attempt) {
+            NgAssistancePollFeed(&feed);
+            if (feed.records[0][4].broadcast.eph.iode2 == 53 &&
+                feed.records[1][21].broadcast.eph.iode2 == 800 &&
+                feed.records[0][6].broadcast.eph.iode2 == 7 &&
+                feed.records[0][7].broadcast.eph.iode2 == 7) {
+                NgAssistanceStopFeed(&feed);
+                return 0;
+            }
+            NgSleepMs(10);
+        }
+        NgAssistanceStopFeed(&feed);
+        fprintf(stderr, "Missing loopback broadcast records\n");
+        return 1;
+    }
     if (argc == 3 && strcmp(argv[1], "--sntp-loopback") == 0) {
         char *end;
         const unsigned long port = strtoul(argv[2], &end, 10);
@@ -250,16 +269,15 @@ int main(int argc, char **argv)
     remove(configPath);
     CHECK(roundTrip.tracking.startMode == NG_START_ASSISTED);
     CHECK(roundTrip.tracking.assistanceDopplerHz == 750);
-    config.tracking.startMode = NG_START_HOT_LOCAL;
     saved = fopen(configPath, "w+");
     CHECK(saved != NULL);
-    CHECK(NgConfigWrite(saved, &config, &error) == NG_OK);
+    fputs("[navigation]\nstart_mode=hot_local\n", saved);
     rewind(saved);
     NgConfigDefaults(&roundTrip);
     CHECK(NgConfigRead(saved, &roundTrip, &error) == NG_OK);
     fclose(saved);
     remove(configPath);
-    CHECK(roundTrip.tracking.startMode == NG_START_HOT_LOCAL);
+    CHECK(roundTrip.tracking.startMode == NG_START_ASSISTED);
     static TNgTrackingSnapshot channels[64];
     static TNgAssistance stored, loaded, cold, imported;
     const double now = 1760000000;
@@ -344,14 +362,6 @@ int main(int argc, char **argv)
     webRecord->nativeTow = 99940.005;
     webRecord->broadcast.eph.toe = webRecord->broadcast.clk.toc = 100060;
     CHECK(NgAssistanceSave(&imported) == 0);
-
-    /* Hot must ignore even a newer import and never launch a provider. */
-    static TNgAssistance local;
-    NgAssistanceOpenLocal(&local, absolute);
-    NgAssistanceStartFeed(&local, absolute, NG_START_HOT_LOCAL);
-    CHECK(!local.feed);
-    CHECK(local.records[0][0].broadcast.eph.toe == 100000);
-    CHECK(NgAssistanceBroadcast(&local, NG_CONSTELLATION_GPS, 1, NG_GPS_L1_CA, now));
 
     memset(&loaded, 0, sizeof(loaded));
     NgAssistanceOpen(&loaded, absolute, 1);

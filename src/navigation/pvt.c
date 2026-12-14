@@ -393,8 +393,8 @@ static int Align(const TNgTrackingSnapshot *tracking, uint64_t epoch, uint64_t s
     const TNgBroadcast *b = &nav->broadcast;
     const unsigned system = tracking->constellation;
     const int gpsL1c = system == NG_CONSTELLATION_GPS && tracking->gpsSignal != NG_GPS_L1_CA;
-    if (!tracking->active || !tracking->pll || tracking->epoch != epoch || !nav->towValid ||
-        !b->ephemeridesReceived || b->eph.health || b->eph.galileoDataValidity ||
+    if (!tracking->active || tracking->holdover || !tracking->pll || tracking->epoch != epoch ||
+        !nav->towValid || !b->ephemeridesReceived || b->eph.health || b->eph.galileoDataValidity ||
         !NgSatellitePrnValid((TNgConstellation)system, tracking->prn) ||
         (gpsL1c &&
          ((tracking->gpsSignal != NG_GPS_L1C_PILOT && tracking->gpsSignal != NG_GPS_L1C_DATA) ||
@@ -795,6 +795,8 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
             double up = -matrix[k][0] * cos(solution->latitude) * cos(solution->longitude) -
                         matrix[k][1] * cos(solution->latitude) * sin(solution->longitude) -
                         matrix[k][2] * sin(solution->latitude);
+            view->assistedOrbit = channels[channelIndices[k]].assistedOrbit;
+            solution->startupAssistance |= view->assistedOrbit != 0;
             view->codeResidual = residuals[k];
             view->prn = prns[k];
             view->constellation = systems[k];

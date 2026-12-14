@@ -116,7 +116,7 @@ function pvtMarkup() {
   return heading('POSITION, VELOCITY & TIME', 'Broadcast PVT',
     'Code and Doppler measurements share one input epoch. Each contributing constellation has its own code clock bias.',
     settingsButton('navigation', 'Navigation & PVT settings') + button('tracking', 'Inspect channels')) + beidouAvailability +
-    '<div class="pvt-overview"><section class="card tracking-panel"><h2 data-pvt-state>No solution available</h2><p data-pvt-counts></p><dl data-pvt-values></dl><p data-pvt-model></p></section>' +
+    '<div class="pvt-overview"><section class="card tracking-panel"><h2 data-pvt-state>No solution available</h2><p data-pvt-counts></p><dl data-pvt-values></dl><p data-pvt-model></p><p data-pvt-history></p><p data-pvt-aid></p></section>' +
     '<section class="card tracking-panel pvt-sky-panel"><h2>Satellite skyplot</h2><p>GPS C/A in sky blue, GPS L1C in periwinkle blue, Galileo in amber, BeiDou in violet. The edge is the horizon.</p><div data-pvt-sky></div></section></div>' +
     '<section class="card tracking-panel"><h2>Receiver position and track</h2><div data-pvt-map></div></section>';
 }
@@ -413,14 +413,29 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     const observed=selected==='tracking'&&live?.state==='running'?location.hash.match(/^#tracking[/]([0-9]+)$/):null;
     onChannelInterest(observed?Number(observed[1]):0);
     const receiverRunning = live?.state === 'running' && (!live.modular || live.receiver_active);
-    const pvt = receiverRunning ? live.pvt : null;
+    const raw = receiverRunning ? live.pvt : null;
+    const pvt = raw?.current === false ? {...raw,available:false} : raw;
     const pvtState = document.querySelector('[data-pvt-state]');
     pvtMap.setVisible(selected === 'pvt');
     generatorMap.setVisible(selected === 'generator');
     pvtMap.update(pvt, receiverRunning ? `${live.run_id}:${live.receiver_generation ?? 0}` : null,
       receiverRunning);
     renderSkyplot(pvt);
-    pvtState.textContent=pvt?.available?'Broadcast least-squares solution':'No solution available';
+    pvtState.textContent = pvt?.available ? 'Current position' : 'No solution available';
+    if (pvt?.state) pvtState.textContent += ' \u00b7 ' + pvt.state;
+    const last = pvt?.last_qualified;
+    const historyLine = document.querySelector('[data-pvt-history]');
+    historyLine.textContent = pvt?.state ? 'Epoch age ' + pvt.age_seconds.toFixed(2) +
+      ' s \u00b7 PLL ' + pvt.locked + ' \u00b7 RF time ' + pvt.timed + ' \u00b7 Submitted sample ' +
+      pvt.submitted_sample : '';
+    if (last && (!pvt.available || last.sample !== pvt.sample))
+      historyLine.textContent += ' \u00b7 Last qualified fix ' + last.latitude_deg.toFixed(7) + '\u00b0, ' +
+        last.longitude_deg.toFixed(7) + '\u00b0 \u00b7 sample ' + last.sample + ' \u00b7 ' + last.age_seconds.toFixed(1) + ' s ago';
+    const usedOrbits = pvt?.available ? (pvt.sky || []).filter(s => s.assisted_orbit)
+      .map(s => ['','G','E','C'][s.constellation] + s.prn) : [];
+    document.querySelector('[data-pvt-aid]').textContent = receiverRunning && live.assistance ?
+      'Start ' + live.assistance.mode + ' \u00b7 Cached orbits used in this fix ' + (usedOrbits.join(', ') || 'none') +
+      ' \u00b7 Assisted code periods ' + (pvt?.available ? pvt.provisional_codes : 0) : '';
     document.querySelector('[data-pvt-counts]').textContent=pvt?`${pvt.available?'Used measurements':'Eligible measurements'}: ${pvt.satellites ?? 0} (GPS ${pvt.gps ?? 0}, Galileo ${pvt.galileo ?? 0}, BeiDou ${pvt.beidou ?? 0}) | Epoch ${pvt.epoch ?? '—'}, sample ${pvt.sample ?? '—'}`:'Waiting for receiver';
     document.querySelector('[data-pvt-model]').textContent=pvt?.model||'Waiting for validated navigation data and consistent ephemerides.';
     const pvtValues=document.querySelector('[data-pvt-values]');pvtValues.replaceChildren();
@@ -436,7 +451,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
       const term = document.createElement('dt');
       const description = document.createElement('dd');
       term.textContent = 'EGNOS';
-      description.textContent = `PRN ${pvt.egnos.geo_prn} · ${pvt.egnos.valid_frames} valid frames · ${pvt.egnos.corrected_gps} GPS differential ? ${pvt.egnos.ionosphere_gps ?? 0} GPS ionosphere`;
+      description.textContent = `PRN ${pvt.egnos.geo_prn} · ${pvt.egnos.valid_frames} valid frames · ${pvt.egnos.corrected_gps} GPS differential \u00b7 ${pvt.egnos.ionosphere_gps ?? 0} GPS ionosphere`;
       pvtValues.append(term, description);
     }
     if (pvt?.available && pvt.ionosphere_corrected) {
@@ -543,7 +558,7 @@ function channelStages(channel, status) {
   const sameEpoch = channel.epoch != null && String(channel.epoch) === String(pvt?.epoch);
   const sameAssignment = channel.tracking_start_sample == null ||
     (pvt?.sample != null && BigInt(pvt.sample) > BigInt(channel.tracking_start_sample));
-  const used = integrated && channel.state !== 3 && pvt?.available && sameEpoch && sameAssignment &&
+  const used = integrated && channel.state !== 3 && pvt?.current !== false && pvt?.available && sameEpoch && sameAssignment &&
     pvt.sky?.some(sat => sat.used !== false && sat.constellation === channel.constellation &&
       sat.prn === channel.prn &&
       (sat.constellation !== 1 || (sat.gps_signal ?? 0) === (channel.gps_signal ?? 0)));
@@ -553,7 +568,9 @@ function channelStages(channel, status) {
     decoding: channel.active && (channel.tow_valid || Number(channel.valid_subframes) > 0) ? 'Decoded' :
       signalPresentation(channel) === gpsL1cPresentation && Number(channel.navigation_symbols) > 0 ? 'Waiting for valid CNAV-2' :
       channel.bit_synchronized ? 'Demodulating' : '—',
-    pvt: channel.constellation===4 ? 'SBAS corrections' : used ? 'Used in PVT' : '—'
+    pvt: channel.constellation===4 ? (pvt?.available && pvt.current !== false &&
+      pvt.egnos?.geo_prn === channel.prn && (pvt.egnos.corrected_gps || pvt.egnos.ionosphere_gps)
+      ? 'SBAS applied' : '\u2014') : used ? 'Used in PVT' : '—'
   };
 }
 
@@ -591,6 +608,16 @@ function updateTracking(channels, run, status) {
   const running=status?.state==='running';
   counts.textContent=running?`${channels.length} channels | ${channels.filter(t=>t.state===2).length} tracking | ${channels.filter(t=>t.state===3).length} holdover | ${channels.filter(t=>t.state===1).length} acquiring | ${channels.filter(t=>t.state===0).length} waiting`:`${channels.length} configured channels | Receiver ${status?.state||'disconnected'}`;
   table.append(counts);
+  if (running) {
+    const legend = document.createElement('p');
+    legend.className = 'acquisition-legend';
+    legend.innerHTML = '<span class="search-aided">Blue \u00b7 Assisted</span> &nbsp; <span class="search-full">Red \u00b7 Full grid</span> &nbsp; Visibility order alone is a full-grid search.';
+    const geo = channels.find(t => t.constellation === 4);
+    if (geo) legend.append(' \u00b7 EGNOS ' + (geo.active ? 'PRN ' + geo.prn + ' \u00b7 ' + geo.valid_subframes + ' frames' :
+      geo.geo_deferred ? 'deferred under load' : geo.geo_search_prn ? 'searching PRN ' + geo.geo_search_prn :
+      'waiting for capture') + ' \u00b7 ' + (geo.geo_searches ?? 0) + ' searches');
+    table.append(legend);
+  }
   const wrap=document.createElement('div');wrap.className='channel-list-wrap';
   const grid=document.createElement('table');grid.className='channel-list';
   const head=grid.createTHead().insertRow();
@@ -616,6 +643,16 @@ function updateTracking(channels, run, status) {
     row.cells[1].style.color=signal?.colour || '';
     row.cells[8].style.color=CONSTELLATIONS[t.reservation]?.colour || '';
     row.cells[3].classList.toggle('acquisition-active', running && stages.acquisition === 'Acquisition');
+    const seed = t.acquisition_seed;
+    const aided = seed ? seed.assisted : t.search_assisted;
+    if (running && typeof aided === 'boolean' && (seed || t.state === 1)) {
+      const cell = row.cells[3];
+      cell.classList.remove('acquisition-active');
+      cell.classList.add(aided ? 'search-aided' : 'search-full');
+      cell.textContent = (seed ? 'Confirmed' : 'Searching') + (aided ? ' \u00b7 Assisted' : ' \u00b7 Full grid');
+      cell.title = seed ? 'Doppler rows skipped ' + seed.doppler_rows_saved +
+        ' \u00b7 Code phase ' + (seed.code_limited ? 'restricted' : 'full') : cell.textContent;
+    }
     row.cells[4].classList.toggle('tracking-active', running && stages.tracking === 'Tracking');
     row.onclick=event=>{if(!event.target.closest('a'))open(t.channel_id);};
     const cell=row.cells[6],value=cell.textContent;
@@ -691,7 +728,7 @@ function renderTracking(t,history,status) {
     stageLine.append(acquisition,' | ',tracking,` | Decoding: ${stages.decoding} | PVT: ${stages.pvt}`);
   }
   const note=document.querySelector('[data-satellite-acquisition]');
-  note.textContent=found?`Acquisition: ${found.confirmed?'confirmed':'not confirmed'} | Doppler ${found.doppler_hz.toFixed(2)} Hz | code ${found.code_phase_chips.toFixed(4)} chips | peak / threshold ${found.peak_ratio.toFixed(2)} | ${found.successes}/4 confirmations`:
+  note.textContent=found ? `Acquisition: ${found.confirmed?'confirmed':'not confirmed'} | Doppler ${found.doppler_hz.toFixed(2)} Hz | code ${found.code_phase_chips.toFixed(4)} chips | peak / threshold ${found.peak_ratio.toFixed(2)} | ${found.successes}/4 confirmations${found.assisted ? ' \u00b7 Assisted \u00b7 Doppler rows skipped ' + found.doppler_rows_saved + ' \u00b7 Code phase ' + (found.code_limited?'restricted':'full') : ''}`:
     t?.state===1?'Acquisition search/refinement/confirmation in progress.':
       t?.active?'Acquisition confirmed for this assignment.':'No completed acquisition for this assignment.';
   const showMap=!!t?.prn && t.constellation!==4;

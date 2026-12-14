@@ -7,7 +7,9 @@ const {setTimeout: wait} = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const [exe,root,experiment,secondsArg,seed,server] = process.argv.slice(2);
 const seconds = Number(secondsArg);
-const rate = 16367600;
+const audit = process.env.NGENE_TTFF_AUDIT === '1';
+const providerFile = process.env.NGENE_TTFF_PROVIDERS;
+const rate = audit ? 8183800 : 16367600;
 const json = (file,data) => fs.writeFileSync(file, JSON.stringify(data,null,2)+'\n',{flag:'wx'});
 function median(data) {
   const values = data.slice().sort((a,b)=>a-b);
@@ -27,7 +29,11 @@ async function run(id,gain,mode='cold') {
   fs.mkdirSync(dir);
   const local=name=>path.join(dir,name);
   const ini=local('live.ini');
-  const template=fs.readFileSync(path.join(__dirname,'live.ini'),'utf8');
+  let template=fs.readFileSync(path.join(__dirname,'live.ini'),'utf8');
+  if (audit) template=template.replace('16367600',String(rate)).replace('15000000','7000000')
+    .replace('channels=20','channels=20\negnos=true');
+  if (audit && mode==='assisted') template=template.replace('start_mode=@MODE@',
+    'start_mode=@MODE@\nassistance_doppler_hz=750');
   let prior='';
   if (mode!=='cold') {
     const rows=fs.readFileSync(path.join(seed,'timeline.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
@@ -41,11 +47,20 @@ async function run(id,gain,mode='cold') {
      .replace('@VGA@',gain.vga).replace('@MODE@',mode+prior));
   const providers=[];
   if(mode!=='cold') {
-    fs.copyFileSync(path.join(seed,'navigation-cache.txt'),local('navigation-cache.txt'));
+    if (!providerFile) {
+      fs.copyFileSync(path.join(seed,'navigation-cache.txt'),local('navigation-cache.txt'));
+      if (audit && mode==='assisted') {
+        for (const file of ['navigation-import.txt','assistance-sntp.txt'])
+          if (fs.existsSync(path.join(seed,file))) fs.copyFileSync(path.join(seed,file),local(file));
+      }
+    }
     if(mode==='assisted' && server) providers.push({name:'UTC',enabled:true,protocol:'sntp',
       host:server,port:123,interval_seconds:300,timeout_seconds:2});
   }
-  json(local('assistance-providers.json'),{version:1,gps_utc_seconds:18,providers});
+  if (providerFile && mode!=='cold') {
+    assert(!server,'Set the UTC server in the selected provider file');
+    fs.copyFileSync(providerFile,local('assistance-providers.json'));
+  } else json(local('assistance-providers.json'),{version:1,gps_utc_seconds:18,providers});
   const listener=net.createServer();
   await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));
   const port=listener.address().port;
@@ -97,7 +112,7 @@ async function run(id,gain,mode='cold') {
       }
       for(const key of last)if(!current.has(key))losses++;
       last=current;
-      if(status.pvt?.available) {
+      if(status.pvt?.available && status.pvt.current!==false) {
         if(firstWall===null)firstWall=wall;
         fixes.set(status.pvt.sample,status.pvt);
       }
@@ -105,6 +120,8 @@ async function run(id,gain,mode='cold') {
       prev=sample;
       frames++;
       fs.appendFileSync(local('timeline.jsonl'),JSON.stringify({wall,sample,tracking:active,pvt:status.pvt,
+        ...(audit?{aid:status.assistance,search:status.tracking.filter(c=>c.state===1)
+          .map(c=>[c.constellation,c.prn,c.search_assisted])}:{}),
         gaps:status.gap_events,drops:status.known_dropped_samples,queued:status.input_queued_samples})+'\n');
     } while(prev<seconds*rate);
     const processCpu=cpu(rx.pid);
@@ -118,7 +135,9 @@ async function run(id,gain,mode='cold') {
     assert(end.state==='stopped'&&!end.receiver_error,end.message);
     const perPrn=Object.fromEntries([...channels].map(([key,c])=>[key,{pll:c.pll,tow:c.tow,cn:median(c.cn)}]));
     const all=[...fixes.values()];
-    const result={id,mode,gain,seconds:prev/rate,frames,acquired:channels.size,pllSeconds:locked,
+    const qualified=all.filter(p=>p.code_qualified);
+    const result={id,mode,gain,qualified:qualified.length,
+      firstQualified:qualified.length?Number(qualified[0].sample)/rate:null,seconds:prev/rate,frames,acquired:channels.size,pllSeconds:locked,
       meanPll:locked*rate/prev,stable:[...channels.values()].filter(c=>c.pll>=frames/2).length,
       cn:median(Object.values(perPrn).map(c=>c.cn).filter(Number.isFinite)),losses,
       ttff:all.length?Number(all[0].sample)/rate:null,firstWall,fixes:all.length,
@@ -166,7 +185,7 @@ async function main(){
     json(path.join(root,'gain.json'),best[0].gain);
   } else {
     const gain=JSON.parse(fs.readFileSync(path.join(root,'gain.json')));
-    for(const name of experiment.split(','))await run(name,gain,name.split('-')[0]==='hot'?'hot_local':name.split('-')[0]);
+    for(const name of experiment.split(','))await run(name,gain,name.split('-')[0]);
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

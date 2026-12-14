@@ -2,7 +2,10 @@
   "name": "ngene",
   "version-string": "0.6.4",
   "description": "Native optional USB frontend dependencies; internal FFT has no FFTW dependency.",
-  "dependencies": [],
+  "dependencies": [
+    {"name": "curl", "platform": "windows", "default-features": false, "features": ["ssl"]},
+    {"name": "libarchive", "platform": "windows", "default-features": false}
+  ],
   "features": {
     "hackrf": {
       "description": "Dependencies for native libhackrf source builds on Windows",

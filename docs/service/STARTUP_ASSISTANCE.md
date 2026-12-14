@@ -4,19 +4,16 @@
 | --- | --- |
 | Cold | Parte via radio senza caricare la cache e senza connessioni ai provider. |
 | Warm | Riusa l'ultima posizione e i dati broadcast validi nel profilo. Quando la rete è disponibile, aggiorna RINEX in background. Senza dati utili, procede via radio. |
-| Hot (local) | Legge la cache di navigazione del profilo senza caricare l'import dei provider o contattare la rete. Può usare la prima HOW con una posizione approssimata e un raggio di incertezza. |
 | Assisted (A-GNSS) | Usa la stessa cache e gli stessi download RINEX di Warm. Attiva anche i provider NTRIP e SNTP abilitati. Se un provider non risponde, usa i dati validi disponibili e continua la ricezione via radio. |
 
 In **Navigation & PVT**, impostare **Receiver start** e salvare il profilo.
-I profili precedenti con `start_mode=hot` vengono migrati ad `assisted`.
+I profili precedenti con `start_mode=hot` o `start_mode=hot_local` vengono migrati ad `assisted`.
 La modalità è disponibile anche da CLI nella sezione `[navigation]`.
 Il replay usa solo i dati della registrazione e non avvia il gestore.
 
 ## Primo fix con una HOW
 
-Il valore INI della nuova opzione Hot è `start_mode=hot_local`. La vecchia
-chiave `hot` mantiene la migrazione ad Assisted. Per provare il percorso
-rapido selezionare Hot (local) o Assisted e LMS o LMS pesato. Specificare
+Selezionare Assisted e LMS o LMS pesato. Specificare
 `assistance_latitude_deg`, `assistance_longitude_deg`, `assistance_height_m`
 e `assistance_position_radius_m` nella sezione `[navigation]`. Il raggio
 deve includere l'errore tridimensionale della posizione e l'eventuale movimento.
@@ -70,7 +67,7 @@ per il tempo trascorso. Senza un riferimento radio precedente e senza un
 vincolo UTC fisico dei campioni, il percorso senza HOW resta disabilitato.
 
 In Assisted il worker interroga SNTP prima dei trasferimenti di navigazione.
-La preparazione attende fino a 250 ms il primo risultato. Una misura tardiva
+La preparazione attende fino a 2,1 s il primo risultato. Una misura tardiva
 rimane utilizzabile per l'aggiornamento periodico. Il riferimento corregge
 l'UTC interno. La HackRF pubblica la dimensione del primo trasferimento e
 l'intervallo monotono tra richiesta RX e primo callback con
@@ -91,7 +88,39 @@ configurazione specifica, la sola fonte attiva è il [feed RINEX pubblico IGS/BK
 prodotto mobile `brdc_last.rnx.Z` via HTTPS. Gli esempi DLR, NTRIP, archivio
 locale e SNTP restano disabilitati. Una lista di provider vuota consente di
 usare la cache senza contattare server. I nomi sono univoci e il massimo è
-otto. Il gestore aggiorna le sorgenti con timeout e backoff.
+otto. Il worker controlla il profilo ogni 2 s, compatibilmente con le operazioni
+in corso. Il feed BKG predefinito viene aggiornato ogni 900 s. Dopo un errore
+il worker riprova dopo il minore tra 60 s e l'intervallo configurato.
+L'esempio DLR usa `day_offset=-1` per il giorno UTC concluso. Cambia la
+data nell'URL. I limiti di validità dei record restano invariati e l'archivio
+può essere già scaduto per il ricevitore live.
+
+### Dove trovare i dati e come verificarne l'uso
+
+La directory è `captures/` salvo diversa impostazione di `--output-dir`.
+La ricezione live salva `navigation-cache.txt` alla chiusura quando sono cambiati
+i dati. Contiene orbite e posizione qualificata. Il worker decodifica in memoria,
+aggiorna `navigation-import.txt` quando cambia l'import e conserva la misura SNTP
+in `assistance-sntp.txt` senza sovrascrivere `assistance-time.txt` dell'operatore.
+La misura scade entro 300 s. Il riuso offline dipende dalla validità di ciascun dato.
+Per escludere la rete salvare `{"version":1,"providers":[]}` nella configurazione
+dei provider prima dell'avvio Assisted. La migrazione di un vecchio profilo locale
+ad Assisted abilita il normale comportamento dei provider configurati.
+
+Il pannello mostra `assistance-status.json` tramite `/api/v1/navigation/assistance`.
+La risposta riguarda l'ultimo tentativo, anche in caso di HTTP 404. La presenza
+di byte o frame non garantisce dati validi. I conteggi del provider descrivono
+l'import. Il campo `assistance` in `/api/v1/status` riporta la cache del ricevitore
+e i PRN previsti, limitati e confermati dall'inizio della sessione. I log
+`A-GNSS` riportano le variazioni. Per il singolo fix consultare
+`pvt.sky[].assisted_orbit` e `provisional_codes`.
+
+Nella lista canali il blu indica righe Doppler saltate o una finestra di fase
+applicata al massimo coarse. Il rosso indica la griglia completa anche dopo
+una ricerca ristretta fallita. La sola precedenza per visibilità in Warm e
+l'uso di effemeridi nel PVT non cambiano il colore. Il tracking parte dal
+Doppler e dalla fase confermati dalla ricerca e continua con i correlatori RF.
+Il tempo di trasmissione convenzionale proviene dal segnale.
 
 | Protocol | Impostazioni |
 | --- | --- |
@@ -105,9 +134,7 @@ I template di URL supportano `{year}`, `{doy}`, `{week}` (settimana GPS),
 ambiente dell'eseguibile EVO che contiene il segreto. `ca_file` identifica
 il file della CA. Il nome utente `username` è richiesto per Basic.
 L'autenticazione in chiaro richiede `allow_cleartext_auth: true` per quel
-provider. Un provider può ricevere la posizione solo con `send_position: true`
-e coordinate manuali nel suo oggetto `gga_position`. Il PVT del ricevitore
-non alimenta la GGA. La diagnostica non include i segreti.
+provider. Il client nativo rifiuta la richiesta di invio GGA. La diagnostica esclude i segreti.
 
 Il gestore operativo e' un worker C11 del ricevitore. Per importare RINEX
 locale, configurare un provider `rinex` con `file` e avviare Warm o Assisted.
@@ -184,11 +211,7 @@ flowchart LR
    `navigation-import.txt` (NGNAV1). Orbita e clock avanzano insieme. Il
    confronto controlla le rispettive epoche e conserva la consistenza del
    record broadcast. La stessa cache serve acquisizione e PVT, quindi il
-   PVT non esegue un download separato. Gli URL RINEX equivalenti nel profilo
-   condividono un solo scaricamento. I validatori HTTP sono conservati tra le
-   sessioni. Con record ancora validi si aspetta la prossima scadenza, poi si
-   usa una richiesta condizionale. Il ricevitore preferisce i dati radio a
-   parità di generazione. L’età massima generale della cache è due ore.
+   PVT non esegue un download separato. Ogni provider segue la propria cadenza. Il ricevitore preferisce i dati radio a parità di generazione. L’età massima generale della cache è due ore.
 3. Il worker C legge gli snapshot. Il thread ricevitore usa un try-lock per
    importare quelli pronti in memoria durante l'aggiornamento periodico del
    PVT. In caso di contesa riprova al prossimo aggiornamento. Download,
@@ -207,11 +230,16 @@ flowchart LR
    le ambiguità dei periodi di codice dei campioni I/Q. Si può isolare il
    contributo delle effemeridi o della priorità tramite
    `assistance_radio_orbit_only` e `assistance_natural_order`. Impostando
-   il limite Doppler a zero si esamina l'intera griglia.
+   il limite Doppler a zero si esaminano tutte le righe in frequenza.
 
-Il filtro FFT valuta ancora tutti i ritardi circolari della riga Doppler. La
-riduzione della fase di codice richiede sia un limite sull'epoca fisica dei
-campioni sia una dimostrazione di beneficio sul calcolo. Non è attiva.
+Per GPS C/A e Galileo E1 in Assisted, dopo un fix RF qualificato con velocità,
+il clock della costellazione e l'orbita valida predicono la fase sul contatore
+dei campioni. La finestra circolare ammette 3 km equivalenti più 25 chip/s di
+estrapolazione, per un massimo di 1 s nella stessa epoca. Un gap invalida la
+previsione. Il filtro FFT e la stima del rumore mantengono tutti i ritardi.
+La finestra limita la scelta del picco. Resta un solo tentativo ristretto
+per PRN e sessione. La sola UTC host o SNTP non lega il codice ai campioni.
+Vedi la [verifica live e replay](validation/REGRESSION_2026-12-14.md).
 
 ### Formati e segnali
 

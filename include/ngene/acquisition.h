@@ -48,6 +48,8 @@ typedef struct {
     uint64_t epoch;     /**< Common-ring continuity generation. */
     uint64_t firstSample;   /**< Capture origin, not a GNSS time. */
     TNgGpsSignal gpsSignal; /**< GPS replica that produced this seed. */
+    unsigned skippedRows;   /**< Coarse Doppler rows actually skipped by assistance. */
+    int limitedCode;        /**< Coarse code decision used a bounded RF anchor. */
 } TNgAcquisitionResult;
 
 /** Bounded display of a completed coarse search. Code cells retain the maximum of
@@ -90,8 +92,17 @@ typedef struct {
     uint64_t skippedSamples;   /**< Samples not captured while search owns the buffer. */
     uint64_t gaps;             /**< Discontinuities that invalidated the capture generation. */
     TNgAcquisitionResult results[NG_LEGACY_MAX_PRN]; /**< Latest results for PRNs 1..32. */
-    char message[256]; /**< Bounded algorithm error/status; no I/O on the sample path. */
+    char message[256];      /**< Bounded algorithm error/status; no I/O on the sample path. */
+    uint64_t activeAiding;  /**< PRNs running a bounded coarse grid, independent of order. */
+    uint64_t predicted;     /**< PRNs in the current visible set. */
+    uint64_t narrowed;      /**< PRNs with completed reduced Doppler searches this session. */
+    uint64_t codeLimited;   /**< PRNs with completed reduced delay searches this session. */
+    uint64_t rowsSaved;     /**< Number of omitted coarse Doppler rows. */
+    uint64_t assistedLocks; /**< Restricted searches that passed confirmation, by PRN. */
 } TNgAcquisitionSnapshot;
+
+/** Opaque owned runner with one bounded capture and one worker. */
+typedef struct TNgAcquisition TNgAcquisition;
 
 /** Strategy input. All memory is immutable and owned by the runner until search returns. */
 typedef struct {
@@ -102,6 +113,9 @@ typedef struct {
     unsigned displayPrn;        /**< Frozen observer request; zero skips display reduction. */
     double assistedDopplerHz;   /**< First-pass predicted physical Doppler in Hz. */
     double assistedHalfWidthHz; /**< Zero disables narrowing. */
+    double codeCenterChips;     /**< Predicted local primary phase at the first RF sample. */
+    double codeRadiusChips;     /**< Zero for a full delay search. */
+    TNgAcquisition *runner;     /**< Optional owner of live coarse-search diagnostics. */
 } TNgAcquisitionCapture;
 
 /** Cooperative cancellation predicate; nonzero invalidates any pending result. */
@@ -116,8 +130,6 @@ typedef struct {
                   const TNgAcquisitionConfig *config, TNgAcquisitionCancel cancel,
                   void *cancelContext, TNgAcquisitionResult *result, TNgError *error);
 } TNgAcquisitionStrategy;
-/** Opaque owned runner with one bounded capture and one worker. */
-typedef struct TNgAcquisition TNgAcquisition;
 
 /** Reorder the initial sweep and apply first-attempt Doppler bounds before workers receive input. */
 void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,

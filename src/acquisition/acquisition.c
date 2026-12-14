@@ -58,6 +58,7 @@ struct TNgAcquisition {
     unsigned prnOrder[NG_SATELLITE_MAX_PRN];       /**< Cursor-to-PRN mapping. */
     double assistedDoppler[NG_SATELLITE_MAX_PRN];  /**< Startup physical Doppler in Hz. */
     double assistanceWidth[NG_SATELLITE_MAX_PRN];  /**< First-attempt half-widths in Hz. */
+    TNgCodeWindows codeWindows; /**< Last RF prediction under the admission mutex. */
     uint64_t assistedAttempted; /**< PRNs already assigned a restricted first attempt. */
     uint64_t assistedPending;   /**< At most one bounded search per predicted PRN. */
 
@@ -194,6 +195,39 @@ static void RefreshJobs(TNgAcquisition *acquisition)
     }
 }
 
+/** Publish a coherent set of GPS or Galileo predictions to the worker. */
+void NgAcquisitionCodeWindows(TNgAcquisition *acquisition, const TNgCodeWindows *windows)
+{
+    if (acquisition) {
+        NgMutexLock(&acquisition->mutex);
+        acquisition->codeWindows = *windows;
+        NgMutexUnlock(&acquisition->mutex);
+    }
+}
+
+/** FFT lag k denotes phase -k times the primary period divided by FFT size. */
+int NgAcquisitionDelayBounds(const TNgAcquisitionCapture *capture, unsigned prn, double period,
+                             size_t size, size_t *first, size_t *last)
+{
+    *first = 0;
+    *last = size - 1;
+    if (capture->displayPrn == prn ||
+        !(capture->codeRadiusChips > 0 && capture->codeRadiusChips < period * 0.5) ||
+        !isfinite(capture->codeCenterChips)) {
+        return 0;
+    }
+    const double scale = (double)size / period;
+    const size_t center =
+        (size_t)llround((period - remainder(capture->codeCenterChips, period)) * scale) % size;
+    const size_t padding = (size_t)ceil(capture->codeRadiusChips * scale) + 1;
+    if (2 * padding + 1 >= size) {
+        return 0;
+    }
+    *first = (center + size - padding) % size;
+    *last = (center + padding) % size;
+    return 1;
+}
+
 /** Claim one PRN fairly across ready constellations; caller holds pool mutex. */
 static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
 {
@@ -243,6 +277,20 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
         job->acquisition = acquisition;
         job->capture = acquisition->capture;
         const uint64_t prnBit = UINT64_C(1) << (prn - 1);
+        const TNgCodeWindows *code = &acquisition->codeWindows;
+        const TNgBlockMeta *origin = &job->capture.origin;
+        if (acquisition->config.gpsMode != NG_GPS_PURE_L1C && prn <= 32 && (code->valid & prnBit) &&
+            !(acquisition->assistedAttempted & prnBit) && origin->epoch == code->epoch &&
+            origin->firstSample >= code->sample) {
+            const double elapsed =
+                (double)(origin->firstSample - code->sample) / job->capture.stream.sampleRateHz;
+            if (elapsed <= 1.0) {
+                job->capture.codeCenterChips = code->phase[prn - 1] + elapsed * 1023000.0;
+                /* Allow 5 km/s slant motion plus oscillator and propagation margin. */
+                job->capture.codeRadiusChips = code->radius + elapsed * 25.0;
+                acquisition->assistedAttempted |= prnBit;
+            }
+        }
         if (acquisition->assistedPending & prnBit) {
             job->capture.assistedDopplerHz = acquisition->assistedDoppler[prn - 1];
             job->capture.assistedHalfWidthHz = acquisition->assistanceWidth[prn - 1];
@@ -251,6 +299,7 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
         }
         job->capture.displayPrn =
             NgMonotonicSeconds() < acquisition->observedUntil ? acquisition->observedPrn : 0;
+        job->capture.runner = acquisition;
         job->generation = acquisition->captureGeneration;
         job->prn = prn;
         job->lane = lane;
@@ -299,6 +348,7 @@ static void ApplyAssistance(TNgAcquisition *acquisition, uint64_t visible, const
     NgMutexLock(&acquisition->mutex);
     memcpy(acquisition->preferredOrder + first - 1, order + first - 1,
            (last - first + 1) * sizeof(order[0]));
+    acquisition->snapshot.predicted = visible;
     acquisition->assistedPending = 0;
     for (unsigned prn = first; dopplerHz && prn <= last; ++prn) {
         const uint64_t bit = UINT64_C(1) << (prn - 1);
@@ -352,6 +402,17 @@ static void CopySpace(TNgAcquisitionJob *job, const TNgAcquisitionResult *result
     space->result = *result;
 }
 
+/** A rank, a prediction or a configured width alone never marks a live search assisted. */
+void NgAcquisitionReportRestriction(const TNgAcquisitionCapture *capture, unsigned prn)
+{
+    TNgAcquisition *runner = capture->runner;
+    if (runner) {
+        NgMutexLock(&runner->mutex);
+        runner->snapshot.activeAiding |= UINT64_C(1) << (prn - 1);
+        NgMutexUnlock(&runner->mutex);
+    }
+}
+
 /** Execute one unchanged decision and then its optional, lower-priority map. */
 static void Execute(TNgAcquisitionJob *job)
 {
@@ -367,12 +428,26 @@ static void Execute(TNgAcquisitionJob *job)
                                       WorkCancelled, job, &result, &error);
     result.completedSeconds = NgMonotonicSeconds();
     NgMutexLock(&acquisition->mutex);
+    acquisition->snapshot.activeAiding &= ~(UINT64_C(1) << (job->prn - 1));
     int published = !Cancelled(job);
     if (published) {
         if (job->prn <= NG_LEGACY_MAX_PRN) {
             acquisition->snapshot.results[job->prn - 1] = result;
         } else {
             acquisition->highResults[job->prn - NG_LEGACY_MAX_PRN - 1] = result;
+        }
+        if (status == NG_OK && (result.skippedRows || result.limitedCode)) {
+            const uint64_t bit = UINT64_C(1) << (job->prn - 1);
+            if (result.skippedRows) {
+                acquisition->snapshot.narrowed |= bit;
+                acquisition->snapshot.rowsSaved += result.skippedRows;
+            }
+            if (result.limitedCode) {
+                acquisition->snapshot.codeLimited |= bit;
+            }
+            if (result.confirmed) {
+                acquisition->snapshot.assistedLocks |= bit;
+            }
         }
         acquisition->snapshot.searches++;
         acquisition->snapshot.currentPrns[job->lane] = 0;
@@ -720,6 +795,8 @@ static int SearchGpsL1c(void *context, const TNgAcquisitionCapture *capture, uns
                                         &ca, &l1c, error);
         if (status == NG_OK && l1c.confirmed) {
             *result = l1c;
+            result->skippedRows += ca.skippedRows;
+            result->limitedCode |= ca.limitedCode;
         }
         return status;
     }

@@ -1456,7 +1456,8 @@ int NgControlClearNavigation(TNgControl *control, uint64_t expectedRevision, TNg
     }
     const char *files[] = {"navigation-cache.txt",       "navigation-import.txt",
                            "assistance-status.json",     "assistance-time.txt",
-                           "assistance-http-cache.json", "navigation-cache.txt.tmp"};
+                           "assistance-http-cache.json", "navigation-cache.txt.tmp",
+                           "assistance-sntp.txt",        "assistance-sntp.txt.tmp"};
     const char *failed = NULL;
     for (size_t fileIndex = 0; fileIndex < sizeof(files) / sizeof(files[0]); ++fileIndex) {
         if (NgDirectoryRemoveFile(control->profileDirectory, files[fileIndex]) < 0 && !failed) {

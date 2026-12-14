@@ -12,6 +12,16 @@ Build `ngene` with native HackRF, web and tests enabled, then explicitly
 build `ngene_gain_probe`. Stop any other process using the SDR. The bench
 uses 16.3676 Msps, bandwidth 15 MHz and antenna power off.
 
+For the December 14 regression profile set `$env:NGENE_TTFF_AUDIT='1'`
+before invoking live.cjs with an existing gain.json. This selects 8.1838 Msps,
+7 MHz, EGNOS and a 750 Hz bound in Assisted. Use a seed from the same
+site. With an explicit `NGENE_TTFF_PROVIDERS` JSON path the run copies
+the provider profile and starts without cached orbits. Without that variable
+the test reuses the seed cache and, in Assisted, its import and recent SNTP
+reference if present. Omit the server argument for offline operation.
+The timeline contains predictions, actual restrictions and active seeds.
+Keep the first qualified epoch separate from the first provisional fix.
+
 ```powershell
 $root = 'build/ttff-new'
 New-Item -ItemType Directory -Path $root
@@ -21,16 +31,15 @@ $bin = 'build/b1c-hackrf-release'
 node "$lab/live.cjs" "$bin/ngene.exe" $root calibrate 18
 node "$lab/live.cjs" "$bin/ngene.exe" $root cold-seed 125
 node "$lab/live.cjs" "$bin/ngene.exe" $root cold-1,cold-2 70
-node "$lab/live.cjs" "$bin/ngene.exe" $root warm-1,hot-1,assisted-1 38 "$root/cold-seed" time.windows.com
-node "$lab/live.cjs" "$bin/ngene.exe" $root assisted-2,hot-2,warm-2 38 "$root/cold-seed" time.windows.com
+node "$lab/live.cjs" "$bin/ngene.exe" $root warm-1,assisted-1 38 "$root/cold-seed" time.windows.com
+node "$lab/live.cjs" "$bin/ngene.exe" $root assisted-2,warm-2 38 "$root/cold-seed" time.windows.com
 node "$lab/analyze.cjs" $root
 ```
 
 Each name selects a new process and directory. Cold reads no cache. The
 other starts get independent copies of the same seed. The seed must have
 at least three redundant conventional epochs at the same antenna. A 10 km
-prior radius is assumed for this stationary test only. Hot uses local
-broadcasts only. Warm has an empty provider list in this comparison.
+prior radius is assumed for this stationary test only. With no server, Assisted uses local broadcasts only. Warm has an empty provider list in this comparison.
 Assisted adds only SNTP. Check the provider result before counting a run
 as synchronized. No test writes to a saved user profile. `failed.json`
 marks an interrupted trial after process startup. Exclude these from
