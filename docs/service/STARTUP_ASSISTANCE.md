@@ -18,7 +18,13 @@ Selezionare Assisted e LMS o LMS pesato. Specificare
 e `assistance_position_radius_m` nella sezione `[navigation]`. Il raggio
 deve includere l'errore tridimensionale della posizione e l'eventuale movimento.
 Un raggio nullo disabilita l'avvio anticipato basato su posizione manuale.
-La sola posizione salvata senza raggio resta utile per la ricerca dei PRN.
+La posizione salvata senza raggio resta utile per ordinare i PRN.
+Con `assistance_use_cached_position=true` il raggio si applica al centro
+dell'ultimo fix qualificato, fino a due ore dopo la sua misura. Il raggio
+deve includere lo spostamento possibile dall'epoca di quel fix.
+Impostare anche una `assistance_doppler_hz` positiva per limitare il
+Doppler. Il pannello provider indica quando il limite è a zero, quando
+manca la posizione con raggio o quando mancano effemeridi valide.
 
 La soluzione convenzionale ha precedenza. Se manca, il ricevitore tenta
 un fix provvisorio con codice GPS L1 C/A e Galileo E1 e con effemeridi valide.

@@ -412,6 +412,15 @@ int main(int argc, char **argv)
     NgDirectoryRemoveFile(absolute, "navigation-cache.txt");
     CHECK(FeedSnapshot() == 0);
     CHECK(ClockSnapshot() == 0);
+    TNgTrackingConfig positioning = {0};
+    positioning.assistancePositionRadiusM = 10000;
+    positioning.assistanceUseCachedPosition = 1;
+    NgAssistanceSetPosition(&loaded, &positioning);
+    loaded.position[0] = 6378137;
+    loaded.position[1] = loaded.position[2] = 0;
+    loaded.positionUnix = now;
+    CHECK(NgAssistanceBoundedPosition(&loaded, now) == loaded.position);
+    CHECK(!NgAssistanceBoundedPosition(&loaded, now + 7201));
     CHECK(NativeRinex() == 0);
     CHECK(NativeRtcm() == 0);
     puts(

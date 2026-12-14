@@ -322,17 +322,27 @@ static void Counter(cJSON *object, const char *key, uint64_t value)
  *
  * @return Return value of mg_printf (bytes written or write error).
  */
-static int Headers(struct mg_connection *connection, int status, const char *type, size_t length)
+static int EncodedHeaders(struct mg_connection *connection, int status, const char *type,
+                          size_t length, int gzip)
 {
     return mg_printf(
         connection,
         "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
-        "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+        "%sCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
         "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src "
-        "'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' ws://127.0.0.1:* "
-        "ws://localhost:*; frame-ancestors 'none'; base-uri 'none'\r\n"
+        "'self'; worker-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org "
+        "https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org "
+        "ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'\r\n"
+        "Referrer-Policy: strict-origin-when-cross-origin\r\n"
         "Connection: close\r\n\r\n",
-        status, status < 400 ? "OK" : "Error", type, length);
+        status, status < 400 ? "OK" : "Error", type, length,
+        gzip ? "Content-Encoding: gzip\r\n" : "");
+}
+
+/** @brief Emit headers for an uncompressed resource. */
+static int Headers(struct mg_connection *connection, int status, const char *type, size_t length)
+{
+    return EncodedHeaders(connection, status, type, length, 0);
 }
 
 /**
@@ -924,6 +934,10 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         const TNgPvtSnapshot *s = &status->pvt;
         cJSON *p = cJSON_AddObjectToObject(object, "pvt");
         String(p, "method", NgPvtMethodName(s->method));
+        if (s->method == NG_PVT_FACTOR_GRAPH) {
+            Number(p, "graph_epochs", s->graphEpochs);
+            Number(p, "graph_capacity", NG_PVT_GRAPH_EPOCHS);
+        }
         const int running =
             status->state == NG_RUNNING && (!status->modular || status->receiverActive);
         const double wallAge = s->publishedSeconds ? NgMonotonicSeconds() - s->publishedSeconds : 0;
@@ -964,6 +978,8 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
                s->assistanceMode == NG_START_ASSISTED ? "assisted"
                : s->assistanceMode == NG_START_WARM   ? "warm"
                                                       : "cold");
+        cJSON_AddBoolToObject(aid, "bounded_position", s->boundedPosition);
+        Number(aid, "doppler_bound_hz", s->assistanceDopplerHz);
         Number(aid, "utc_measured_unix_s", s->utcMeasured);
         Number(aid, "utc_uncertainty_s", s->utcUncertainty);
         const TNgAcquisitionSnapshot *banks[] = {&status->acquisition, &status->galileoAcquisition,
@@ -2229,6 +2245,30 @@ static int Handle(struct mg_connection *connection, void *context)
         if (strcmp(path, "/pvt-map.js") == 0) {
             Headers(connection, 200, "text/javascript; charset=utf-8", ngPvtMapJsLength);
             mg_write(connection, ngPvtMapJs, ngPvtMapJsLength);
+            return 200;
+        }
+        if (strcmp(path, "/pvt-vector-map.js") == 0) {
+            Headers(connection, 200, "text/javascript; charset=utf-8", ngPvtVectorMapJsLength);
+            mg_write(connection, ngPvtVectorMapJs, ngPvtVectorMapJsLength);
+            return 200;
+        }
+        const unsigned char *mapAsset = NULL;
+        size_t mapAssetLength = 0;
+        const char *mapAssetType = "text/javascript; charset=utf-8";
+        if (strcmp(path, "/maplibre-gl.mjs") == 0) {
+            mapAsset = ngMapLibreJs;
+            mapAssetLength = ngMapLibreJsLength;
+        } else if (strcmp(path, "/maplibre-gl-worker.mjs") == 0) {
+            mapAsset = ngMapLibreWorker;
+            mapAssetLength = ngMapLibreWorkerLength;
+        } else if (strcmp(path, "/maplibre-gl.css") == 0) {
+            mapAsset = ngMapLibreCss;
+            mapAssetLength = ngMapLibreCssLength;
+            mapAssetType = "text/css; charset=utf-8";
+        }
+        if (mapAsset) {
+            EncodedHeaders(connection, 200, mapAssetType, mapAssetLength, 1);
+            mg_write(connection, mapAsset, mapAssetLength);
             return 200;
         }
         if (strcmp(path, "/receiver-config.js") == 0) {

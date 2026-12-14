@@ -21,6 +21,7 @@ typedef struct {
 /** Copied solution; availability is an estimation result, not an integrity guarantee. */
 typedef struct {
     TNgPvtMethod method;        /**< Selected position estimator. */
+    unsigned graphEpochs;       /**< Number of measured epochs in the current FGO window. */
     int available;              /**< Position/clock iteration converged with full rank. */
     int motionInconsistent;     /**< Code displacement disagrees with recent Doppler velocity. */
     unsigned provisionalCodes;  /**< Used code periods still awaiting full RF TOW validation. */
@@ -66,7 +67,9 @@ typedef struct {
     double qualifiedAge;         /**< Elapsed signal seconds since the last qualified position. */
     unsigned validCache[3];      /**< Reusable C/A, E1 and B1C orbits at this epoch. */
     double utcMeasured, utcUncertainty; /**< Applied host UTC measurement and uncertainty [s]. */
-    int assistanceMode; /**< Effective live start policy, zero for cold or replay. */
+    int boundedPosition;        /**< Active assistance has a position and a valid error radius. */
+    double assistanceDopplerHz; /**< Configured oscillator and dynamics bound [Hz]. */
+    int assistanceMode;         /**< Effective live start policy, zero for cold or replay. */
 } TNgPvtSnapshot;
 
 /** @brief Check code redundancy, geometry and residuals for reuse of a conventional fix.

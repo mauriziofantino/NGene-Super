@@ -431,6 +431,9 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     if (last && (!pvt.available || last.sample !== pvt.sample))
       historyLine.textContent += ' \u00b7 Last qualified fix ' + last.latitude_deg.toFixed(7) + '\u00b0, ' +
         last.longitude_deg.toFixed(7) + '\u00b0 \u00b7 sample ' + last.sample + ' \u00b7 ' + last.age_seconds.toFixed(1) + ' s ago';
+    if (pvt?.method === 'factor_graph' && pvt.graph_capacity)
+      historyLine.textContent += ' \u00b7 FGO window ' + pvt.graph_epochs + '/' + pvt.graph_capacity +
+        ' measured epochs' + (pvt.graph_epochs < pvt.graph_capacity ? ' (initializing)' : '');
     const usedOrbits = pvt?.available ? (pvt.sky || []).filter(s => s.assisted_orbit)
       .map(s => ['','G','E','C'][s.constellation] + s.prn) : [];
     document.querySelector('[data-pvt-aid]').textContent = receiverRunning && live.assistance ?
@@ -611,11 +614,11 @@ function updateTracking(channels, run, status) {
   if (running) {
     const legend = document.createElement('p');
     legend.className = 'acquisition-legend';
-    legend.innerHTML = '<span class="search-aided">Blue \u00b7 Assisted</span> &nbsp; <span class="search-full">Red \u00b7 Full grid</span> &nbsp; Visibility order alone is a full-grid search.';
+    legend.innerHTML = '<span class="search-aided">Blue \u00b7 Assisted</span> &nbsp; <span class="search-full">Red \u00b7 Full grid</span> &nbsp; Visibility determines order. Color indicates the acquisition window.';
     const geo = channels.find(t => t.constellation === 4);
     if (geo) legend.append(' \u00b7 EGNOS ' + (geo.active ? 'PRN ' + geo.prn + ' \u00b7 ' + geo.valid_subframes + ' frames' :
-      geo.geo_deferred ? 'deferred under load' : geo.geo_search_prn ? 'searching PRN ' + geo.geo_search_prn :
-      'waiting for capture') + ' \u00b7 ' + (geo.geo_searches ?? 0) + ' searches');
+      geo.geo_deferred ? 'deferred under load' : geo.geo_search_prn ? 'acquisition PRN ' + geo.geo_search_prn :
+      'waiting for capture') + ' \u00b7 ' + (geo.geo_searches ?? 0) + ' attempts');
     table.append(legend);
   }
   const wrap=document.createElement('div');wrap.className='channel-list-wrap';
@@ -649,7 +652,7 @@ function updateTracking(channels, run, status) {
       const cell = row.cells[3];
       cell.classList.remove('acquisition-active');
       cell.classList.add(aided ? 'search-aided' : 'search-full');
-      cell.textContent = (seed ? 'Confirmed' : 'Searching') + (aided ? ' \u00b7 Assisted' : ' \u00b7 Full grid');
+      cell.textContent = (seed ? 'Confirmed' : 'Acquisition') + (aided ? ' \u00b7 Assisted' : ' \u00b7 Full grid');
       cell.title = seed ? 'Doppler rows skipped ' + seed.doppler_rows_saved +
         ' \u00b7 Code phase ' + (seed.code_limited ? 'restricted' : 'full') : cell.textContent;
     }

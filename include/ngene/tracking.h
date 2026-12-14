@@ -75,7 +75,8 @@ typedef struct {
     double assistanceHeightM;      /**< Manual ellipsoidal height in metres. */
     double
         assistancePositionRadiusM; /**< ECEF error bound in metres; zero ignores manual position. */
-    int assistanceRadioOrbitOnly;  /**< Use received broadcast orbit and ionosphere in PVT only. */
+    int assistanceUseCachedPosition; /**< Center the configured position bound on the last fix. */
+    int assistanceRadioOrbitOnly; /**< Use received broadcast orbit and ionosphere in PVT only. */
     int assistanceNaturalOrder;  /**< Keep the ordinary PRN order, independently of Doppler help. */
     unsigned dopplerSmoothingMs; /**< Output Doppler filter time constant; zero disables. */
 } TNgTrackingConfig;

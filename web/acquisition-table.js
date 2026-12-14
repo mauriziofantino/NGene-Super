@@ -37,7 +37,7 @@ export function createAcquisitionTable(body) {
         }
         const result = results.get(prn), searching = active.has(prn);
         row.className = searching ? 'acquisition-searching' : result?.confirmed ? 'acquisition-acquired' : '';
-        const state = searching ? 'Acquiring' : result ? (result.confirmed ? 'Confirmed' : result.peak_ratio > 1 ? 'Rejected in confirmation' : 'Below threshold') : 'Waiting for search';
+        const state = searching ? 'Acquisition' : result ? (result.confirmed ? 'Confirmed' : result.peak_ratio > 1 ? 'Rejected in confirmation' : 'Below threshold') : 'Waiting for acquisition';
         // Active-search telemetry has no stage/progress fields. Do not invent
         // intermediate states or present the previous round's numbers as current.
         const values = [prn, state, ...(result && !searching ? [Number(result.doppler_hz).toFixed(1), Number(result.code_phase_chips).toFixed(4), Number(result.peak_ratio).toFixed(2), `${result.successes}/4`, `${result.epoch} / ${result.first_sample}`] : Array(5).fill('—'))];

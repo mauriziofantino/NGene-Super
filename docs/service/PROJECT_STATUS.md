@@ -1,7 +1,7 @@
 # Project status and implementation principles
 
-Last reviewed: 2026-12-12
-Repository baseline: `70c7352` plus the current TTFF and tracking changes
+Last reviewed: 2026-12-14
+Repository baseline: `cd705db` and the current live continuity review
 
 This is the concise, current project handoff for contributors. The roadmap contains
 the accepted direction; subsystem documents contain detailed contracts and evidence.
@@ -227,7 +227,9 @@ position and measured code phase for provisional LMS or weighted LMS.
 Conventional time validation and fallback remain independent. Pilot peak
 checks at B1C handover corrected the historical C32 and C12 discrepancies.
 Channel colors show actual Doppler or code restrictions, independently of visibility order.
-The PVT API separates current epochs from the last qualified fix. The auxiliary
+The PVT API separates current epochs from the last qualified fix and reports
+measured FGO epochs. The PVT map offers offline tracks, raster OpenStreetMap
+and OpenFreeMap vector styles including 3D buildings. The auxiliary
 EGNOS channel publishes the same tracking state as the main slots.
 [Windows live and replay checks](validation/REGRESSION_2026-12-14.md) document
 the observed RF timing losses and remaining deadline excursions.

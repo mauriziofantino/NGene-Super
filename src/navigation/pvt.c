@@ -1199,6 +1199,9 @@ void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
         (double)(sample - estimator->sample) / sampleRate > 5.0) {
         memset(estimator, 0, sizeof(*estimator));
     }
+    if (method == NG_PVT_FACTOR_GRAPH) {
+        solution->graphEpochs = estimator->count;
+    }
     if (!solution->available) {
         return;
     }
@@ -1250,6 +1253,9 @@ void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
         solution->velocityAvailable || (method != NG_PVT_KALMAN_STATIC && estimator->count > 0);
     if (!next.count) {
         next.count = 1;
+    }
+    if (method == NG_PVT_FACTOR_GRAPH) {
+        solution->graphEpochs = next.count;
     }
     *estimator = next;
 }

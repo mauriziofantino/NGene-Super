@@ -20,7 +20,8 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   const realStatus=await (await fetch(base+'/api/v1/status')).json();
   assert.equal(realStatus.pvt.beidou,0,'Live API advertises zero BeiDou measurements while the receiver is stopped');
   assert.equal(realStatus.pvt.clock_beidou_m,undefined,'No BeiDou bias is invented');
-  browser=await chromium.launch({headless:true,executablePath:process.env.BROWSER_EXECUTABLE});
+  browser=await chromium.launch({headless:true,executablePath:process.env.BROWSER_EXECUTABLE,
+    args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1100,height:850}});let tiles=0;
   await page.route('**/app.js',route=>route.fulfill({contentType:'application/javascript',body:'/* Isolated workspace fixture; production modules and CSP are served unchanged. */'}));
   await page.route('https://tile.openstreetmap.org/**',route=>{tiles++;return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=','base64')});});
@@ -60,7 +61,7 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
     window.geometryWorkspace.update(snapshot);
   });
   const labels = page.locator('.channel-list tbody td:nth-child(4)');
-  assert.match(await labels.first().textContent(), /Full grid/);
+  assert.match(await labels.first().textContent(), /Acquisition.*Full grid/);
   assert.match(await labels.last().getAttribute('title'), /Code phase restricted/);
   await page.evaluate(() => {
     const snapshot = window.geometrySnapshot;
@@ -261,9 +262,49 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   await page.locator('[data-map-follow]').click();
   assert.equal(await page.locator('[data-map-follow]').getAttribute('aria-pressed'),'true');
   await page.screenshot({path:path.resolve('build/pvt-map-preview.png'),fullPage:true});
+  const style = page.getByRole('combobox',{name:'Map style'});
+  const selectedStyles = [];
+  if (!process.env.NGENE_TEST_OPENFREEMAP_LIVE) {
+    await page.route('https://tiles.openfreemap.org/**', route=>{
+      const url = new URL(route.request().url());
+      if (!url.pathname.startsWith('/styles/'))
+        return route.fulfill({contentType:'application/x-protobuf',body:Buffer.alloc(0)});
+      selectedStyles.push(url.pathname.slice(8));
+      return route.fulfill({json:{version:8,
+        sources:{fixture:{type:'vector',tiles:['https://tiles.openfreemap.org/fixture/{z}/{x}/{y}.pbf']}},
+        layers:[
+          {id:'background',type:'background',paint:{'background-color':'#adcabb'}},
+          {id:'building',type:'fill',source:'fixture','source-layer':'building'}
+        ]}});
+    });
+  }
+  await style.selectOption('track');
+  const tileCount=tiles;
+  await page.evaluate(()=>window.testMap.update({...window.testFix,sample:'300'},'1',true));
+  await until(page,()=>document.querySelector('canvas').dataset.points==='3');
+  assert.equal(tiles,tileCount);
+  await style.selectOption('buildings');
+  const vector = page.locator('[data-map-vector]');
+  await vector.locator('.maplibregl-canvas').waitFor({state:'visible', timeout:15000});
+  assert.equal(await vector.getAttribute('data-buildings'),'true');
+  const box = await vector.boundingBox();
+  assert(box.width>500 && box.height>300,'Vector map fills the viewport');
+  await page.evaluate(()=>window.testMap.update({...window.testFix,sample:'400'},'1',true));
+  await until(page,()=>document.querySelector('.pvt-map-frame > canvas').dataset.points==='4');
+  await page.locator('.pvt-map-frame').screenshot({path:path.resolve('build/pvt-map-3d-preview.png')});
+  await style.selectOption('positron');
+  await vector.locator('.maplibregl-canvas').waitFor({state:'visible', timeout:15000});
+  assert.equal(await vector.getAttribute('data-buildings'),'false');
+  if (!process.env.NGENE_TEST_OPENFREEMAP_LIVE) assert.deepEqual(selectedStyles,['bright','positron']);
+  await page.evaluate(()=>window.testMap.setVisible(false));
+  assert.equal(await vector.locator('canvas').count(),0);
+  await style.selectOption('osm');
+  await page.evaluate(()=>window.testMap.setVisible(true));
+  assert.equal(await page.locator('.pvt-map-frame > canvas').getAttribute('data-points'),'4');
   await page.evaluate(()=>window.testMap.update(null,'2',false));
   await delay(100);assert.equal(await page.locator('canvas').getAttribute('data-latitude'),null,'new run clears stale position');
   await fetch(base+'/api/v1/shutdown',{method:'POST',headers:{'Content-Type':'application/json','X-NGene-Token':bootstrap.token},body:'{}'});
-  console.log('PASS: embedded PVT map, projection, hidden-view requests, trace, loss, run reset and keyboard/pointer controls (mocked tiles).');
+  console.log('PASS: PVT map styles, live trace, loss, run reset and keyboard/pointer controls' +
+    (process.env.NGENE_TEST_OPENFREEMAP_LIVE ? ' (live OpenFreeMap).' : ' (mocked tiles).'));
  } finally {if(browser)await browser.close();child.kill();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -144,6 +144,8 @@ static void Estimators(TNgTrackingSnapshot channels[64], const double receiver[3
                               0, 0, NULL, &moving);
         NgPvtComputeEstimated(&graph, NG_PVT_FACTOR_GRAPH, channels, 7, sample, 2400000, 0, 0, NULL,
                               &smoothed);
+        CHECK(smoothed.graphEpochs ==
+              (step + 1 < NG_PVT_GRAPH_EPOCHS ? step + 1 : NG_PVT_GRAPH_EPOCHS));
         CHECK(weighted.available && stationary.available && moving.available && smoothed.available);
         CHECK(fabs(weighted.ecef[0] - (receiver[0] + nominalX + codeBiasX)) < 0.25);
         if (!step) {

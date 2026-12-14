@@ -291,6 +291,9 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     if (strcmp(key, "navigation.assistance_position_radius_m") == 0) {
         return ParseReal(value, &c->tracking.assistancePositionRadiusM);
     }
+    if (strcmp(key, "navigation.assistance_use_cached_position") == 0) {
+        return ParseBool(value, &c->tracking.assistanceUseCachedPosition);
+    }
     if (strcmp(key, "navigation.assistance_radio_orbit_only") == 0) {
         return ParseBool(value, &c->tracking.assistanceRadioOrbitOnly);
     }
@@ -801,6 +804,8 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
           config->tracking.assistanceHeightM <= 20000) ||
         !(config->tracking.assistancePositionRadiusM >= 0 &&
           config->tracking.assistancePositionRadiusM <= 5e6) ||
+        (config->tracking.assistanceUseCachedPosition != 0 &&
+         config->tracking.assistanceUseCachedPosition != 1) ||
         (config->tracking.assistanceRadioOrbitOnly != 0 &&
          config->tracking.assistanceRadioOrbitOnly != 1) ||
         (config->tracking.assistanceNaturalOrder != 0 &&
@@ -1059,14 +1064,16 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
                                                                             : "cold";
     fprintf(output, "start_mode=%s\nassistance_doppler_hz=%.17g\n", startMode,
             config->tracking.assistanceDopplerHz);
-    fprintf(output,
-            "assistance_latitude_deg=%.17g\nassistance_longitude_deg=%.17g\n"
-            "assistance_height_m=%.17g\nassistance_position_radius_m=%.17g\n"
-            "assistance_radio_orbit_only=%s\nassistance_natural_order=%s\n",
-            config->tracking.assistanceLatitudeDeg, config->tracking.assistanceLongitudeDeg,
-            config->tracking.assistanceHeightM, config->tracking.assistancePositionRadiusM,
-            config->tracking.assistanceRadioOrbitOnly ? "true" : "false",
-            config->tracking.assistanceNaturalOrder ? "true" : "false");
+    fprintf(
+        output,
+        "assistance_latitude_deg=%.17g\nassistance_longitude_deg=%.17g\n"
+        "assistance_height_m=%.17g\nassistance_position_radius_m=%.17g\n"
+        "assistance_use_cached_position=%s\nassistance_radio_orbit_only=%s\nassistance_natural_order=%s\n",
+        config->tracking.assistanceLatitudeDeg, config->tracking.assistanceLongitudeDeg,
+        config->tracking.assistanceHeightM, config->tracking.assistancePositionRadiusM,
+        config->tracking.assistanceUseCachedPosition ? "true" : "false",
+        config->tracking.assistanceRadioOrbitOnly ? "true" : "false",
+        config->tracking.assistanceNaturalOrder ? "true" : "false");
     fprintf(output, "gps_mode=%s\n",
             config->acquisition.gpsMode == NG_GPS_PURE_L1C       ? "pure_l1c"
             : config->acquisition.gpsMode == NG_GPS_ASSISTED_L1C ? "l1c_assisted_ca"

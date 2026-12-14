@@ -823,6 +823,14 @@ async function refreshAssistanceStatus() {
         line('Active start mode ' + aid.mode + (aid.utc_measured_unix_s ?
           ' \u00b7 UTC corrected \u00b1' + aid.utc_uncertainty_s.toFixed(4) + ' s \u00b7 ' +
           new Date(aid.utc_measured_unix_s * 1000).toLocaleString() : ' \u00b7 host clock'));
+        if (aid.mode === 'assisted') {
+          if (aid.doppler_bound_hz === 0)
+            line('Doppler acquisition uses the full grid. Startup Doppler uncertainty is 0 Hz.');
+          else if (!aid.bounded_position)
+            line('Doppler acquisition needs a recent qualified fix or manual position and a positive position radius.');
+          else if (!['GPS','Galileo','BeiDou'].some(name => aid[name]?.valid_orbits > 0))
+            line('Doppler acquisition is waiting for valid broadcast orbits.');
+        }
         for (const name of ['GPS','Galileo','BeiDou']) {
           const data = aid[name];
           if (!data) continue;

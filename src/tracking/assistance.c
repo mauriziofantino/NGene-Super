@@ -779,6 +779,21 @@ void NgAssistanceSetPosition(TNgAssistance *assistance, const TNgTrackingConfig 
     assistance->manualPosition[1] = horizontal * sin(longitude);
     assistance->manualPosition[2] = (radius * (1 - eccentricitySquared) + height) * latitudeSine;
     assistance->manualRadiusMetres = config->assistancePositionRadiusM;
+    assistance->useCachedPosition = config->assistanceUseCachedPosition;
+}
+
+/** A recent qualified position needs an explicit bound covering motion since that fix. */
+const double *NgAssistanceBoundedPosition(const TNgAssistance *assistance, double now)
+{
+    if (!(assistance->manualRadiusMetres > 0)) {
+        return NULL;
+    }
+    if (!assistance->useCachedPosition && !assistance->livePosition) {
+        return assistance->manualPosition;
+    }
+    return PositionValid(assistance, now) && now - assistance->positionUnix <= NG_ASSIST_AGE
+               ? assistance->position
+               : NULL;
 }
 
 /**
@@ -798,12 +813,12 @@ int NgAssistancePredictWindow(const TNgAssistance *assistance, unsigned system, 
     *halfWidth = 0;
     const double now = NgAssistanceNow(assistance, hostUnix);
     const TNgBroadcast *broadcast = NgAssistanceBroadcast(assistance, system, prn, signal, now);
-    const int manual = assistance->manualRadiusMetres > 0 && !assistance->livePosition;
-    if (!broadcast || signal != NG_GPS_L1_CA || (!manual && !PositionValid(assistance, now))) {
+    const double *bounded = NgAssistanceBoundedPosition(assistance, now);
+    if (!broadcast || signal != NG_GPS_L1_CA || (!bounded && !PositionValid(assistance, now))) {
         return 0;
     }
     const TNgAssistRecord *record = &assistance->records[Bank(system, signal)][prn - 1];
-    const double *receiver = manual ? assistance->manualPosition : assistance->position;
+    const double *receiver = bounded ? bounded : assistance->position;
     double rate, elevation, speed, geometricRange;
     if (!Geometry(broadcast, system, receiver, Tow(record->nativeTow + now - record->unixSeconds),
                   range, &rate, &elevation, &speed, &geometricRange)) {
@@ -812,7 +827,7 @@ int NgAssistancePredictWindow(const TNgAssistance *assistance, unsigned system, 
     const double carrierOverLight = (double)NG_GNSS_L1_FREQUENCY_HZ / NG_ASSIST_C;
     *doppler = -rate * carrierOverLight;
     const double positionError = assistance->manualRadiusMetres;
-    if (manual && unmodelledHz > 0 && geometricRange > positionError) {
+    if (bounded && unmodelledHz > 0 && geometricRange > positionError) {
         const double age = hostUnix - assistance->clock.measuredUnix;
         const double timeError = 1.0 + (age >= 0 && age < assistance->clock.validSeconds
                                             ? assistance->clock.uncertaintySeconds
@@ -1028,10 +1043,10 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
                                ? (double)(solution->sample - trusted->sample) / sampleRate
                                : 1e9;
     const int recent = elapsed <= 2.5;
-    const double *receiver = recent ? trusted->ecef : assistance->manualPosition;
+    const double *receiver = recent ? trusted->ecef : NgAssistanceBoundedPosition(assistance, now);
     const double radius = recent ? 1000.0 + 500.0 * elapsed : assistance->manualRadiusMetres;
     const double bound = 2 * radius + 1000.0;
-    if (!(radius > 0 && bound < 0.0005 * NG_ASSIST_C)) {
+    if (!receiver || !(radius > 0 && bound < 0.0005 * NG_ASSIST_C)) {
         return;
     }
     double reception = 0;

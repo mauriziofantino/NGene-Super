@@ -714,6 +714,17 @@
               "hint": "Include oscillator and receiver motion uncertainty. Zero keeps the full Doppler grid."
             },
             {
+              "key": "navigation.assistance_use_cached_position",
+              "label": "Position for assistance",
+              "type": "select",
+              "default": "false",
+              "options": [
+                {"value":"false","label":"Manual position"},
+                {"value":"true","label":"Last qualified fix"}
+              ],
+              "hint": "Last qualified fix uses a position from the current or previous session up to two hours old. Set a radius that covers any receiver motion since the fix."
+            },
+            {
               "key": "navigation.assistance_latitude_deg",
               "hint": "WGS84 latitude in decimal degrees, positive north.",
               "label": "Approximate latitude (°)",
@@ -747,7 +758,7 @@
               "default": 0,
               "min": 0,
               "max": 5000000,
-              "hint": "Zero ignores the configured position. Supply a radius that covers the possible receiver location."
+              "hint": "Specify a bound on the error of the manual position or last qualified fix. Zero disables position-bounded assistance."
             },
             {
               "key": "navigation.assistance_radio_orbit_only",

@@ -642,6 +642,10 @@ install(TARGETS ngene RUNTIME DESTINATION bin)
 install(FILES config/assistance-providers.example.json DESTINATION share/ngene/config)
 install(FILES third_party/civetweb/LICENSE.md DESTINATION share/ngene/licenses RENAME CivetWeb-LICENSE.md)
 install(FILES third_party/cjson/LICENSE DESTINATION share/ngene/licenses RENAME cJSON-LICENSE)
+if(NGENE_WITH_WEB)
+    install(FILES third_party/maplibre-gl/LICENSE.txt DESTINATION share/ngene/licenses
+        RENAME MapLibre-GL-JS-LICENSE.txt)
+endif()
 # Preserve repository-relative documentation and image links in the installed manual.
 install(FILES README.md DESTINATION share/ngene)
 install(DIRECTORY docs/ DESTINATION share/ngene/docs)

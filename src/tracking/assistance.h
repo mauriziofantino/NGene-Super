@@ -29,6 +29,7 @@ typedef struct {
     double positionUnix;                              /**< UTC Unix time of that fix. */
     double manualPosition[3];  /**< Optional configured WGS84 ECEF prior in metres. */
     double manualRadiusMetres; /**< Three-dimensional error bound; zero means unknown. */
+    int useCachedPosition;     /**< Use the cached fix with an explicit position error bound. */
     int livePosition;          /**< Position has been refreshed by the current receiver session. */
     char importPath[384];      /**< Profile-local web/manual navigation input. */
     char path[384];            /**< Profile-local cache destination; empty for replay. */
@@ -135,6 +136,9 @@ const TNgBroadcast *NgAssistanceBroadcast(const TNgAssistance *assistance, unsig
  * @param config Valid receiver profile; zero position radius disables the manual position.
  */
 void NgAssistanceSetPosition(TNgAssistance *assistance, const TNgTrackingConfig *config);
+
+/** Return the selected ECEF prior for the user-specified bound, or NULL when unavailable. */
+const double *NgAssistanceBoundedPosition(const TNgAssistance *assistance, double now);
 /** @brief Compute a coarse Doppler prediction and propagate a position error bound if available.
  * @param assistance Receiver cache and current UTC reference.
  * @param system Tracked constellation.
