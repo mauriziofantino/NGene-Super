@@ -1657,13 +1657,13 @@ int NgControlAnalysisConfigure(TNgControl *control, const TNgAnalysisConfig *con
         NgMutexUnlock(&control->mutex);
         return NG_ERROR;
     }
-    control->config.analysis = *config;
-    ++control->status.revision;
     if (control->analysis != NULL) {
+        const TNgAnalysisConfig analysisConfig = MonitoringConfig(config, control->status.modular);
+        if (NgAnalysisConfigure(control->analysis, &analysisConfig, error) != NG_OK) {
+            NgMutexUnlock(&control->mutex);
+            return NG_ERROR;
+        }
         control->liveAnalysis = *config;
-        const TNgAnalysisConfig analysisConfig =
-            MonitoringConfig(&control->liveAnalysis, control->status.modular);
-        NgAnalysisConfigure(control->analysis, &analysisConfig, error);
         if (control->status.modular) {
             ApplyMonitorLanes(control);
             (void)StopIdleInput(control);
@@ -1672,6 +1672,8 @@ int NgControlAnalysisConfigure(TNgControl *control, const TNgAnalysisConfig *con
         memset(&control->status.analysis, 0, sizeof(control->status.analysis));
         control->status.analysis.config = *config;
     }
+    control->config.analysis = *config;
+    ++control->status.revision;
     snprintf(control->status.message, sizeof(control->status.message),
              "Analysis applied to session; save full profile while stopped to persist");
     NgMutexUnlock(&control->mutex);
@@ -1723,7 +1725,7 @@ int NgControlWaterfallArm(TNgControl *control, uint64_t runId, int enabled, TNgE
 }
 
 /** Freeze a window and publish completion before monitoring stop is acknowledged. */
-int NgControlWaterfallCapture(TNgControl *control, uint64_t runId, unsigned durationMs,
+int NgControlWaterfallCapture(TNgControl *control, uint64_t runId, unsigned durationUs,
                               unsigned fftSize, unsigned overlap, TNgWaterfallCapture *capture,
                               TNgWaterfallImage *image, TNgError *error)
 {
@@ -1733,7 +1735,7 @@ int NgControlWaterfallCapture(TNgControl *control, uint64_t runId, unsigned dura
         NgFail(error, "Signal monitoring unavailable for this snapshot");
         return NG_FULL;
     }
-    if (NgAnalysisWaterfallFreeze(control->analysis, durationMs, fftSize, overlap, capture,
+    if (NgAnalysisWaterfallFreeze(control->analysis, durationUs, fftSize, overlap, capture,
                                   error) != NG_OK) {
         NgMutexUnlock(&control->mutex);
         return NG_FULL;

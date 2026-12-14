@@ -2,10 +2,13 @@
 #ifndef NGENE_ZOOM_FFT_H
 #define NGENE_ZOOM_FFT_H
 #include "ngene/dsp/search.h"
+#include "ngene/limits.h"
 #include <stdint.h>
 
 #define NG_ZOOM_MAX_FACTOR 32u
 #define NG_ZOOM_TAPS(factor) (24u * (factor) + 1u)
+#define NG_ZOOM_MAX_PAIRS                                                                          \
+    ((NG_FFT_MAX_SIZE - 1u) * NG_ZOOM_MAX_FACTOR + NG_ZOOM_TAPS(NG_ZOOM_MAX_FACTOR))
 
 /** @brief Cached complex FIR and per-output phase advance for one spectrum band. */
 typedef struct {

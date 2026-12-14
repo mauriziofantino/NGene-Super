@@ -60,7 +60,7 @@ The existing revision guard and command IDs identify completion. The modular rou
 
 In Signal Monitoring, drag a band on the spectrum or enter a center offset in kHz and a decimation factor in Zoom FFT. The factor sets the FFT sample rate to the input rate divided by that factor. The shaded outer 10% at each edge is the filter transition. The spectrum and both waterfalls use the resulting frequency scale. Full band and Reset zoom in the spectrum and waterfall toolbars restore the shared input bandwidth, including in fullscreen. Use dBFS/Hz to compare noise across resolutions. Spectrum FFT arithmetic applies in both modes. The PNG button captures the canvas at its current resolution, including in fullscreen.
 
-The analysis worker processes a contiguous copied I/Q burst from the existing diagnostic tap. Its Blackman-windowed complex FIR combines translation and anti-alias filtering, evaluates only retained outputs, and leaves the shared ring untouched. FIR dispatch uses AVX2 on supported x86-64 builds, SSE2 or NEON where available, and a scalar fallback. Zoom reuses the configured FFT arithmetic and the same platform dispatch as the receiver kernels. The scaled integer path windows and converts the filtered samples directly into the Q14 FFT buffer. Float and precise integer use the shared search plan. All three retain Welch averaging and calibrated PSD. The format of the source samples (for example signed 8-bit CI8) is selected in RX settings, independently of FFT arithmetic. CI8 input is supported by all three choices. The burst cap is 262144 input pairs. Reduce decimation, FFT size or Welch segments to fit. [Zoom FFT tutorial](https://www.arc.id.au/ZoomFFT.html)
+The analysis worker processes a contiguous copied I/Q burst from the existing diagnostic tap. Its Blackman-windowed complex FIR combines translation and anti-alias filtering, evaluates only retained outputs, and leaves the shared ring untouched. FIR dispatch uses AVX2 on supported x86-64 builds, SSE2 or NEON where available, and a scalar fallback. Zoom reuses the configured FFT arithmetic and the same platform dispatch as the receiver kernels. The scaled integer path windows and converts the filtered samples directly into the Q14 FFT buffer. Float and precise integer use the shared search plan. All three retain Welch averaging and calibrated PSD. The format of the source samples (for example signed 8-bit CI8) is selected in RX settings, independently of FFT arithmetic. CI8 input is supported by all three choices. Zoom FFT supports 65,536 points through ×32 decimation. The console reduces the Welch segment count when it would exceed the native burst budget. [Zoom FFT tutorial](https://www.arc.id.au/ZoomFFT.html)
 
 The Windows x86-64 MultiSDR verification used AVX2 and a deterministic 65,536 pairs/s CI8 fixture. At ?8 decimation the 512-point FFT produced 16 Hz bin spacing, located the ?3,584 Hz tone within 0.001 Hz, preserved its amplitude within 0.15 dB, and returned less than ?55 dBFS/bin at the expected alias of the out-of-band tone. Browser replay verified independent activation, mouse and numeric Zoom FFT controls, restoring full band, and PNG export in the normal and fullscreen layouts. Hardware validation and native Linux and macOS checks remain pending.
 
@@ -149,27 +149,30 @@ The USB receive path was not exercised with a connected SiGe in this run.
 ## Waterfall snapshot
 
 In Signal Monitoring, enable **Waterfall snapshot** below the live waterfalls
-and above Wavelet analysis. Choose a look-back window from 1 to 200 ms, an FFT
-of 256 to 16384 points, and the overlap. **Capture snapshot** freezes the
+and above Wavelet analysis. Choose a look-back window from 10 to 500 µs,
+an FFT length and the overlap. The console limits FFT choices to powers of two
+that fit the actual sample rate, selected duration and overlap. The service
+also reduces oversized FFT requests to fit two complete frames. **Start** freezes the
 latest complete interval and renders a 2D image and a 3D surface from the
 same result. Both have independent PNG and fullscreen controls. The time
 labels are FFT window centers relative to the newest captured sample. The
 frequency axis is signed baseband in kHz. The results remain frozen while
 the live plots continue.
 
-The enabled feature retains up to 200 ms of post-conditioning I/Q in a
+The enabled feature retains up to 500 µs of post-conditioning I/Q in a
 separate capped circular history. It copies samples without DSP and never
 borrows the receiver ring. The writer uses try-lock and a missed block
 invalidates contiguity. The request makes one bounded copy so analysis can
 continue after releasing the history and controller locks. A low-priority
 worker computes the STFT with complete, periodic-Hann windows, no padding,
 and complex signed frequencies. The step in samples is
-`floor(N × (100 - overlap_percent)/100)`. The newest FFT ends at the newest
+`max(1, floor(N × (100 - overlap_percent)/100))`. The newest FFT ends at the newest
 captured pair. The snapshot uses the complete native baseband and its own
 settings. There is no snapshot DC subtraction, ZoomFFT decimation, Welch
 averaging or temporal smoothing. Output is coherent-gain-normalized
 dBFS/bin with 512 display groups maximum, retaining each group's peak.
-The HTTP response encodes [-160, 0] dBFS/bin in bytes.
+The HTTP request uses integer `duration_us`. The response returns the effective
+FFT size and encodes [-160, 0] dBFS/bin in bytes.
 
 A gap, insufficient history, or fewer than two complete FFT frames is
 reported explicitly. More than 1024 frames is rejected so the user can
@@ -177,7 +180,21 @@ shorten the interval, reduce overlap, or increase the FFT length. The
 capture currently supports input rates up to 20 Msps. 3D rendering uses
 WebGL. Only one snapshot computation can run at a time for the service.
 
-### Evidence
+### Validation with 10–500 µs windows
+
+- Windows x64 Release MultiSDR passed 39 CTest contracts across the suite and a
+  rerun of three build-support tests. Edge replay at 2.4 Msps exercised 65,536
+  points at ×32, Welch adjustment, the 10 µs setting, and the 500 µs server
+  limit. A 500 µs snapshot at 50% overlap used 512 points and 1,200 I/Q pairs.
+- The independent Zoom FFT reference passed on Windows and Linux x86-64.
+  The 65,536-point ×4 synthetic replay differed by at most 0.00084 dB over
+  the compared signal bins. Linux GCC 14 Release passed all 33 CTest contracts
+  in a Debian container. Native macOS and connected RF checks are pending.
+- The Channel browser test checked both confirmation colors. Rendering the
+  saved Assisted status from the 14 December 8.1838 Msps run showed six blue
+  and eight white confirmations. No new RF run was used for this check.
+
+### Earlier validation with millisecond windows
 
 - A C fixture wraps the history ring and separates a continuous 10 ms
   chirp that crosses zero from an incomplete interval after a gap.
@@ -205,8 +222,9 @@ WebGL. Only one snapshot computation can run at a time for the service.
 Tracking and Acquisition show shared settings first. The constellation buttons
 open one group of signal-specific settings at a time in the same profile draft.
 Validation opens the relevant constellation when a hidden field needs attention.
-Channel shows Acquisition while a slot is searching for a satellite. Snapshot
-look-back presets cover 1 to 200 ms, with 10 ms increments from 100 to 200 ms.
+Channel shows Acquisition while a slot is searching for a satellite. Confirmed
+appears blue when the successful search used a Doppler or code-phase restriction
+and white for an unrestricted confirmation.
 
 Ctrl+C sends a shutdown notice to established browser sockets, including tabs
 that have stopped polling. The console suspends telemetry, file and calibration

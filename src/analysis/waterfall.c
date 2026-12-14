@@ -49,8 +49,8 @@ int NgWaterfallHistoryArm(TNgWaterfallHistory *history, uint32_t rateHz, int ena
     NgMutexLock(&history->mutex);
     if (NgAtomicGet(&history->armed) != enabled) {
         if (enabled) {
-            size_t capacity = (size_t)((uint64_t)rateHz * NG_WATERFALL_MAX_MS / 1000);
-            if (capacity == 0 || capacity > 4000000u) {
+            const size_t capacity = (size_t)((uint64_t)rateHz * NG_WATERFALL_MAX_US / 1000000u);
+            if (capacity == 0 || rateHz > NG_FRONTEND_MAX_SAMPLE_RATE_HZ) {
                 result = NgFail(error, "Waterfall snapshots support sample rates up to 20 Msps");
             } else {
                 history->data = malloc(capacity * 4);
@@ -111,12 +111,14 @@ void NgWaterfallHistoryOffer(TNgWaterfallHistory *history, const TNgIqView *view
     NgMutexUnlock(&history->mutex);
 }
 
-int NgWaterfallHistoryFreeze(TNgWaterfallHistory *history, unsigned durationMs, unsigned fftSize,
+/** @brief Copy the requested native samples and resolve the actual FFT dimensions. */
+int NgWaterfallHistoryFreeze(TNgWaterfallHistory *history, unsigned durationUs, unsigned fftSize,
                              unsigned overlap, TNgWaterfallCapture *capture, TNgError *error)
 {
-    if (durationMs == 0 || durationMs > NG_WATERFALL_MAX_MS || fftSize < 256 || fftSize > NG_FFT_MAX_SIZE ||
-        (fftSize & (fftSize - 1)) || overlap > 90) {
-        return NgFail(error, "Use 1..200 ms, a power-of-two FFT of 256..65536, and 0..90% overlap");
+    if (durationUs < NG_WATERFALL_MIN_US || durationUs > NG_WATERFALL_MAX_US ||
+        fftSize < NG_FFT_MIN_SIZE || fftSize > NG_FFT_MAX_SIZE || (fftSize & (fftSize - 1)) ||
+        overlap > 90) {
+        return NgFail(error, "Use 10..500 us, a power-of-two FFT of 8..65536, and 0..90%% overlap");
     }
     if (history == NULL) {
         return NgFail(error, "Enable waterfall snapshots and wait for input samples");
@@ -128,11 +130,19 @@ int NgWaterfallHistoryFreeze(TNgWaterfallHistory *history, unsigned durationMs, 
     if (!armed) {
         return NgFail(error, "Enable waterfall snapshots and wait for input samples");
     }
-    size_t pairs = (size_t)((uint64_t)rateHz * durationMs / 1000);
-    unsigned hop = fftSize * (100u - overlap) / 100u;
-    if (pairs < fftSize + hop) {
-        return NgFail(error,
-                      "Window too short for two FFT frames: increase duration or reduce FFT");
+    const size_t pairs = (size_t)((uint64_t)rateHz * durationUs / 1000000u);
+    unsigned hop = 0;
+    for (; fftSize >= NG_FFT_MIN_SIZE; fftSize /= 2u) {
+        hop = fftSize * (100u - overlap) / 100u;
+        if (hop == 0) {
+            hop = 1;
+        }
+        if (pairs >= fftSize + hop) {
+            break;
+        }
+    }
+    if (fftSize < NG_FFT_MIN_SIZE) {
+        return NgFail(error, "Window too short for two FFT frames: increase duration or overlap");
     }
     if (1 + (pairs - fftSize) / hop > NG_WATERFALL_MAX_FRAMES) {
         return NgFail(

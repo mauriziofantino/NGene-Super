@@ -318,7 +318,7 @@ int NgControlWaterfallArm(TNgControl *control, uint64_t runId, int enabled, TNgE
  * Monitoring stop waits for the computation to retire.
  * @param control Live controller.
  * @param runId Expected shared RX run identifier.
- * @param durationMs Length of the input window in milliseconds.
+ * @param durationUs Length of the input window in microseconds.
  * @param fftSize Number of complex samples per FFT.
  * @param overlap FFT frame overlap, in percent.
  * @param capture Caller-owned output with the frozen samples.
@@ -327,7 +327,7 @@ int NgControlWaterfallArm(TNgControl *control, uint64_t runId, int enabled, TNgE
  * @return NG_OK on success, NG_FULL when the run or window is unavailable, NG_ERROR on FFT failure.
  * The caller frees both output buffers, including any buffer allocated before a failure.
  */
-int NgControlWaterfallCapture(TNgControl *control, uint64_t runId, unsigned durationMs,
+int NgControlWaterfallCapture(TNgControl *control, uint64_t runId, unsigned durationUs,
                               unsigned fftSize, unsigned overlap, TNgWaterfallCapture *capture,
                               TNgWaterfallImage *image, TNgError *error);
 

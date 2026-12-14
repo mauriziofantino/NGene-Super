@@ -34,6 +34,8 @@ typedef struct {
         unsigned char native[NG_ANALYSIS_PAIRS * 4];
     } data; /**< Owned copied IQ payload, immutable while leased to the worker. */
 
+    /** Native payload selected for this observation before publishing it. */
+    unsigned char *samples;
     /** Native representation of this copied observation. */
     TNgSampleFormat format;
     /** Diagnostic producer selector: zero PSD, one histogram, two wavelet input. */
@@ -59,6 +61,13 @@ typedef struct {
     /** Monotonic timestamp at which this observation was copied. */
     double captured;
 } TNgBurst;
+
+/** @brief Extra native storage for Zoom FFT bursts larger than a standard diagnostic burst. */
+typedef struct {
+    unsigned char native[2][NG_ZOOM_MAX_PAIRS * 4]; /**< One payload per PSD slot. */
+    int32_t centered[2 * NG_ZOOM_MAX_PAIRS];        /**< Worker-private widened samples. */
+    TNgComplex retained[NG_ZOOM_MAX_PAIRS / 2];     /**< Worker-private decimated samples. */
+} TNgLargeSpectrumWorkspace;
 
 /** @brief Bounded diagnostic tap, worker and immutable published snapshot. */
 struct TNgAnalysis {
@@ -97,6 +106,8 @@ struct TNgAnalysis {
     int filling[3];
     /** Six owned input slots shared under mutex, two per diagnostic kind. */
     TNgBurst buffers[6];
+    /** Lazily allocated under the configuration lock and kept until the worker has joined. */
+    TNgLargeSpectrumWorkspace *largeSpectrum;
     /** Revision of the current temporal PSD history. */
     uint64_t temporalRevision;
     /** Input epoch of the current temporal PSD history. */
@@ -266,6 +277,18 @@ static size_t SpectrumInputPairs(const TNgAnalysisConfig *config)
                : (span - 1) * config->zoomFactor + NG_ZOOM_TAPS(config->zoomFactor);
 }
 
+/** @brief Reserve the extended workspace before accepting a large Zoom FFT configuration. */
+static int ReserveSpectrum(TNgAnalysis *analysis, const TNgAnalysisConfig *config, TNgError *error)
+{
+    if (SpectrumInputPairs(config) > NG_ANALYSIS_PAIRS && analysis->largeSpectrum == NULL) {
+        analysis->largeSpectrum = malloc(sizeof(*analysis->largeSpectrum));
+        if (analysis->largeSpectrum == NULL) {
+            return NgFail(error, "Cannot allocate large Zoom FFT workspace");
+        }
+    }
+    return NG_OK;
+}
+
 /**
  * @brief Validate diagnostic dimensions, rates and enum selections.
  *
@@ -337,10 +360,12 @@ int NgAnalysisValidate(const TNgAnalysisConfig *config, TNgError *error)
         return NgFail(error, "Scalogram capture too short: increase FFT size or minimum frequency, "
                              "or reduce Morlet shape or time points");
     }
-    if (SpectrumInputPairs(config) > NG_ANALYSIS_PAIRS) {
+    const size_t spectrumLimit = config->zoomFactor > 1 ? NG_ZOOM_MAX_PAIRS : NG_ANALYSIS_PAIRS;
+    if (SpectrumInputPairs(config) > spectrumLimit) {
         return NgFail(
             error,
-            "Spectrum burst exceeds 262144 input pairs: reduce FFT size, Welch segments or zoom decimation");
+            "Spectrum burst exceeds %zu input pairs: reduce FFT size, Welch segments or zoom decimation",
+            spectrumLimit);
     }
     return NG_OK;
 }
@@ -655,7 +680,10 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
     if (BurstCurrent(a, b) == 0) {
         return 0;
     }
-    native.samples = (const TNgIq8 *)(const void *)b->data.native;
+    native.samples = (const TNgIq8 *)(const void *)b->samples;
+    const int large = b->required > NG_ANALYSIS_PAIRS;
+    int32_t *centered = large ? a->largeSpectrum->centered : a->centered;
+    TNgComplex *zoomOutput = large ? a->largeSpectrum->retained : a->zoomOutput;
     native.format = b->format;
     native.meta.count = b->count;
     if (b->kind == 2) {
@@ -666,7 +694,7 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
         return CalculateWavelet(a, b, &native, s, adcLimit);
     }
     if (!a->dcKnown[source] || a->dcFormat[source] != b->format) {
-        if (NgIqCenterBlock(&native, a->centered, removedDc, &error) != NG_OK ||
+        if (NgIqCenterBlock(&native, centered, removedDc, &error) != NG_OK ||
             BurstCurrent(a, b) == 0) {
             return 0;
         }
@@ -678,7 +706,7 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
     } else {
         removedDc[0] = a->dcOffset[source][0];
         removedDc[1] = a->dcOffset[source][1];
-        if (NgIqSubtractDc(&native, a->centered, removedDc, &error) != NG_OK ||
+        if (NgIqSubtractDc(&native, centered, removedDc, &error) != NG_OK ||
             BurstCurrent(a, b) == 0) {
             return 0;
         }
@@ -840,10 +868,10 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
                 if (sampleIndex % 128 == 0 && !BurstCurrent(a, b)) {
                     return 0;
                 }
-                a->zoomOutput[sampleIndex] = NgZoomSample(
-                    &a->zoom, a->centered + 2 * sampleIndex * zoomFactor, phaseI, phaseQ);
+                zoomOutput[sampleIndex] =
+                    NgZoomSample(&a->zoom, centered + 2 * sampleIndex * zoomFactor, phaseI, phaseQ);
                 if (scaled) {
-                    const TNgComplex sample = a->zoomOutput[sampleIndex];
+                    const TNgComplex sample = zoomOutput[sampleIndex];
                     const float inPhase = fabsf(sample.i), quadrature = fabsf(sample.q);
                     if (inPhase > peakComponent) {
                         peakComponent = inPhase;
@@ -872,7 +900,7 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
                 return 0;
             }
             if (scaled && zoomed) {
-                NgZoomWindowQ14(a->input, a->zoomOutput + offset, a->window, n,
+                NgZoomWindowQ14(a->input, zoomOutput + offset, a->window, n,
                                 zoomQ14Gain / 32768.0f);
             } else if (scaled) {
                 for (size_t sampleIndex = 0; sampleIndex < n; ++sampleIndex) {
@@ -897,7 +925,7 @@ static int Calculate(TNgAnalysis *a, const TNgBurst *b, TNgAnalysisSnapshot *s)
                 double scale = (double)fftScale * (b->format == NG_FORMAT_CI16 ? 0.5 : 1.0) *
                                (fftAttenuated ? 0.5 : 1.0) / 32768.0;
                 if (zoomed) {
-                    NgZoomWindow(a->alternateInput, a->zoomOutput + offset, a->window, n,
+                    NgZoomWindow(a->alternateInput, zoomOutput + offset, a->window, n,
                                  1.0f / 32768.0f);
                 } else {
                     for (k = 0; k < n; ++k) {
@@ -1173,6 +1201,13 @@ int NgAnalysisCreate(uint32_t sampleRate, const TNgAnalysisConfig *config, TNgAn
         free(a);
         return NG_ERROR;
     }
+    if (ReserveSpectrum(a, config, error) != NG_OK) {
+        NgWaterfallHistoryDestroy(a->waterfallHistory);
+        NgConditionDestroy(&a->ready);
+        NgMutexDestroy(&a->mutex);
+        free(a);
+        return NG_ERROR;
+    }
     a->interestUntil[0] = a->interestUntil[1] = 1e100; /* Library consumers default active. */
     a->sampleRate = sampleRate;
     a->config = *config;
@@ -1184,6 +1219,7 @@ int NgAnalysisCreate(uint32_t sampleRate, const TNgAnalysisConfig *config, TNgAn
         NgWaterfallHistoryDestroy(a->waterfallHistory);
         NgFftDestroy(a->plan);
         NgSearchFftDestroy(a->searchPlan);
+        free(a->largeSpectrum);
         NgConditionDestroy(&a->ready);
         NgMutexDestroy(&a->mutex);
         free(a);
@@ -1216,6 +1252,7 @@ void NgAnalysisDestroy(TNgAnalysis *analysis)
         NgSearchFftDestroy(analysis->waveletPlan);
         free(analysis->waveletKernels);
         free(analysis->waveletScratch);
+        free(analysis->largeSpectrum);
         NgConditionDestroy(&analysis->ready);
         NgMutexDestroy(&analysis->mutex);
         free(analysis);
@@ -1242,6 +1279,10 @@ int NgAnalysisConfigure(TNgAnalysis *analysis, const TNgAnalysisConfig *config, 
         return NG_ERROR;
     }
     NgMutexLock(&analysis->mutex);
+    if (ReserveSpectrum(analysis, config, error) != NG_OK) {
+        NgMutexUnlock(&analysis->mutex);
+        return NG_ERROR;
+    }
     analysis->config = *config;
     ++analysis->revision;
     CancelLane(analysis, 0);
@@ -1427,6 +1468,9 @@ int NgAnalysisSubmitAt(TNgAnalysis *analysis, const TNgIqView *view, int preCond
             b->format = view->format;
             b->count = 0;
             b->required = Required(&analysis->config, kind);
+            b->samples = b->required > NG_ANALYSIS_PAIRS
+                             ? analysis->largeSpectrum->native[analysis->filling[kind]]
+                             : b->data.native;
             b->config = analysis->config;
             b->revision = analysis->revision;
             b->first = view->meta.firstSample;
@@ -1440,7 +1484,7 @@ int NgAnalysisSubmitAt(TNgAnalysis *analysis, const TNgIqView *view, int preCond
         if (copy > view->meta.count) {
             copy = view->meta.count;
         }
-        memcpy(b->data.native + b->count * NgSampleBytes(view->format), view->samples,
+        memcpy(b->samples + b->count * NgSampleBytes(view->format), view->samples,
                copy * NgSampleBytes(view->format));
         b->count += copy;
         if (b->count == b->required) {
@@ -1522,9 +1566,9 @@ void NgAnalysisWaterfallOffer(TNgAnalysis *analysis, const TNgIqView *view)
     }
 }
 
-int NgAnalysisWaterfallFreeze(TNgAnalysis *analysis, unsigned durationMs, unsigned fftSize,
+int NgAnalysisWaterfallFreeze(TNgAnalysis *analysis, unsigned durationUs, unsigned fftSize,
                               unsigned overlap, TNgWaterfallCapture *capture, TNgError *error)
 {
-    return NgWaterfallHistoryFreeze(analysis->waterfallHistory, durationMs, fftSize, overlap,
+    return NgWaterfallHistoryFreeze(analysis->waterfallHistory, durationUs, fftSize, overlap,
                                     capture, error);
 }

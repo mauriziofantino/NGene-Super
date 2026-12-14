@@ -28,7 +28,7 @@ static TNgAnalysisSnapshot snapshot;
 static void WaitResult(TNgAnalysis *a, uint64_t revision)
 {
     unsigned i;
-    for (i = 0; i < 500; ++i) {
+    for (i = 0; i < 2500; ++i) {
         NgAnalysisRead(a, &snapshot);
         if (snapshot.sequence != 0 && snapshot.revision == revision &&
             (snapshot.config.spectrumEnabled == 0 || snapshot.psdSequence != 0) &&
@@ -374,6 +374,39 @@ static void ZoomCapture(void)
     }
 }
 
+/** @brief Reconfigure a live worker for 65536 points at the maximum decimation. */
+static void LargeZoomCapture(void)
+{
+    enum { RATE = 2097152, FFT_SIZE = 65536, FACTOR = 32, PAIRS = (FFT_SIZE + 23) * FACTOR + 1 };
+
+    TNgAnalysisConfig config;
+    TNgError error = {{0}};
+    TNgAnalysis *analysis;
+    void *samples = malloc((size_t)PAIRS * NgSampleBytes(NG_FORMAT_CI16));
+    CHECK(samples != NULL);
+    for (size_t sampleIndex = 0; sampleIndex < PAIRS; ++sampleIndex) {
+        const double phase = 6.283185307179586 * (double)(sampleIndex % 256u) / 256.0;
+        NgIqStore(samples, NG_FORMAT_CI16, sampleIndex, 0, -28672 + (int)lround(4096 * cos(phase)));
+        NgIqStore(samples, NG_FORMAT_CI16, sampleIndex, 1, 1024 + (int)lround(4096 * sin(phase)));
+    }
+    TNgIqView input = {samples, {0}, NG_FORMAT_CI16};
+    input.meta.count = PAIRS;
+    NgAnalysisDefaults(&config);
+    config.histogramEnabled = 0;
+    CHECK(NgAnalysisCreate(RATE, &config, &analysis, &error) == NG_OK);
+    config.fftSize = FFT_SIZE;
+    config.averages = 1;
+    config.zoomFactor = FACTOR;
+    config.zoomOffsetHz = 4096;
+    CHECK(NgAnalysisConfigure(analysis, &config, &error) == NG_OK);
+    Submit(analysis, &input, 0);
+    WaitResult(analysis, 2);
+    CHECK(snapshot.fftSize == FFT_SIZE && snapshot.observedPairs == PAIRS && snapshot.binHz == 1);
+    CHECK(fabs(snapshot.peakHz - 8192) < 0.01 && fabs(snapshot.peakDbfs + 18.06) < 0.2);
+    NgAnalysisDestroy(analysis);
+    free(samples);
+}
+
 /** @brief Average linear power across a fixed interval on the input frequency axis. */
 static double BandPower(const TNgAnalysisSnapshot *frame, double lowHz, double highHz)
 {
@@ -509,40 +542,41 @@ static void ZoomBroadbandCapture(void)
  *
  * @return Zero if every contract assertion passes.
  */
-/** Verify ring wrap, gaps and the time/frequency direction of a known 10 ms chirp. */
+/** @brief Verify ring wrap, gaps and frequency direction for a 250 microsecond chirp. */
 static void WaterfallSnapshot(void)
 {
-    enum { RATE = 256000, PAIRS = 2560 };
+    enum { RATE = 20000000, PAIRS = 5000, PREFIX = 9728 };
 
     TNgWaterfallHistory *history = NULL;
     TNgWaterfallCapture capture = {0};
     TNgWaterfallImage image = {0};
     TNgError error = {{0}};
     TNgIqView view = {0};
-    void *samples = calloc(50000, sizeof(TNgIq8));
+    void *samples = calloc(PREFIX, sizeof(TNgIq8));
     CHECK(samples != NULL && NgWaterfallHistoryCreate(&history, &error) == NG_OK);
     CHECK(NgWaterfallHistoryArm(history, RATE, 1, &error) == NG_OK);
-    CHECK(NgWaterfallHistoryFreeze(history, 10, 256, 50, &capture, &error) == NG_ERROR);
+    CHECK(NgWaterfallHistoryFreeze(history, 250, 256, 50, &capture, &error) == NG_ERROR);
     view.samples = samples;
     view.format = NG_FORMAT_CI8;
-    view.meta.count = 50000;
+    view.meta.count = PREFIX;
     view.meta.epoch = 7;
     NgWaterfallHistoryOffer(history, &view);
     for (size_t sampleIndex = 0; sampleIndex < PAIRS; ++sampleIndex) {
         const double seconds = (double)sampleIndex / RATE;
-        const double phase = 6.283185307179586 * seconds * (-64000.0 + 6400000.0 * seconds);
+        const double phase = 6.283185307179586 * seconds * (-5000000.0 + 20000000000.0 * seconds);
         NgIqStore(samples, NG_FORMAT_CI8, sampleIndex, 0, (int)lround(50 * cos(phase)));
         NgIqStore(samples, NG_FORMAT_CI8, sampleIndex, 1, (int)lround(50 * sin(phase)));
     }
     view.meta.count = PAIRS;
-    view.meta.firstSample = 50000;
+    view.meta.firstSample = PREFIX;
     NgWaterfallHistoryOffer(history, &view);
-    CHECK(NgWaterfallHistoryFreeze(history, 10, 256, 50, &capture, &error) == NG_OK);
-    CHECK(capture.pairs == PAIRS && capture.firstSample == 50000 && capture.epoch == 7 &&
+    CHECK(NgWaterfallHistoryFreeze(history, 250, 256, 50, &capture, &error) == NG_OK);
+    CHECK(capture.pairs == PAIRS && capture.firstSample == PREFIX && capture.epoch == 7 &&
           capture.hop == 128);
     CHECK(memcmp(samples, capture.samples, PAIRS * sizeof(TNgIq8)) == 0);
     CHECK(NgWaterfallCompute(&capture, &image, &error) == NG_OK);
-    CHECK(image.frames == 19 && image.bins == 256);
+    CHECK(image.frames == 38 && image.bins == 256);
+    const size_t firstFrame = PAIRS - capture.fftSize - (image.frames - 1) * capture.hop;
     for (unsigned frame = 0; frame < image.frames; ++frame) {
         unsigned peak = 0;
         const unsigned char *levels = image.levels + frame * image.bins;
@@ -551,7 +585,7 @@ static void WaterfallSnapshot(void)
                 peak = bin;
             }
         }
-        double expected = 64 + 128.0 * (frame * capture.hop + 128) / PAIRS;
+        double expected = 64 + 128.0 * (double)(firstFrame + frame * capture.hop + 128) / PAIRS;
         CHECK(fabs((double)peak - expected) < 3);
     }
     free(image.levels);
@@ -560,16 +594,17 @@ static void WaterfallSnapshot(void)
     view.meta.flags |= NG_BLOCK_GAP;
     view.meta.count = 512;
     NgWaterfallHistoryOffer(history, &view);
-    CHECK(NgWaterfallHistoryFreeze(history, 10, 256, 50, &capture, &error) == NG_ERROR);
+    CHECK(NgWaterfallHistoryFreeze(history, 250, 256, 50, &capture, &error) == NG_ERROR);
     CHECK(NgWaterfallHistoryArm(history, RATE, 0, &error) == NG_OK);
     NgWaterfallHistoryDestroy(history);
     free(samples);
 }
 
-/** @brief Run the same stationary complex tone through both large snapshot FFTs. */
+/** @brief Clamp to the largest complete FFTs across durations and overlaps. */
 static void LargeWaterfallSnapshot(void)
 {
-    enum { RATE = 1000000, PAIRS = 100000 };
+    enum { RATE = 20000000, PAIRS = 10000 };
+
     static TNgIq8 samples[PAIRS];
     static const TNgIq8 tone[] = {{64, 0}, {0, 64}, {-64, 0}, {0, -64}};
     TNgWaterfallHistory *history = NULL;
@@ -582,12 +617,18 @@ static void LargeWaterfallSnapshot(void)
     CHECK(NgWaterfallHistoryCreate(&history, &error) == NG_OK);
     CHECK(NgWaterfallHistoryArm(history, RATE, 1, &error) == NG_OK);
     NgWaterfallHistoryOffer(history, &view);
-    for (unsigned points = 32768; points <= 65536; points *= 2) {
+    const unsigned cases[][4] = {
+        {500, 90, 8192, 819}, {500, 0, 4096, 4096}, {10, 90, 128, 12}, {10, 50, 128, 64}};
+    for (size_t caseIndex = 0; caseIndex < sizeof(cases) / sizeof(cases[0]); ++caseIndex) {
+        const unsigned *expected = cases[caseIndex];
         TNgWaterfallCapture capture = {0};
         TNgWaterfallImage image = {0};
-        CHECK(NgWaterfallHistoryFreeze(history, 100, points, 50, &capture, &error) == NG_OK);
+        CHECK(NgWaterfallHistoryFreeze(history, expected[0], 65536, expected[1], &capture,
+                                       &error) == NG_OK);
+        CHECK(capture.pairs == expected[0] * (RATE / 1000000u));
+        CHECK(capture.fftSize == expected[2] && capture.hop == expected[3]);
         CHECK(NgWaterfallCompute(&capture, &image, &error) == NG_OK);
-        CHECK(image.frames == 1 + (PAIRS - points) / (points / 2));
+        CHECK(image.frames == 1 + (capture.pairs - capture.fftSize) / capture.hop);
         unsigned peak = 0;
         for (unsigned bin = 1; bin < image.bins; ++bin) {
             if (image.levels[bin] > image.levels[peak]) {
@@ -604,6 +645,7 @@ static void LargeWaterfallSnapshot(void)
 int main(void)
 {
     ZoomCapture();
+    LargeZoomCapture();
     FullBandScaledNoise(16384);
     FullBandScaledNoise(32768);
     FullBandScaledNoise(65536);

@@ -288,6 +288,25 @@ histogram_update_hz=12
           (await page.locator('#fftBackend').textContent()).startsWith(mode);
       }, 'live zoom with ' + mode);
     }
+    const beforeLargeZoom = (await get('analysis/config')).analysis;
+    await page.locator('#analysis_fft_size').selectOption('65536');
+    await page.locator('#analysis_averages').fill('4');
+    await page.locator('#applyAnalysis').click();
+    await until(async () => (await get('analysis/config')).analysis.fft_size === 65536, '65536 FFT points');
+    await page.locator('#zoomFactor').selectOption('32');
+    await page.locator('#zoomFftForm button[type=submit]').click();
+    await wait(s => s.analysis.fft_size === 65536 && s.analysis.bin_hz === 2400000 / 32 / 65536 &&
+      s.analysis.dbfs.length === 1024, '65536-point zoom at ×32');
+    assert.equal((await get('analysis/config')).analysis.averages, 1);
+    assert.equal(await page.locator('#analysis_averages').inputValue(), '1');
+    await page.locator('#zoomFactor').selectOption('4');
+    await page.locator('#zoomFftForm button[type=submit]').click();
+    await until(async () => (await get('analysis/config')).analysis.zoom_factor === 4, 'restore original zoom');
+    await page.locator('#analysis_fft_size').selectOption(String(beforeLargeZoom.fft_size));
+    await page.locator('#analysis_averages').fill(String(beforeLargeZoom.averages));
+    await page.locator('#applyAnalysis').click();
+    await until(async () => /Usable span/.test(await page.locator('#zoomFftStatus').textContent()) &&
+      (await status()).analysis.fft_size === beforeLargeZoom.fft_size, 'restore original FFT size');
     await page.locator('#monitorSettings > summary').click();
     await page.locator('#spectrum').scrollIntoViewIfNeeded();
     const spectrumBox = await page.locator('#spectrum').boundingBox();
@@ -326,12 +345,23 @@ histogram_update_hz=12
       'snapshot history armed during streaming');
     assert(await page.locator('#waterfallSnapshotPlots').isHidden(), 'arming performs no STFT');
     await delay(250);
-    await page.locator('#snapshotDuration').selectOption('10');
+    const oversized = await post('analysis/waterfall-snapshot', {run_id:monitoring.run_id,
+      duration_us:500, fft_size:65536, overlap_percent:50});
+    assert.equal(oversized.fft_size, 512, 'server also clamps the FFT at 2.4 Msps');
+    assert.equal(oversized.pairs, 1200);
+    await assert.rejects(post('analysis/waterfall-snapshot', {run_id:monitoring.run_id,
+      duration_us:501, fft_size:512, overlap_percent:50}), /duration_us/);
+    assert.equal(await page.locator('#snapshotDuration').inputValue(), '500');
+    assert.equal(await page.locator('#snapshotFft').inputValue(), '512');
+    await page.locator('#snapshotDuration').fill('10');
+    await page.locator('#snapshotDuration').press('Tab');
+    assert.equal(await page.locator('#snapshotFft').inputValue(), '16');
+    await page.locator('#snapshotDuration').fill('500');
     await page.locator('#snapshotFft').selectOption('512');
     await page.locator('#snapshotOverlap').selectOption('75');
     const snapshotRequests = [];
     page.on('request', request => {
-      if (request.url().endsWith('/analysis/waterfall-snapshot') && request.postDataJSON()?.duration_ms) {
+      if (request.url().endsWith('/analysis/waterfall-snapshot') && request.postDataJSON()?.duration_us) {
         snapshotRequests.push(Date.now());
       }
     });
@@ -342,7 +372,7 @@ histogram_update_hz=12
     const frame = await captured.json();
     assert.equal(frame.fft_size, 512);
     assert.equal(frame.hop, 128);
-    assert.equal(frame.pairs, 24000);
+    assert.equal(frame.pairs, 1200);
     assert.equal(frame.levels_hex.length, 2 * frame.bins * frame.frames);
     await until(async () => /Hann.*step/.test(await page.locator('#waterfallSnapshotStatus').textContent()),
       'both waterfall snapshots rendered');
@@ -504,7 +534,7 @@ histogram_update_hz=12
       body:JSON.stringify({run_id:both.run_id, ...body})
     });
     assert.equal((await snapshotPost({enabled:true})).status, 409);
-    const snapshotWindow = {duration_ms:10, fft_size:512, overlap_percent:75};
+    const snapshotWindow = {duration_us:500, fft_size:512, overlap_percent:75};
     assert.equal((await snapshotPost(snapshotWindow)).status, 409);
     assert(receiverOnly.receiver_active);
     await delay(500);

@@ -121,9 +121,9 @@ e i PRN previsti, limitati e confermati dall'inizio della sessione. I log
 `A-GNSS` riportano le variazioni. Per il singolo fix consultare
 `pvt.sky[].assisted_orbit` e `provisional_codes`.
 
-Nella lista canali il blu indica righe Doppler saltate o una finestra di fase
-applicata al massimo coarse. Il rosso indica la griglia completa anche dopo
-una ricerca ristretta fallita. La sola precedenza per visibilità in Warm e
+Nella lista canali **Confirmed** è blu se la ricerca riuscita ha saltato righe
+Doppler o applicato una finestra di fase al massimo coarse. È bianco per una
+conferma senza restrizioni, incluso il ripiego dopo una ricerca assistita fallita. La sola precedenza per visibilità in Warm e
 l'uso di effemeridi nel PVT non cambiano il colore. Il tracking parte dal
 Doppler e dalla fase confermati dalla ricerca e continua con i correlatori RF.
 Il tempo di trasmissione convenzionale proviene dal segnale.

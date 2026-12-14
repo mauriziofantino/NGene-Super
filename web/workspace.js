@@ -611,12 +611,11 @@ function updateTracking(channels, run, status) {
   const running=status?.state==='running';
   counts.textContent=running?`${channels.length} channels | ${channels.filter(t=>t.state===2).length} tracking | ${channels.filter(t=>t.state===3).length} holdover | ${channels.filter(t=>t.state===1).length} acquiring | ${channels.filter(t=>t.state===0).length} waiting`:`${channels.length} configured channels | Receiver ${status?.state||'disconnected'}`;
   table.append(counts);
-  if (running) {
+  const geo = channels.find(t => t.constellation === 4);
+  if (running && geo) {
     const legend = document.createElement('p');
     legend.className = 'acquisition-legend';
-    legend.innerHTML = '<span class="search-aided">Blue \u00b7 Assisted</span> &nbsp; <span class="search-full">Red \u00b7 Full grid</span> &nbsp; Visibility determines order. Color indicates the acquisition window.';
-    const geo = channels.find(t => t.constellation === 4);
-    if (geo) legend.append(' \u00b7 EGNOS ' + (geo.active ? 'PRN ' + geo.prn + ' \u00b7 ' + geo.valid_subframes + ' frames' :
+    legend.append('EGNOS ' + (geo.active ? 'PRN ' + geo.prn + ' \u00b7 ' + geo.valid_subframes + ' frames' :
       geo.geo_deferred ? 'deferred under load' : geo.geo_search_prn ? 'acquisition PRN ' + geo.geo_search_prn :
       'waiting for capture') + ' \u00b7 ' + (geo.geo_searches ?? 0) + ' attempts');
     table.append(legend);
@@ -647,14 +646,13 @@ function updateTracking(channels, run, status) {
     row.cells[8].style.color=CONSTELLATIONS[t.reservation]?.colour || '';
     row.cells[3].classList.toggle('acquisition-active', running && stages.acquisition === 'Acquisition');
     const seed = t.acquisition_seed;
-    const aided = seed ? seed.assisted : t.search_assisted;
-    if (running && typeof aided === 'boolean' && (seed || t.state === 1)) {
+    if (running && stages.acquisition === 'Confirmed') {
       const cell = row.cells[3];
-      cell.classList.remove('acquisition-active');
-      cell.classList.add(aided ? 'search-aided' : 'search-full');
-      cell.textContent = (seed ? 'Confirmed' : 'Acquisition') + (aided ? ' \u00b7 Assisted' : ' \u00b7 Full grid');
-      cell.title = seed ? 'Doppler rows skipped ' + seed.doppler_rows_saved +
-        ' \u00b7 Code phase ' + (seed.code_limited ? 'restricted' : 'full') : cell.textContent;
+      cell.classList.add(seed?.assisted ? 'confirmed-assisted' : 'confirmed');
+      if (seed?.assisted) {
+        cell.title = 'Doppler rows skipped ' + seed.doppler_rows_saved +
+          ' \u00b7 Code phase ' + (seed.code_limited ? 'restricted' : 'unrestricted');
+      }
     }
     row.cells[4].classList.toggle('tracking-active', running && stages.tracking === 'Tracking');
     row.onclick=event=>{if(!event.target.closest('a'))open(t.channel_id);};

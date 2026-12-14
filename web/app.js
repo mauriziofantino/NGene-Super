@@ -825,7 +825,7 @@ async function refreshAssistanceStatus() {
           new Date(aid.utc_measured_unix_s * 1000).toLocaleString() : ' \u00b7 host clock'));
         if (aid.mode === 'assisted') {
           if (aid.doppler_bound_hz === 0)
-            line('Doppler acquisition uses the full grid. Startup Doppler uncertainty is 0 Hz.');
+            line('Startup Doppler uncertainty is 0 Hz.');
           else if (!aid.bounded_position)
             line('Doppler acquisition needs a recent qualified fix or manual position and a positive position radius.');
           else if (!['GPS','Galileo','BeiDou'].some(name => aid[name]?.valid_orbits > 0))
@@ -1415,12 +1415,16 @@ $('analysisForm').addEventListener('submit',async event=>{
     if (savedValues[analysisProfileKey(name)]) body[name]=savedValues[analysisProfileKey(name)];
   }
   for(const [name] of analysisFields){const value=$(`analysis_${name}`).value;body[name]=name.endsWith('_enabled')?value==='true':['fft_mode','window','temporal','units','spectrum_source','histogram_source'].includes(name)?value:Number(value);}
+  const requestedAverages = body.averages;
+  if (body.zoom_factor > 1) body.averages = fitSpectrumAverages(body, body.zoom_factor);
   httpBusy=true;controls();
   try {
-    const result=await api('analysis/config',body);revision=result.revision;analysisConfigRevision=revision;
+    const result=await api('analysis/config',body);revision=result.revision;
+    $('analysis_averages').value = result.analysis.averages;analysisConfigRevision=revision;
     for(const [name,value] of Object.entries(result.analysis)){savedValues[analysisProfileKey(name)]=String(value);values[analysisProfileKey(name)]=String(value);}
     analysisDirty=false;syncZoomControls();dirtyState(true);resetAnalysis(result.analysis);
-    setAnalysisNotice('Applied to this session. Use Apply & save in Receiver configuration while stopped to persist the full profile.');
+    const adjusted = body.averages < requestedAverages ? 'Welch segments adjusted to ' + body.averages + ' for this zoom. ' : '';
+    setAnalysisNotice(adjusted + 'Applied to this session. Use Apply & save in Receiver configuration while stopped to persist the full profile.');
     log('Analysis parameters applied without restarting the receiver.');requestStatus();
   } catch(error){setAnalysisNotice(error.message,true);log(error.message,true);}
   finally{httpBusy=false;controls();}
@@ -1617,6 +1621,13 @@ function syncZoomControls() {
   $('zoomFactor').value = savedValues['analysis.zoom_factor'] || '1';
   $('zoomPowerUnits').value = savedValues['analysis.units'] || 'dbfs_bin';
 }
+// Mirror the native burst budget, including the FIR's extra 24 * factor + 1 taps.
+function fitSpectrumAverages(config, factor) {
+  const limit = factor > 1 ? (65536 + 23) * 32 + 1 : 262144;
+  const retained = factor > 1 ? Math.floor((limit - 1) / factor) - 23 : limit;
+  const hop = Math.floor(config.fft_size * (100 - config.overlap_percent) / 100);
+  return Math.min(config.averages, 1 + Math.floor((retained - config.fft_size) / hop));
+}
 async function applyZoom(center, factor, units) {
   if (httpBusy) return;
   if (!Number.isFinite(center) || (factor > 1 && Math.abs(center) + inputRate() * 0.4 / factor > inputRate() / 2)) {
@@ -1628,9 +1639,12 @@ async function applyZoom(center, factor, units) {
     const current = await api('analysis/config');
     const result = await api('analysis/config', {revision:current.revision, ...current.analysis,
       zoom_factor:factor, zoom_offset_hz:factor > 1 ? center : 0,
+      averages:fitSpectrumAverages(current.analysis, factor),
       units:units || current.analysis.units});
     revision = analysisConfigRevision = result.revision;
-    for (const key of ['zoom_factor','zoom_offset_hz','units']) {
+    const averages = $('analysis_averages');
+    if (Number(averages.value) === current.analysis.averages) averages.value = result.analysis.averages;
+    for (const key of ['zoom_factor','zoom_offset_hz','units','averages']) {
       savedValues[analysisProfileKey(key)] = values[analysisProfileKey(key)] = String(result.analysis[key]);
     }
     if (units && units !== current.analysis.units && analysisSnapshot?.enbw_hz > 0) {
@@ -1701,11 +1715,8 @@ spectrumCanvas.addEventListener('pointerup', event => {
   const fraction = Math.abs(last - first);
   if (fraction < 0.01) return;
   const {center, span} = spectrumBand(), fs = inputRate();
-  const config = analysisSnapshot.config;
-  const welchSpan = config.fft_size + (config.averages - 1) * Math.floor(config.fft_size * (100 - config.overlap_percent) / 100);
-  const factor = [32,16,8,4,2].find(value => 0.8 * fs / value >= fraction * span &&
-    (welchSpan + 23) * value + 1 <= 262144);
-  if (!factor) { zoomStatus.textContent = 'Select a narrower band or reduce FFT size or Welch segments.'; return; }
+  const factor = [32,16,8,4,2].find(value => 0.8 * fs / value >= fraction * span);
+  if (!factor) { zoomStatus.textContent = 'Select a narrower band.'; return; }
   const limit = fs / 2 - 0.4 * fs / factor;
   applyZoom(Math.max(-limit, Math.min(limit, center + ((first + last) / 2 - 0.5) * span)), factor);
 });
@@ -1855,6 +1866,9 @@ let snapshotArmFailedRun = null, snapshotReliefRenderer, pendingWaterfallFrame;
 let snapshotRepeat = null, snapshotTimer;
 const snapshotButton = $('captureWaterfallSnapshot');
 const snapshotRepeatTime = $('snapshotRepeat');
+const snapshotDuration = $('snapshotDuration');
+const snapshotFft = $('snapshotFft');
+const snapshotOverlap = $('snapshotOverlap');
 const snapshotReliefBitmap = document.createElement('canvas');
 const snapshotToggle = $('showWaterfallSnapshot');
 const snapshotMessage = $('waterfallSnapshotStatus');
@@ -1869,14 +1883,38 @@ function stopSnapshotRepeat() {
   snapshotRepeat = null;
 }
 
+function syncSnapshotFft() {
+  const pairs = Math.floor(inputRate() * snapshotDuration.valueAsNumber / 1e6);
+  const overlap = Number(snapshotOverlap.value);
+  const selected = Number(snapshotFft.value);
+  const available = [];
+  for (const option of snapshotFft.options) {
+    const size = Number(option.value);
+    const hop = Math.max(1, Math.floor(size * (100 - overlap) / 100));
+    option.disabled = !(pairs >= size + hop && 1 + Math.floor((pairs - size) / hop) <= 1024);
+    if (!option.disabled) available.push(size);
+  }
+  if (available.length && !available.includes(selected)) {
+    snapshotFft.value = available.find(size => size >= selected) ?? available.at(-1);
+  }
+  return available.length > 0;
+}
+const shortSnapshot = 'Window too short for two FFT frames. Increase duration or overlap.';
 function syncWaterfallSnapshot() {
   const run = snapshotMonitorRun();
   const enabled = snapshotToggle.checked && activeWorkspaceView === 'rf';
   if (snapshotRepeat && (!enabled || snapshotRepeat.run !== run)) stopSnapshotRepeat();
+  const durationValid = snapshotDuration.validity.valid;
+  const fftFits = durationValid && syncSnapshotFft();
   snapshotButton.textContent = snapshotRepeat ? 'Stop' : 'Start';
   snapshotRepeatTime.disabled = Boolean(snapshotRepeat);
   snapshotButton.disabled = !snapshotRepeat && (!run || snapshotArmedRun !== run ||
-    !enabled || snapshotArmPending || snapshotCapturePending);
+    !enabled || !fftFits || snapshotArmPending || snapshotCapturePending);
+  if (enabled && run && durationValid && !fftFits && !snapshotCapturePending) {
+    snapshotMessage.textContent = shortSnapshot;
+  } else if (fftFits && snapshotMessage.textContent === shortSnapshot) {
+    snapshotMessage.textContent = 'Ready to capture the latest contiguous samples.';
+  }
   if (!run) {
     pendingWaterfallFrame = null;
     $('waterfallSnapshotPlots').hidden = true;
@@ -1901,6 +1939,8 @@ function syncWaterfallSnapshot() {
   });
 }
 
+snapshotDuration.addEventListener('change', syncWaterfallSnapshot);
+snapshotOverlap.addEventListener('change', syncWaterfallSnapshot);
 snapshotToggle.addEventListener('change', () => {
   snapshotArmFailedRun = null;
   $('waterfallSnapshotBody').hidden = !snapshotToggle.checked;
@@ -1910,8 +1950,8 @@ snapshotToggle.addEventListener('change', () => {
 
 function snapshotAxes(plot, frame, lo, hi, palette, projection) {
   const {ctx,left,right,top,bottom} = plot;
-  const timeMs = 1000 * (frame.frames - 1) * frame.hop / frame.sample_rate_hz;
-  const halfWindowMs = 500 * frame.fft_size / frame.sample_rate_hz;
+  const timeUs = 1e6 * (frame.frames - 1) * frame.hop / frame.sample_rate_hz;
+  const halfWindowUs = 5e5 * frame.fft_size / frame.sample_rate_hz;
   ctx.fillStyle = '#9eb6c9';
   for (let tick = 0; tick <= 4; tick++) {
     const fraction = tick / 4;
@@ -1921,7 +1961,7 @@ function snapshotAxes(plot, frame, lo, hi, palette, projection) {
     ctx.fillText(((fraction - 0.5) * frame.sample_rate_hz / 1000).toFixed(0), left - 6, y + 3);
     const x = left + fraction * (right - left);
     ctx.textAlign = tick === 0 ? 'left' : tick === 4 ? 'right' : 'center';
-    ctx.fillText((-halfWindowMs - timeMs * (1 - fraction)).toFixed(2) + ' ms', x, bottom + 17);
+    ctx.fillText((-halfWindowUs - timeUs * (1 - fraction)).toFixed(2) + ' \u00b5s', x, bottom + 17);
   }
   ctx.textAlign = 'left';
   ctx.fillText('I/Q kHz', left, top - 4);
@@ -1998,14 +2038,14 @@ async function captureWaterfallSnapshot(run, repeat) {
   snapshotMessage.textContent = 'Calculating 2D and 3D from one frozen interval...';
   syncWaterfallSnapshot();
   try {
-    const frame = await api(snapshotApi, {run_id:run, duration_ms:Number($('snapshotDuration').value),
-      fft_size:Number($('snapshotFft').value), overlap_percent:Number($('snapshotOverlap').value)});
+    const frame = await api(snapshotApi, {run_id:run, duration_us:snapshotDuration.valueAsNumber,
+      fft_size:Number(snapshotFft.value), overlap_percent:Number(snapshotOverlap.value)});
     if (run !== snapshotMonitorRun() || activeWorkspaceView !== 'rf' || !snapshotToggle.checked) return;
     if (repeat && repeat !== snapshotRepeat) return;
     pendingWaterfallFrame = frame;
-    const ms = samples => (1000 * samples / frame.sample_rate_hz).toFixed(3);
+    const us = samples => (1e6 * samples / frame.sample_rate_hz).toFixed(2);
     const group = frame.bins < frame.fft_size ? ' · display ' + (frame.sample_rate_hz / frame.bins / 1000).toFixed(2) + ' kHz/group' : '';
-    snapshotMessage.textContent = `${ms(frame.pairs)} ms captured · ${frame.frames} frames · Hann ${ms(frame.fft_size)} ms · step ${ms(frame.hop)} ms · Δf ${(frame.sample_rate_hz / frame.fft_size).toFixed(1)} Hz${group} · dBFS/bin · run ${frame.run_id} / sample ${frame.first_sample}`;
+    snapshotMessage.textContent = `${us(frame.pairs)} \u00b5s captured · ${frame.frames} frames · Hann ${us(frame.fft_size)} \u00b5s · step ${us(frame.hop)} \u00b5s · Δf ${(frame.sample_rate_hz / frame.fft_size).toFixed(1)} Hz${group} · dBFS/bin · run ${frame.run_id} / sample ${frame.first_sample}`;
     drawPendingWaterfallFrame();
   } catch (error) {
     if (run === snapshotMonitorRun() && (!repeat || repeat === snapshotRepeat)) {

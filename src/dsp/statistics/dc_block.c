@@ -9,22 +9,15 @@ static int Offset(int64_t sum, size_t n)
     return (int)(sum >= 0 ? (sum + count / 2) / count : -((-sum + count / 2) / count));
 }
 
-int NgIqCenterBlock(const TNgIqView *view, int32_t *output, int dc[2], TNgError *error)
+/** @brief Accumulate a bounded chunk in SIMD lanes and add it to exact block sums. */
+static int SumIqChunk(const TNgIqView *view, int64_t sum[2], TNgError *error)
 {
-    int64_t sum[2] = {0, 0};
-    size_t k = 0, j, n;
-    int narrow;
-    TNgSampleFormat format;
-    if (!view || !view->samples || !output || !dc || !view->meta.count ||
-        view->meta.count > 262144) {
-        return NgFail(error, "DC block requires 1..262144 I/Q pairs and owned output storage");
-    }
-    n = view->meta.count;
-    format = view->format ? view->format : NG_FORMAT_CI8;
-    narrow = format == NG_FORMAT_CI8 || format == NG_FORMAT_CU8;
-    if (!narrow && format != NG_FORMAT_CI16 && format != NG_FORMAT_SC16_Q11) {
-        return NgFail(error, "Unsupported DC block sample format");
-    }
+    size_t k = 0, j;
+    const size_t n = view->meta.count;
+    const TNgSampleFormat format = view->format;
+#if NG_SSE2 || NG_NEON
+    const int narrow = format == NG_FORMAT_CI8 || format == NG_FORMAT_CU8;
+#endif
 #if NG_SSE2
     {
         __m128i si = _mm_setzero_si128(), sq = si;
@@ -90,8 +83,8 @@ int NgIqCenterBlock(const TNgIqView *view, int32_t *output, int dc[2], TNgError 
                 sq = vaddw_s16(sq, v.val[1]);
             }
         }
-        sum[0] = vaddlvq_s32(si);
-        sum[1] = vaddlvq_s32(sq);
+        sum[0] += vaddlvq_s32(si);
+        sum[1] += vaddlvq_s32(sq);
     }
 #endif
     for (; k < n; ++k) {
@@ -103,8 +96,35 @@ int NgIqCenterBlock(const TNgIqView *view, int32_t *output, int dc[2], TNgError 
             sum[j] += v;
         }
     }
-    dc[0] = Offset(sum[0], n);
-    dc[1] = Offset(sum[1], n);
+    return NG_OK;
+}
+
+int NgIqCenterBlock(const TNgIqView *view, int32_t *output, int dc[2], TNgError *error)
+{
+    if (!view || !view->samples || !output || !dc || !view->meta.count ||
+        view->meta.count > NG_IQ_DC_MAX_PAIRS) {
+        return NgFail(error, "DC block requires 1..%u I/Q pairs and owned output storage",
+                      NG_IQ_DC_MAX_PAIRS);
+    }
+    TNgIqView chunk = *view;
+    chunk.format = view->format ? view->format : NG_FORMAT_CI8;
+    const size_t stride = NgSampleBytes(chunk.format);
+    if (stride != 2 && stride != 4) {
+        return NgFail(error, "Unsupported DC block sample format");
+    }
+    int64_t sum[2] = {0, 0};
+    const size_t count = view->meta.count;
+    const unsigned char *samples = (const unsigned char *)(const void *)view->samples;
+    /* At most 65536 signed 16-bit values accumulate per 32-bit SIMD lane. */
+    for (size_t first = 0; first < count; first += chunk.meta.count) {
+        chunk.meta.count = count - first < 262144u ? count - first : 262144u;
+        chunk.samples = (const TNgIq8 *)(const void *)(samples + first * stride);
+        if (SumIqChunk(&chunk, sum, error) != NG_OK) {
+            return NG_ERROR;
+        }
+    }
+    dc[0] = Offset(sum[0], count);
+    dc[1] = Offset(sum[1], count);
     return NgIqSubtractDc(view, output, dc, error);
 }
 
@@ -115,8 +135,9 @@ int NgIqSubtractDc(const TNgIqView *view, int32_t *output, const int dc[2], TNgE
     int narrow, limit;
     TNgSampleFormat format;
     if (!view || !view->samples || !output || !dc || !view->meta.count ||
-        view->meta.count > 262144) {
-        return NgFail(error, "DC subtraction requires 1..262144 I/Q pairs and owned output");
+        view->meta.count > NG_IQ_DC_MAX_PAIRS) {
+        return NgFail(error, "DC subtraction requires 1..%u I/Q pairs and owned output",
+                      NG_IQ_DC_MAX_PAIRS);
     }
     n = view->meta.count;
     format = view->format ? view->format : NG_FORMAT_CI8;

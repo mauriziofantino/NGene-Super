@@ -24,7 +24,9 @@ Workspace operation separates lane selection and presentation subscriptions. The
 ## Capture and ownership
 
 An optional worker computes PSD and histograms. Each lane has two private bursts of at most
-262144 complex pairs, with independent lengths and rates. The tap uses a try-lock and bounded
+262144 complex pairs, with independent lengths and rates. Zoom FFT can use up to 2,097,889
+native pairs in its two PSD input slots. Larger workspace is allocated when a configuration
+first needs it. The tap uses a try-lock and bounded
 copy, skipping a submission on contention; it performs no DSP or I/O. A discontinuity
 discards an incomplete burst. Snapshots are published by value, deeply copied before
 telemetry and copied again into browser history. No frontend/ring pointer crosses these
@@ -97,7 +99,7 @@ policy; recordings are not dropped to keep the GUI smooth.
 | fft_size | 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536; default 2048 |
 | window | rectangular, hann, hamming, blackman, blackman_harris; default hann |
 | overlap_percent | Integer 0..99; default 50; hop=floor(N*(100−overlap)/100) |
-| averages | 1..64 Welch segments; default 4; N+(segments−1)*hop ≤262144 |
+| averages | 1..64 Welch segments; default 4; constrained by the input burst limit |
 | update_hz | PSD 0.1..30 Hz; default 4 |
 | histogram_update_hz | Histogram 0.1..30 Hz; default 4 |
 | histogram_pairs | 1024..262144; default 65536 |
@@ -110,8 +112,12 @@ policy; recordings are not dropped to keep the GUI smooth.
 Rates bound burst start frequency; capture and computation can lower the achieved rate.
 Standard FFT uses contiguous native pairs. Zoom FFT mixes and filters contiguous pairs before
 integer decimation, then uses contiguous decimated samples within each FFT. Overlap applies to
-Welch segments inside a burst. Histograms always use their own
-sample count, independently of NFFT.
+Welch segments inside a burst. For FFT size N and S segments, the retained span is
+N + (S − 1) × floor(N × (100 − overlap)/100). Standard FFT needs that many native pairs.
+At decimation D > 1, the native count is D × (span + 23) + 1, including FIR support.
+The Zoom FFT budget covers 65,536 points at ×32 with one Welch segment. The web console
+reduces Welch segments when needed to preserve the selected FFT size and decimation.
+Histograms keep their own sample count.
 
 GET/POST `/api/v1/analysis/config`; writes require a token and revision. A new revision
 invalidates earlier bursts and results. **Apply analysis settings** changes the in-memory

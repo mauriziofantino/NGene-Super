@@ -2038,7 +2038,7 @@ static int WaterfallNumber(cJSON *body, const char *name, unsigned max, unsigned
 static int WaterfallReply(TNgWebServer *server, struct mg_connection *connection, cJSON *body)
 {
     uint64_t runId;
-    unsigned durationMs, fftSize, overlap;
+    unsigned durationUs, fftSize, overlap;
     TNgError error = {{0}};
     TNgWaterfallCapture capture = {0};
     TNgWaterfallImage image = {0};
@@ -2055,10 +2055,12 @@ static int WaterfallReply(TNgWebServer *server, struct mg_connection *connection
         }
         return JsonReply(connection, 200, cJSON_CreateObject());
     }
-    if (!WaterfallNumber(body, "duration_ms", NG_WATERFALL_MAX_MS, &durationMs) ||
+    if (!WaterfallNumber(body, "duration_us", NG_WATERFALL_MAX_US, &durationUs) ||
+        durationUs < NG_WATERFALL_MIN_US ||
         !WaterfallNumber(body, "fft_size", NG_FFT_MAX_SIZE, &fftSize) ||
         !WaterfallNumber(body, "overlap_percent", 90, &overlap)) {
-        return Failure(connection, 400, "Expected integer duration, FFT size and overlap");
+        return Failure(connection, 400,
+                       "Expected duration_us (10..500), FFT size and overlap as integers");
     }
     NgMutexLock(&server->commandMutex);
     if (server->waterfallBusy) {
@@ -2069,7 +2071,7 @@ static int WaterfallReply(TNgWebServer *server, struct mg_connection *connection
     NgMutexUnlock(&server->commandMutex);
 
     int code;
-    const int result = NgControlWaterfallCapture(server->control, runId, durationMs, fftSize,
+    const int result = NgControlWaterfallCapture(server->control, runId, durationUs, fftSize,
                                                  overlap, &capture, &image, &error);
     if (result != NG_OK) {
         code = Failure(connection, result == NG_FULL ? 409 : 500, error.message);

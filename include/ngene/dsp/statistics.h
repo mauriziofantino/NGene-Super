@@ -2,9 +2,12 @@
 #ifndef NGENE_DSP_STATISTICS_H
 #define NGENE_DSP_STATISTICS_H
 #include "ngene/types.h"
+#define NG_IQ_DC_MAX_PAIRS (3u * 1024u * 1024u)
+
 /** Subtract rounded I/Q means of this block into widened signed ADC units.
  * SSE2/NEON, scalar tails/reference fallback. Output needs 2*count int32_t values,
- * must not alias input, and never clips or rescales. No state carries between blocks.
+ * must not alias input, and never clips or rescales. Count is at most
+ * NG_IQ_DC_MAX_PAIRS. No state carries between blocks.
  * Native input, metadata and recordings are unchanged. */
 int NgIqCenterBlock(const TNgIqView *view, int32_t *output, int dc[2], TNgError *error);
 /** Subtract previously estimated integer I/Q offsets without estimating another mean.

@@ -296,7 +296,7 @@ int NgAnalysisWaterfallArm(TNgAnalysis *analysis, int enabled, TNgError *error);
 void NgAnalysisWaterfallOffer(TNgAnalysis *analysis, const TNgIqView *view);
 
 /** Freeze snapshot input while the caller owns the analysis lifetime. */
-int NgAnalysisWaterfallFreeze(TNgAnalysis *analysis, unsigned durationMs, unsigned fftSize,
+int NgAnalysisWaterfallFreeze(TNgAnalysis *analysis, unsigned durationUs, unsigned fftSize,
                               unsigned overlap, TNgWaterfallCapture *capture, TNgError *error);
 /**
  * @brief Publish new diagnostic settings and invalidate older results.

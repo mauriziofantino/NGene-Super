@@ -4,7 +4,8 @@
 
 #include "ngene/types.h"
 
-#define NG_WATERFALL_MAX_MS 200u
+#define NG_WATERFALL_MIN_US 10u
+#define NG_WATERFALL_MAX_US 500u
 #define NG_WATERFALL_MAX_FRAMES 1024u
 #define NG_WATERFALL_MAX_BINS 512u
 
@@ -44,8 +45,11 @@ int NgWaterfallHistoryArm(TNgWaterfallHistory *history, uint32_t rateHz, int ena
 /** Copy a stream window without waiting for the snapshot reader. */
 void NgWaterfallHistoryOffer(TNgWaterfallHistory *history, const TNgIqView *view);
 
-/** Freeze a complete recent interval. Caller frees capture->samples. */
-int NgWaterfallHistoryFreeze(TNgWaterfallHistory *history, unsigned durationMs, unsigned fftSize,
+/** @brief Freeze a complete interval of 10..500 microseconds.
+ * Reduce the requested FFT size to fit two complete frames at the input rate and overlap.
+ * Caller frees capture->samples on success.
+ */
+int NgWaterfallHistoryFreeze(TNgWaterfallHistory *history, unsigned durationUs, unsigned fftSize,
                              unsigned overlap, TNgWaterfallCapture *capture, TNgError *error);
 
 /** Compute on a low-priority worker and join it. Caller frees image->levels. */

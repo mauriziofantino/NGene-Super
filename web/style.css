@@ -409,8 +409,8 @@ td a{color:#80dce4}
 .tracking-active{color:#34d399}
 .acquisition-active{color:#c3d6e5}
 .channel-list th:nth-child(4){width:190px}
-.channel-list td.search-aided,.acquisition-legend .search-aided{color:#65aaff;font-weight:600}
-.channel-list td.search-full,.acquisition-legend .search-full{color:#ff7373;font-weight:600}
+.channel-list td.confirmed-assisted{color:#65aaff;font-weight:600}
+.channel-list td.confirmed{color:#fff;font-weight:600}
 .acquisition-legend{font-size:.875rem;line-height:1.55}
 #assistanceStatus{overflow-wrap:anywhere;line-height:1.6}
 .navigation-pending{color:#f4bc68}
