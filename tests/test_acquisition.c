@@ -127,6 +127,12 @@ static int Scenario(uint32_t rate, int64_t digitalIf, int square, int xorSigns, 
     config.refinementCoherentPeriods = testCoherentPeriods;
     CHECK(NgAcquisitionCreate(&config, &stream, &acquisition, &channel, &error) == NG_OK);
     NgAcquisitionObserve(acquisition, 7);
+    const int assistObserved = rate == 2400000 && signal && !truncated && !square && !xorSigns;
+    if (assistObserved) {
+        double predictions[NG_SATELLITE_MAX_PRN] = {0};
+        predictions[6] = doppler;
+        NgAcquisitionAssist(acquisition, UINT64_C(1) << 6, predictions, 400);
+    }
     window.samples = samples;
     window.meta.count = count;
     window.meta.epoch = 3;
@@ -136,7 +142,7 @@ static int Scenario(uint32_t rate, int64_t digitalIf, int square, int xorSigns, 
     CHECK(next == NG_CHANNEL_ACQUISITION);
     for (tries = 0; tries < 3000; ++tries) {
         NgAcquisitionRead(acquisition, &snapshot);
-        if (snapshot.searches != 0) {
+        if (snapshot.searches != 0 && (!assistObserved || !snapshot.poolActive)) {
             break;
         }
         NgSleepMs(10);
@@ -148,6 +154,7 @@ static int Scenario(uint32_t rate, int64_t digitalIf, int square, int xorSigns, 
            snapshot.results[6].dopplerHz, snapshot.results[6].codePhaseChips,
            snapshot.results[6].peakRatio, snapshot.results[6].successes, snapshot.message);
     CHECK(snapshot.searches == 1);
+    CHECK((snapshot.results[6].skippedRows > 0) == assistObserved);
     CHECK(snapshot.results[6].confirmed == (signal && !truncated));
     {
         TNgAcquisitionSearchSpace space;

@@ -44,7 +44,6 @@ typedef struct {
     TNgPvtSnapshot pvt;            /**< Last published solution. */
     TNgAssistance assistance;      /**< Pinned until the job completes. */
     double sampleRate;             /**< Actual source pairs per second. */
-    uint64_t reportedSample;       /**< Most recent assistance log submission. */
     uint64_t lastPvtSample;        /**< Last periodic solver invocation. */
     TNgTrackingConfig config;      /**< Frozen total capacity and reservations. */
     TNgTracking *tracking[64];     /**< One reusable private workspace per receiver slot. */
@@ -234,10 +233,6 @@ static int Frame(TNgChannelPool *pool, const TNgIqView *window, TNgError *error)
     Refresh(pool);
     for (system = 0; system < NG_CONSTELLATION_COUNT; ++system) {
         NgAcquisitionRead(pool->acquisition[system], &searches[system]);
-    }
-    if (pool->assistance.feed && pool->reportedSample != pool->pvt.sample) {
-        NgAssistanceReport(&pool->assistance, &pool->pvt, searches);
-        pool->reportedSample = pool->pvt.sample;
     }
     NgAcquisitionReadResults(pool->acquisition[NG_CONSTELLATION_BEIDOU - 1], beidouResults);
     for (k = 0; k < pool->config.channelCount; ++k) {

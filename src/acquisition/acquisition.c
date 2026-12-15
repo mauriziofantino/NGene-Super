@@ -423,6 +423,14 @@ static void Execute(TNgAcquisitionJob *job)
     int native = acquisition->strategy == &ngGpsAcquisitionStrategy ||
                  acquisition->strategy == &ngGalileoAcquisitionStrategy;
     const int beidou = acquisition->strategy == &ngBeidouAcquisitionStrategy;
+    const int deferredDisplay =
+        native && job->capture.displayPrn == job->prn &&
+        (job->capture.assistedHalfWidthHz > 0 || job->capture.codeRadiusChips > 0);
+    if (deferredDisplay) {
+        /* Build the complete map after the decision. Display interest must
+         * not turn a reserved assisted attempt into a full-grid search. */
+        job->capture.displayPrn = 0;
+    }
     int status =
         acquisition->strategy->search(context, &job->capture, job->prn, &acquisition->config,
                                       WorkCancelled, job, &result, &error);
@@ -472,7 +480,7 @@ static void Execute(TNgAcquisitionJob *job)
         result.confirmed, result.dopplerHz, result.codePhaseChips, result.peakRatio,
         job->claimed - job->published, job->permitWait, result.completedSeconds - job->published);
 #endif
-    if (status == NG_OK && native && result.confirmed && !Cancelled(job) &&
+    if (status == NG_OK && native && (result.confirmed || deferredDisplay) && !Cancelled(job) &&
         job->capture.displayPrn != job->prn) {
         int display = acquisition->strategy == &ngGpsAcquisitionStrategy
                           ? NgAcquisitionGpsDisplay(context, job->prn, &acquisition->config,

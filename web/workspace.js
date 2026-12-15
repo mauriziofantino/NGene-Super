@@ -611,6 +611,30 @@ function updateTracking(channels, run, status) {
   const running=status?.state==='running';
   counts.textContent=running?`${channels.length} channels | ${channels.filter(t=>t.state===2).length} tracking | ${channels.filter(t=>t.state===3).length} holdover | ${channels.filter(t=>t.state===1).length} acquiring | ${channels.filter(t=>t.state===0).length} waiting`:`${channels.length} configured channels | Receiver ${status?.state||'disconnected'}`;
   table.append(counts);
+  const aid = status?.assistance;
+  if (running && (aid?.mode === 'assisted' || aid?.mode === 'warm')) {
+    const searches = [aid.GPS, aid.Galileo, aid.BeiDou];
+    const restricted = searches.reduce((count, system) =>
+      count + new Set([...(system?.doppler ?? []), ...(system?.code ?? [])]).size, 0);
+    const confirmed = searches.reduce((count, system) => count + (system?.confirmed?.length ?? 0), 0);
+    const currentPvt = status.pvt?.available && status.pvt.current !== false;
+    const cachedOrbits = currentPvt ? (status.pvt.sky ?? []).filter(sat => sat.assisted_orbit).length : 0;
+    const summary = document.createElement('p');
+    summary.className = 'acquisition-legend';
+    const mode = aid.mode === 'warm' ? 'Warm' : 'Assisted';
+    summary.textContent = mode + ' · Acquisition this run ' + confirmed + ' confirmed / ' +
+      restricted + ' restricted PRNs · ' + (currentPvt ?
+        'Current fix · cached orbits ' + cachedOrbits + ' · provisional code measurements ' +
+          (status.pvt.provisional_codes ?? 0) :
+        'Waiting for a current fix');
+    const dopplerBlockers = [];
+    if (aid.doppler_bound_hz === 0) dopplerBlockers.push('Doppler uncertainty is 0 Hz');
+    if (aid.bounded_position === false) dopplerBlockers.push('no position with a valid radius');
+    if (aid.GPS?.valid_orbits === 0 && aid.Galileo?.valid_orbits === 0)
+      dopplerBlockers.push('no valid GPS or Galileo orbits');
+    if (dopplerBlockers.length) summary.append(' · Doppler aid unavailable (' + dopplerBlockers.join(', ') + ')');
+    table.append(summary);
+  }
   const geo = channels.find(t => t.constellation === 4);
   if (running && geo) {
     const legend = document.createElement('p');

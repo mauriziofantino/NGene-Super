@@ -54,7 +54,8 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   assert.deepEqual(colors, ['rgb(255, 115, 127)', 'rgb(101, 170, 255)']);
   await page.evaluate(() => {
     const snapshot = window.geometrySnapshot;
-    snapshot.status.assistance = {mode:'warm', GPS:{predicted:[1]}};
+    snapshot.status.assistance = {mode:'warm', GPS:{predicted:[1], doppler:[1, 5], code:[1], confirmed:[5]}};
+    snapshot.status.pvt.sky[0].assisted_orbit = true;
     snapshot.status.tracking[0].prn = 1;
     snapshot.status.tracking[0].constellation = 1;
     snapshot.status.tracking[1].acquisition_seed = {assisted:true,doppler_rows_saved:0,code_limited:true};
@@ -64,6 +65,8 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   assert.equal(await labels.first().textContent(), 'Acquisition');
   assert.equal(await labels.last().textContent(), 'Confirmed');
   assert.equal(await labels.last().evaluate(cell=>getComputedStyle(cell).color),'rgb(244, 188, 104)');
+  assert.match(await page.locator('[data-tracking-table] .acquisition-legend').textContent(),
+    /1 confirmed \/ 2 restricted PRNs.*Current fix · cached orbits 1/);
   assert.equal(await page.locator('[data-tracking-table]').getByText(/Full grid/i).count(), 0);
   assert.match(await labels.last().getAttribute('title'), /Code phase restricted/);
   await page.evaluate(() => {

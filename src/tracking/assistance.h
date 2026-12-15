@@ -102,14 +102,6 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNg
  * @return Nonzero if the snapshot changes the working records or time reference.
  */
 int NgAssistancePollFeed(TNgAssistance *assistance);
-/** @brief Hand one usage summary to the provider logger without waiting for it.
- * @param assistance Receiver cache. Ignored for offline replay or a stopped feed.
- * @param solution Most recently published navigation epoch.
- * @param searches Current per-constellation snapshots owned by the receiver thread.
- */
-void NgAssistanceReport(TNgAssistance *assistance, const TNgPvtSnapshot *solution,
-                        const TNgAcquisitionSnapshot searches[NG_CONSTELLATION_COUNT]);
-
 /** @brief Stop and join the background worker.
  * @param assistance Receiver-owned cache after sample processing has stopped.
  */

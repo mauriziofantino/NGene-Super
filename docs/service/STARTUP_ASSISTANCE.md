@@ -120,8 +120,8 @@ Il pannello mostra `assistance-status.json` tramite `/api/v1/navigation/assistan
 La risposta riguarda l'ultimo tentativo, anche in caso di HTTP 404. La presenza
 di byte o frame non garantisce dati validi. I conteggi del provider descrivono
 l'import. Il campo `assistance` in `/api/v1/status` riporta la cache del ricevitore
-e i PRN previsti, limitati e confermati dall'inizio della sessione. I log
-`A-GNSS` riportano le variazioni. Per il singolo fix consultare
+e i PRN previsti, limitati e confermati dall'inizio della sessione.
+Per il singolo fix consultare
 `pvt.sky[].assisted_orbit` e `provisional_codes`.
 
 Nella lista canali **Acquisition** è rosso durante la ricerca.
@@ -132,6 +132,10 @@ ricerca assistita fallita. La sola precedenza per visibilità e
 l'uso di effemeridi nel PVT non cambiano il colore. Il tracking parte dal
 Doppler e dalla fase confermati dalla ricerca e continua con i correlatori RF.
 Il tempo di trasmissione convenzionale proviene dal segnale.
+La lista canali indica separatamente i PRN con ricerca ristretta e le
+conferme assistite della sessione, le orbite in cache usate dal fix corrente
+e le misure di codice provvisorie. Quando una ricerca assistita è osservata
+dalla pagina satellite, la mappa completa viene calcolata dopo la decisione.
 
 | Protocol | Impostazioni |
 | --- | --- |

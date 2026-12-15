@@ -3,7 +3,6 @@
 #include "ngene/limits.h"
 #include "platform/files.h"
 #include "platform/platform.h"
-#include <inttypes.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -265,18 +264,8 @@ void NgAssistanceKeepDiskCache(TNgAssistance *assistance)
     }
 }
 
-/** Coalesced status. No I/O or string formatting on the sample path. */
-typedef struct {
-    uint64_t sample;      /**< Common RF sample number. */
-    unsigned provisional; /**< Number of provisional code rows actually used. */
-    unsigned cache[3];    /**< Healthy current records per constellation. */
-    uint64_t doppler[3], code[3], confirmed[3]; /**< Cumulative PRN masks per search stage. */
-    uint64_t used[3];                           /**< PRNs using cached orbits in this solution. */
-} TNgAssistUsage;
-
 /** Native provider worker and the latest immutable import for the receiver. */
 struct TNgAssistanceFeed {
-    TNgAssistUsage usage; /**< Most recent pending summary guarded by mutex. */
     TNgAssistRecord records[3][NG_SATELLITE_MAX_PRN]; /**< Snapshot under mutex. */
     TNgAssistTime clock;    /**< Coarse host UTC correction guarded by mutex. */
     TNgMutex mutex;         /**< Bounded handoff; receiver uses try-lock. */
@@ -358,85 +347,6 @@ double NgAssistanceNow(const TNgAssistance *assistance, double hostUnix)
     return age >= 0 && age < clock->validSeconds ? hostUnix + clock->offsetSeconds : hostUnix;
 }
 
-/** Transfer one summary per navigation epoch. Dropping telemetry never delays the receiver. */
-void NgAssistanceReport(TNgAssistance *assistance, const TNgPvtSnapshot *solution,
-                        const TNgAcquisitionSnapshot searches[NG_CONSTELLATION_COUNT])
-{
-    TNgAssistanceFeed *feed = assistance->feed;
-    if (!feed || !NgMutexTryLock(&feed->mutex)) {
-        return;
-    }
-    TNgAssistUsage *usage = &feed->usage;
-    usage->sample = solution->sample;
-    usage->provisional = solution->provisionalCodes;
-    for (unsigned bank = 0; bank < 3; ++bank) {
-        usage->cache[bank] = solution->validCache[bank];
-        usage->doppler[bank] = searches[bank].narrowed;
-        usage->code[bank] = searches[bank].codeLimited;
-        usage->confirmed[bank] = searches[bank].assistedLocks;
-        usage->used[bank] = 0;
-    }
-    for (unsigned row = 0; solution->available && row < solution->skyCount; ++row) {
-        const TNgPvtSatelliteView *view = &solution->sky[row];
-        if (view->assistedOrbit) {
-            usage->used[view->constellation - 1] |= UINT64_C(1) << (view->prn - 1);
-        }
-    }
-    NgMutexUnlock(&feed->mutex);
-}
-
-/** Render PRN masks off the sample path. A PRN occupies at most two digits and a comma. */
-static const char *PrnList(uint64_t mask, char output[192])
-{
-    unsigned count = 0;
-    for (unsigned prn = 1; prn <= NG_SATELLITE_MAX_PRN; ++prn) {
-        if (mask & (UINT64_C(1) << (prn - 1))) {
-            if (count) {
-                output[count++] = ',';
-            }
-            if (prn >= 10) {
-                output[count++] = (char)('0' + prn / 10);
-            }
-            output[count++] = (char)('0' + prn % 10);
-        }
-    }
-    output[count] = 0;
-    return count ? output : "-";
-}
-
-/** Log only changes, including loss of assisted PVT. */
-static void LogUsage(TNgAssistanceFeed *feed, TNgAssistUsage *previous)
-{
-    NgMutexLock(&feed->mutex);
-    TNgAssistUsage current = feed->usage;
-    feed->usage.sample = 0;
-    NgMutexUnlock(&feed->mutex);
-    if (!current.sample) {
-        return;
-    }
-    const uint64_t sample = current.sample;
-    static const char *const names[] = {"GPS", "Galileo", "BeiDou"};
-    for (unsigned bank = 0; bank < 3; ++bank) {
-        if (previous->sample && current.cache[bank] == previous->cache[bank] &&
-            current.doppler[bank] == previous->doppler[bank] &&
-            current.code[bank] == previous->code[bank] &&
-            current.confirmed[bank] == previous->confirmed[bank] &&
-            current.used[bank] == previous->used[bank] &&
-            current.provisional == previous->provisional) {
-            continue;
-        }
-        char lists[4][192];
-        fprintf(stderr,
-                "A-GNSS %.3f sample=%" PRIu64 " %s valid=%u PRNs Doppler=%s "
-                "code=%s confirmed=%s PVT=%s provisional_total=%u\n",
-                NgAssistanceHostTime(), sample, names[bank], current.cache[bank],
-                PrnList(current.doppler[bank], lists[0]), PrnList(current.code[bank], lists[1]),
-                PrnList(current.confirmed[bank], lists[2]), PrnList(current.used[bank], lists[3]),
-                current.provisional);
-    }
-    *previous = current;
-}
-
 /** Keep provider network transfers, filesystem work and parsing off the receiver thread. */
 static void FeedWorker(void *context)
 {
@@ -447,7 +357,6 @@ static void FeedWorker(void *context)
     }
     TNgNativeProviders *providers = feed->mode != NG_START_COLD ? NgNativeProvidersCreate() : NULL;
     double nextRead = 0;
-    TNgAssistUsage previousUsage = {0};
     NgThreadSchedulingPriority(-1);
     /* Never queue the first UTC query behind RINEX downloads or NTRIP. */
     if (providers && feed->mode == NG_START_ASSISTED) {
@@ -492,10 +401,8 @@ static void FeedWorker(void *context)
             NgMutexUnlock(&feed->mutex);
             nextRead = now + 2.0;
         }
-        LogUsage(feed, &previousUsage);
         NgSleepMs(100u);
     }
-    LogUsage(feed, &previousUsage);
     NgNativeProvidersDestroy(providers);
     free(snapshot);
 }
