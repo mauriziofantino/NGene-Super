@@ -154,7 +154,8 @@ an FFT length and the overlap. The console limits FFT choices to powers of two
 that fit the actual sample rate, selected duration and overlap. The service
 also reduces oversized FFT requests to fit two complete frames. **Start** freezes the
 latest complete interval and renders a 2D image and a 3D surface from the
-same result. Both have independent PNG and fullscreen controls. The time
+same result. The two views sit side by side and stack on narrow displays. Each has independent
+PNG and fullscreen controls. The time
 labels are FFT window centers relative to the newest captured sample. The
 frequency axis is signed baseband in kHz. The results remain frozen while
 the live plots continue.
@@ -217,7 +218,32 @@ WebGL. Only one snapshot computation can run at a time for the service.
   the reset controls. Native Linux/macOS and connected-SiGe RF validation
   remain pending.
 
-### Settings and terminal shutdown
+## Scalogram snapshot
+
+Below Wavelet analysis, open **Scalogram snapshot** and select **Start**.
+With **Repeat time (s)** set to 0, the console freezes the next published
+wavelet observation. A positive value requests successive observations at that
+interval. The producer frame rate and browser refresh bound the capture cadence.
+Each pair uses one observation and the wavelet settings already
+applied above the live plots. The transform settings determine the I/Q window.
+Both views share the same data and colour limits, display side by side on wide
+screens, and each offers PNG export and fullscreen. Snapshot requests work
+while the live plots are paused or both live scalogram views are hidden.
+Monitoring must have the Wavelet transform lane active.
+
+**Stop**, closing the controls or leaving Signal Monitoring cancels the pending
+capture and repeat timer. The last rendered pair remains available until
+Monitoring stops or a new RX run starts. Resizing and fullscreen redraw that
+same frame.
+
+On 15 December 2026, the Windows x64 Release build passed
+`tests/web_modules.cjs` with headless Edge and paced 2.4 Msps I/Q replay. The
+test checks the waterfall layout and fullscreen redraw, matching wavelet frame
+identities, capture with live plots paused and hidden, narrow-screen stacking,
+PNG export, repeated capture, and cancellation. Native Linux, macOS and
+physical RF validation are pending.
+
+## Settings and terminal shutdown
 
 Tracking and Acquisition show shared settings first. The constellation buttons
 open one group of signal-specific settings at a time in the same profile draft.

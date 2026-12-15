@@ -156,7 +156,8 @@ histogram_update_hz=12
     }, 'service ready');
     await configure(input, true);
     browser = await chromium.launch({headless:true,
-      ...(process.env.BROWSER_EXECUTABLE ? {executablePath:process.env.BROWSER_EXECUTABLE} : {}), args:['--no-sandbox']});
+      ...(process.env.BROWSER_EXECUTABLE ? {executablePath:process.env.BROWSER_EXECUTABLE} : {}),
+      args:['--no-sandbox', ...(process.platform==='linux' ? ['--use-angle=swiftshader','--enable-unsafe-swiftshader'] : [])]});
     const page = await browser.newPage({viewport:{width:1440,height:1000}});
     const errors = [], writes = [], waves = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -376,6 +377,23 @@ histogram_update_hz=12
     assert.equal(frame.levels_hex.length, 2 * frame.bins * frame.frames);
     await until(async () => /Hann.*step/.test(await page.locator('#waterfallSnapshotStatus').textContent()),
       'both waterfall snapshots rendered');
+    const waterfallMap = await page.locator('#waterfallSnapshot').boundingBox();
+    const waterfallRelief = await page.locator('#waterfallSnapshot3D').boundingBox();
+    assert(waterfallMap.x < waterfallRelief.x && waterfallMap.y === waterfallRelief.y,
+      'waterfall snapshots sit side by side');
+    const frozenWaterfallMap = page.locator('#waterfallSnapshot');
+    const waterfallMapPixels = () => frozenWaterfallMap.evaluate(canvas => canvas.toDataURL());
+    const originalWaterfallMap = await waterfallMapPixels();
+    const frozenWaterfallPanel = page.locator('.plot-wrap').filter({has:frozenWaterfallMap});
+    const fullscreenWaterfall = frozenWaterfallPanel.locator('.plot-fullscreen-toggle');
+    const originalWaterfallWidth = await frozenWaterfallMap.evaluate(canvas => canvas.width);
+    await fullscreenWaterfall.click();
+    await until(() => frozenWaterfallMap.evaluate(canvas => canvas.width > 1000),
+      'frozen waterfall redraws in fullscreen');
+    await fullscreenWaterfall.click();
+    await until(async () => await frozenWaterfallMap.evaluate(canvas => canvas.width) === originalWaterfallWidth,
+      'frozen waterfall restores its original size');
+    assert.equal(await waterfallMapPixels(), originalWaterfallMap, 'fullscreen preserves the waterfall capture');
     assert.deepEqual((await get('analysis/config')).analysis, beforeSnapshot);
     assert.equal((await status()).run_id, monitoring.run_id);
     if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.locator('#waterfallSnapshotBody').screenshot({
@@ -433,6 +451,64 @@ histogram_update_hz=12
       assert((await get('config')).ini.includes('wavelet_family=' + family));
       if (hasOrder) assert.equal(analysis.wavelet_order, 8);
     }
+    await page.locator('#showScalogram').uncheck();
+    await page.locator('#showScalogram3D').uncheck();
+    await page.locator('#pausePlot').click();
+    const beforeCapture = BigInt(waves.at(-1));
+    await page.locator('#showScalogramSnapshot').check();
+    assert(await page.locator('#scalogramSnapshotPlots').isHidden());
+    const captureScalogram = page.locator('#captureScalogramSnapshot');
+    const frozenScalograms = page.locator('#scalogramSnapshot, #scalogramSnapshot3D');
+    const scalogramSequences = () => frozenScalograms.evaluateAll(
+      canvases => canvases.map(canvas => canvas.dataset.waveletSequence));
+    const nextScalogram = previous => until(async () => {
+      const [map, relief] = await scalogramSequences();
+      return map && map === relief && BigInt(map) > previous ? BigInt(map) : null;
+    }, 'matching frozen scalograms from a new wavelet frame');
+    await captureScalogram.click();
+    const single = await nextScalogram(beforeCapture);
+    assert.equal(await captureScalogram.textContent(), 'Start');
+    const scalogramMap = await frozenScalograms.first().boundingBox();
+    const scalogramRelief = await frozenScalograms.last().boundingBox();
+    assert(scalogramMap.x < scalogramRelief.x && scalogramMap.y === scalogramRelief.y,
+      'scalogram snapshots sit side by side');
+    await page.setViewportSize({width:680,height:950});
+    const narrowMap = await frozenScalograms.first().boundingBox();
+    const narrowRelief = await frozenScalograms.last().boundingBox();
+    assert(narrowMap.y < narrowRelief.y && narrowMap.x === narrowRelief.x,
+      'snapshots stack on narrow displays');
+    await page.setViewportSize({width:1440,height:1000});
+    const frozenRelief = page.locator('.plot-wrap').filter({has:page.locator('#scalogramSnapshot3D')});
+    await frozenRelief.locator('.plot-fullscreen-toggle').click();
+    await until(() => frozenScalograms.last().evaluate(canvas => canvas.width > 1000),
+      'frozen scalogram redraws in fullscreen');
+    const [scalogramPng] = await Promise.all([page.waitForEvent('download'), frozenRelief.locator('.plot-snapshot').click()]);
+    assert.match(scalogramPng.suggestedFilename(), /^scalogramSnapshot3D-.*.png$/);
+    const png = fs.readFileSync(await scalogramPng.path());
+    assert.equal(png.subarray(0,8).toString('hex'), '89504e470d0a1a0a');
+    assert(png.readUInt32BE(16) > 1000, 'PNG uses fullscreen resolution');
+    await frozenRelief.locator('.plot-fullscreen-toggle').click();
+    assert.deepEqual(await scalogramSequences(), [String(single),String(single)]);
+    await page.locator('#scalogramSnapshotRepeat').fill('1');
+    await captureScalogram.click();
+    const repeated = await nextScalogram(single);
+    await nextScalogram(repeated);
+    assert.equal(await captureScalogram.textContent(), 'Stop');
+    await captureScalogram.click();
+    const stoppedScalograms = await scalogramSequences();
+    await delay(1150);
+    assert.deepEqual(await scalogramSequences(), stoppedScalograms, 'stopping repeat keeps the pair frozen');
+    if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.locator('#scalogramSnapshotBody').screenshot({
+      path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'scalogram-snapshot.png')
+    });
+    await captureScalogram.click();
+    await navigate('journey');
+    await navigate('rf');
+    assert.equal(await captureScalogram.textContent(), 'Start', 'leaving the view cancels repeat');
+    await page.locator('#pausePlot').click();
+    await page.locator('#showScalogram').check();
+    await page.locator('#showScalogram3D').check();
+
     for (const [points, mode] of [['32768', 'integer_precise'], ['65536', 'integer_scaled']]) {
       await page.locator('#waveletPairs').selectOption(points);
       await page.locator('#waveletFftMode').selectOption(mode);
@@ -523,7 +599,7 @@ histogram_update_hz=12
     assert(await page.locator('#spectrum').isVisible());
     assert(await page.locator('#histogramI').isVisible());
     const receiverOnly = await lifecycle('modules/monitoring/off');
-    const rfPlots = page.locator('#spectrum, #waterfall, #waterfall3D, #scalogram, #scalogram3D, #histogramI, #histogramQ, #waterfallSnapshotPlots');
+    const rfPlots = page.locator('#spectrum, #waterfall, #waterfall3D, #scalogram, #scalogram3D, #histogramI, #histogramQ, #waterfallSnapshotPlots, #scalogramSnapshotPlots');
     await until(async () => (await rfPlots.evaluateAll(plots => plots.filter(plot => plot.getClientRects().length).length)) === 0,
       'monitoring stop hides live and frozen RF plots');
     assert(await page.locator('#waveletFamily').isVisible());

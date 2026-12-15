@@ -198,7 +198,7 @@
       <button id="captureWaterfallSnapshot" class="primary" type="submit" disabled>Start</button>
       <small id="waterfallSnapshotStatus" role="status">Start signal monitoring to capture a snapshot.</small>
     </form>
-    <div id="waterfallSnapshotPlots" hidden>
+    <div id="waterfallSnapshotPlots" class="snapshot-pair" hidden>
       <section class="plot-section"><div class="panel-heading plot-heading"><h3>Snapshot 2D</h3></div><div class="plot-wrap waterfall-wrap"><canvas id="waterfallSnapshot" aria-label="Frozen 2D waterfall"></canvas></div></section>
       <section class="plot-section"><div class="panel-heading plot-heading"><h3>Snapshot 3D</h3></div><div class="plot-wrap waterfall-wrap"><canvas id="waterfallSnapshot3D" aria-label="Frozen 3D waterfall"></canvas></div></section>
     </div>
@@ -229,6 +229,20 @@
 <div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 3D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram3D" checked aria-controls="scalogram3DBody" aria-label="Show 3D scalogram"><span>Show</span></label></div>
 <div id="scalogram3DBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram3D" aria-label="Wavelet power surface over time and signed baseband frequency"></canvas></div>
 <div class="plot-footer"><span><b data-wavelet-family>Morlet</b> · time × signed baseband frequency (kHz) · colour in dBFS</span></div></div></section>
+</section>
+<section class="card" aria-labelledby="scalogramSnapshotTitle">
+  <div class="panel-heading plot-heading waterfall-heading"><h2 id="scalogramSnapshotTitle">Scalogram snapshot</h2><label class="plot-toggle"><input type="checkbox" id="showScalogramSnapshot" aria-controls="scalogramSnapshotBody" aria-label="Enable scalogram snapshot"><span>Capture controls</span></label></div>
+  <div id="scalogramSnapshotBody" hidden>
+    <form id="scalogramSnapshotForm" class="zoom-fft-tools">
+      <label class="field"><span>Repeat time (s)</span><input id="scalogramSnapshotRepeat" type="number" min="0" max="86400" step="1" value="0" required></label>
+      <button id="captureScalogramSnapshot" class="primary" type="submit" disabled>Start</button>
+      <small id="scalogramSnapshotStatus" role="status"></small>
+    </form>
+    <div id="scalogramSnapshotPlots" class="snapshot-pair" hidden>
+      <section class="plot-section"><div class="panel-heading plot-heading"><h3>Snapshot 2D</h3></div><div class="plot-wrap waterfall-wrap"><canvas id="scalogramSnapshot" aria-label="Frozen 2D scalogram"></canvas></div></section>
+      <section class="plot-section"><div class="panel-heading plot-heading"><h3>Snapshot 3D</h3></div><div class="plot-wrap waterfall-wrap"><canvas id="scalogramSnapshot3D" aria-label="Frozen 3D scalogram"></canvas></div></section>
+    </div>
+  </div>
 </section>
 <section id="histogramPanel" class="card histogram-card"><div class="panel-heading"><div><span class="eyebrow">AMPLITUDE DISTRIBUTION</span><h2>I/Q histograms</h2></div><span id="histogramInfo" class="badge">Waiting</span></div><div class="histogram-grid"><div><h3><i class="i-line"></i>In-phase · I</h3><canvas id="histogramI" aria-label="Histogram of I sample amplitudes"></canvas></div><div><h3><i class="q-line"></i>Quadrature · Q</h3><canvas id="histogramQ" aria-label="Histogram of Q sample amplitudes"></canvas></div></div><div class="stats-grid"><div id="statsI"></div><div id="statsQ"></div></div><p id="dcMagnitude" class="table-note muted">DC magnitude: —</p><div class="plot-footer"><span id="histogramRails">Common stream rail counts: —</span><span id="analysisCost">Worker: —</span></div></section>
 </div>

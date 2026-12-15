@@ -561,6 +561,13 @@ td a{color:#80dce4}
 .zoom-fft-tools .field { margin:0; }
 .zoom-fft-tools input { width:8rem; }
 .zoom-fft-tools > small { flex:1 0 100%; color:var(--muted); }
+.snapshot-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.snapshot-pair > section + section { border-inline-start:1px solid var(--line); }
+.snapshot-pair h3 { margin:0; font-size:.9rem; }
+@media (max-width:720px) {
+  .snapshot-pair { grid-template-columns:minmax(0,1fr); }
+  .snapshot-pair > section + section { border-inline-start:0; }
+}
 #spectrumBody .plot-footer { font-size:.75rem; align-items:baseline; gap:.3rem 1rem; }
 #spectrum { cursor:crosshair; touch-action:pan-y; }
 .zoom-selection { position:absolute; pointer-events:none; background:#47cde34a; border-inline:1px solid #53cde5; z-index:2; }

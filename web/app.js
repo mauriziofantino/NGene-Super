@@ -619,6 +619,7 @@ function controls() {
   syncHistogramVisibility();
   syncWaveletVisibility();
   syncWaterfallSnapshot();
+  syncScalogramSnapshot();
   const ready = editable(), running = connected() && status?.state === 'running';
   const canEdit = draftEditable();
   const commandPending = httpBusy || pendingCommand !== null;
@@ -1200,14 +1201,18 @@ const plotIds=['spectrum','waterfall','waterfall3D'];
 const waveletIds=['scalogram','scalogram3D'];
 const waveletToggle=id=>$('show'+id[0].toUpperCase()+id.slice(1));
 const hasWavelet=()=>waveletIds.some(id=>waveletToggle(id).checked);
-let waveletFrame=null,waveletIdentity='',waveletSurface=null;
-const waveletBitmap=document.createElement('canvas'),wavelet3DBitmap=document.createElement('canvas');
+let waveletFrame=null,waveletIdentity='';
+const waveletBitmap=document.createElement('canvas');
+const waveletRelief={bitmap:document.createElement('canvas'),renderer:null};
+const scalogramSnapshotRelief={bitmap:document.createElement('canvas'),renderer:null};
 
 function acceptWavelet(frame,revision){
-  if(!(diagnosticInterest()&4)||!frame?.dbfs?.length||!(frame.sample_rate_hz>0))return;
-  const identity=[revision,frame.epoch,frame.sequence].join(':');
-  if(identity===waveletIdentity)return;
-  // The 3D renderer uses the first and last sequence to invalidate its cached mesh.
+  if(!frame?.dbfs?.length||!(frame.sample_rate_hz>0))return;
+  const identity=[status.run_id,revision,frame.epoch,frame.sequence].join(':');
+  const updateLive=!paused && (diagnosticMask()&4) && identity!==waveletIdentity;
+  const takeSnapshot=scalogramCapture?.after != null && BigInt(frame.sequence)>scalogramCapture.after;
+  if(!updateLive && !takeSnapshot)return;
+  // The relief renderer uses the first and last column's identity to invalidate its cached mesh.
   const columns=frame.dbfs.map(values=>({values,sequence:identity})),rate=frame.sample_rate_hz;
   const times=columns.map((_,index)=>Math.round(frame.first_offset+
     index*(frame.last_offset-frame.first_offset)/(columns.length-1)));
@@ -1218,68 +1223,93 @@ function acceptWavelet(frame,revision){
     const high = (frame.high_percent ?? 25) / 100;
     return (scale>=half?1:-1)*rate*low*(high/low)**(band/(half-1));
   });
-  waveletFrame={columns,times,rate,frequencies,family:frame.family || 'morlet',order:frame.order,gamma:frame.gamma};
-  waveletIdentity=identity;
-  drawWavelets();
+  const result={columns,times,rate,frequencies,family:frame.family || 'morlet',
+    order:frame.order,gamma:frame.gamma,firstSample:frame.first_sample,sequence:frame.sequence};
+  if(takeSnapshot) publishScalogramSnapshot(result);
+  if(updateLive){
+    waveletFrame=result;
+    waveletIdentity=identity;
+    drawWavelets();
+  }
 }
+
+function drawWaveletPlot(id, frame, lo, hi, relief){
+  const area=surface(id);
+  if(!area)return false;
+  const {ctx,left,top,bottom}=area,right=area.right-42;
+  if(!frame){
+    delete $(id).dataset.wavelet;
+    ctx.fillStyle='#8fa6ba';ctx.fillText('Waiting for I/Q',left,top+20);
+    return false;
+  }
+  const {columns,times,rate,frequencies}=frame;
+  const width=right-left,height=bottom-top;
+  if(width<=0 || height<=0)return false;
+  let projection;
+  if(relief){
+    try{
+      relief.renderer??=createWaterfallSurface(relief.bitmap);
+      const geometry=relief.renderer.draw([...columns].reverse(),frequencies.length,columns.length,
+        lo,hi,Math.max(1,Math.round(width)),Math.max(1,Math.round(height)));
+      projection=geometry.projection;
+      ctx.drawImage(relief.bitmap,left,top,width,height);
+    }catch(error){
+      delete $(id).dataset.wavelet;
+      ctx.fillStyle='#ffb4b8';ctx.fillText(error.message,left,top+20);
+      return false;
+    }
+  }else{
+    waveletBitmap.width=columns.length;waveletBitmap.height=frequencies.length;
+    const bitmap=waveletBitmap.getContext('2d'),image=bitmap.createImageData(columns.length,frequencies.length);
+    for(let col=0;col<columns.length;col++)for(let row=0;row<frequencies.length;row++){
+      const level=Math.max(0,Math.min(255,Math.round(255*(columns[col].values[row]-lo)/(hi-lo))));
+      const offset=4*((frequencies.length-1-row)*columns.length+col);
+      image.data.set(waterfallPalette[level],offset);
+      image.data[offset+3]=255;
+    }
+    bitmap.putImageData(image,0,0);
+    ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(waveletBitmap,left,top,width,height);
+  }
+  $(id).dataset.wavelet=frame.family;
+  drawColourBar({...area,right},projection?reliefPalette:waterfallPalette,lo,hi,true);
+  ctx.fillStyle='#a5bbce';
+  ctx.textAlign='left';
+  ctx.fillText('I/Q kHz',left,top-4);
+  ctx.textAlign='right';
+  const half = frequencies.length / 2;
+  const middle = Math.floor((half - 1) / 2);
+  for(const index of [0,middle,half-1,half,frequencies.length-1-middle,frequencies.length-1]){
+    const axis=2*index/(frequencies.length-1)-1;
+    const y=projection
+      ? top+(1-projectSurfacePoint(axis,0,1,{matrix:projection}).y)*height/2
+      : bottom-(index+0.5)/frequencies.length*height;
+    const khz=frequencies[index]/1000;
+    ctx.fillText(khz.toFixed(Math.abs(khz)>=100?0:Math.abs(khz)>=1?1:2),left-7,y+4);
+  }
+  const milliseconds=times.at(-1)/rate>=0.001;
+  const ticks=width<360?2:4;
+  for(let i=0;i<=ticks;i++){
+    const column=Math.round(i*(times.length-1)/ticks);
+    const position=projection?column/(times.length-1):(column+0.5)/times.length;
+    const time=times[column]*(milliseconds?1e3:1e6)/rate;
+    ctx.textAlign=i===0?'left':i===ticks?'right':'center';
+    ctx.fillText(time.toFixed(milliseconds?2:1)+(milliseconds?' ms':' µs'),left+position*width,bottom+18);
+  }
+  return true;
+}
+
 function drawWavelets(){
   if(!(diagnosticMask()&4))return;
   const lo = waveletDbMin.valueAsNumber, hi = waveletDbMax.valueAsNumber;
   if (!(lo < hi)) return;
+  const family = waveletFrame?.family ?? analysisConfig?.wavelet_family ?? 'morlet';
+  const order = waveletFrame?.order ?? analysisConfig?.wavelet_order ?? 4;
   for(const id of waveletIds){
     if(!waveletToggle(id).checked)continue;
-    const area=surface(id);
-    if(!area)continue;
-    const {ctx,left,top,bottom}=area,right=area.right-42;
-    const family = waveletFrame?.family ?? analysisConfig?.wavelet_family ?? 'morlet';
-    const order = waveletFrame?.order ?? analysisConfig?.wavelet_order ?? 4;
-    $(id+'Body').querySelector('[data-wavelet-family]').textContent = waveletLabel(family, order, waveletFrame?.gamma ?? analysisConfig?.wavelet_morse_gamma);
-    if(!waveletFrame){delete $(id).dataset.wavelet;ctx.fillStyle='#8fa6ba';ctx.fillText('Waiting for I/Q',left,top+20);continue;}
-    $(id).dataset.wavelet = family;
-    const {columns,times,rate,frequencies}=waveletFrame;
-    const width=right-left,height=bottom-top;
-    let projection;
-    if(id==='scalogram3D'){
-      try{
-        waveletSurface??=createWaterfallSurface(wavelet3DBitmap);
-        const geometry=waveletSurface.draw([...columns].reverse(),frequencies.length,columns.length,
-          lo,hi,Math.max(1,Math.round(width)),Math.max(1,Math.round(height)));
-        projection=geometry.projection;
-        ctx.drawImage(wavelet3DBitmap,left,top,width,height);
-      }catch(error){ctx.fillStyle='#ffb4b8';ctx.fillText(error.message,left,top+20);continue;}
-    }else{
-      waveletBitmap.width=columns.length;waveletBitmap.height=frequencies.length;
-      const bitmap=waveletBitmap.getContext('2d'),image=bitmap.createImageData(columns.length,frequencies.length);
-      for(let col=0;col<columns.length;col++)for(let row=0;row<frequencies.length;row++){
-        const level=Math.max(0,Math.min(255,Math.round(255*(columns[col].values[row]-lo)/(hi-lo))));
-        const offset=4*((frequencies.length-1-row)*columns.length+col);
-        image.data.set([...waterfallPalette[level],255],offset);
-      }
-      bitmap.putImageData(image,0,0);
-      ctx.imageSmoothingEnabled=false;
-      ctx.drawImage(waveletBitmap,left,top,width,height);
-    }
-    drawColourBar({...area,right},projection?reliefPalette:waterfallPalette,lo,hi,true);
-    ctx.fillStyle='#a5bbce';
-    ctx.textAlign='right';
-    const half = frequencies.length / 2;
-    const middle = Math.floor((half - 1) / 2);
-    for(const index of [0,middle,half-1,half,frequencies.length-1-middle,frequencies.length-1]){
-      const axis=2*index/(frequencies.length-1)-1;
-      const y=projection
-        ? top+(1-projectSurfacePoint(axis,0,1,{matrix:projection}).y)*height/2
-        : bottom-(index+0.5)/frequencies.length*height;
-      const khz=frequencies[index]/1000;
-      ctx.fillText(khz.toFixed(Math.abs(khz)>=100?0:Math.abs(khz)>=1?1:2),left-7,y+4);
-    }
-    const milliseconds=times.at(-1)/rate>=0.001;
-    for(let i=0;i<=4;i++){
-      const column=Math.round(i*(times.length-1)/4);
-      const position=projection?column/(times.length-1):(column+0.5)/times.length;
-      const time=times[column]*(milliseconds?1e3:1e6)/rate;
-      ctx.textAlign=i===0?'left':i===4?'right':'center';
-      ctx.fillText(time.toFixed(milliseconds?2:1)+(milliseconds?' ms':' µs'),left+position*width,bottom+18);
-    }
+    $(id+'Body').querySelector('[data-wavelet-family]').textContent = waveletLabel(family, order,
+      waveletFrame?.gamma ?? analysisConfig?.wavelet_morse_gamma);
+    drawWaveletPlot(id, waveletFrame, lo, hi, id==='scalogram3D' ? waveletRelief : null);
   }
 }
 const plotToggle=id=>$(id==='spectrum'?'showSpectrum':id==='waterfall'?'showWaterfall':'showWaterfall3D');
@@ -1324,7 +1354,10 @@ function diagnosticMask(){
   const visible=diagnosticVisibility() & monitoringLanes();
   return (visible&1&&diagnosticEnabled('spectrum_enabled')?1:0)|(visible&2&&diagnosticEnabled('histogram_enabled')?2:0)|(visible&4);
 }
-function diagnosticInterest(){return paused?0:diagnosticMask();}
+function diagnosticInterest(){
+  const snapshotInterest = scalogramCapture?.after != null && scalogramSnapshotEnabled() ? 4 : 0;
+  return (paused ? 0 : diagnosticMask()) | snapshotInterest;
+}
 /** Apply current server settings without replacing unrelated profile or diagnostic drafts. */
 function analysisProfileKey(name){return name==='fft_mode'?'dsp.spectrum_fft':`analysis.${name}`;}
 function acceptAnalysisConfig(result){
@@ -1450,8 +1483,8 @@ function renderAnalysis(a,configRevision=null){
   for (const id of ['analysis_spectrum_enabled', 'analysis_histogram_enabled']) {
     $(id)?.closest('.field')?.classList.toggle('hidden', usesWorkspaceLanes());
   }
-  if(paused || status?.modular && (!status.monitor_requested || status.state !== 'running'))return;
   acceptWavelet(a.wavelet,a.revision);
+  if(paused || status?.modular && (!status.monitor_requested || status.state !== 'running'))return;
   const mask=diagnosticMask();
   if(!mask)return;
   if(a.sequence==='0'){if(analysisSequence!=='0')resetAnalysis(a.config);return;}
@@ -1862,7 +1895,7 @@ function drawWaterfall3D(rowOffset=waterfallScroll.offset(performance.now())){
   waterfall3DRender={mode:'3d',...geometry,newest:waterfallHistory[0]?.sequence??null,oldest:waterfallHistory.at(-1)?.sequence??null};
 }
 let snapshotArmedRun = null, snapshotArmPending = false, snapshotCapturePending = false;
-let snapshotArmFailedRun = null, snapshotReliefRenderer, pendingWaterfallFrame;
+let snapshotArmFailedRun = null, snapshotReliefRenderer, frozenWaterfall;
 let snapshotRepeat = null, snapshotTimer;
 const snapshotButton = $('captureWaterfallSnapshot');
 const snapshotRepeatTime = $('snapshotRepeat');
@@ -1915,9 +1948,11 @@ function syncWaterfallSnapshot() {
   } else if (fftFits && snapshotMessage.textContent === shortSnapshot) {
     snapshotMessage.textContent = 'Ready to capture the latest contiguous samples.';
   }
-  if (!run) {
-    pendingWaterfallFrame = null;
+  if (frozenWaterfall && frozenWaterfall.frame.run_id !== run) {
+    frozenWaterfall = null;
     $('waterfallSnapshotPlots').hidden = true;
+  }
+  if (!run) {
     snapshotArmedRun = null;
     snapshotArmFailedRun = null;
     if (enabled) snapshotMessage.textContent = 'Start signal monitoring to capture a snapshot.';
@@ -1944,7 +1979,7 @@ snapshotOverlap.addEventListener('change', syncWaterfallSnapshot);
 snapshotToggle.addEventListener('change', () => {
   snapshotArmFailedRun = null;
   $('waterfallSnapshotBody').hidden = !snapshotToggle.checked;
-  if (snapshotToggle.checked) drawPendingWaterfallFrame();
+  if (snapshotToggle.checked) drawFrozenWaterfall();
   syncWaterfallSnapshot();
 });
 
@@ -1953,30 +1988,25 @@ function snapshotAxes(plot, frame, lo, hi, palette, projection) {
   const timeUs = 1e6 * (frame.frames - 1) * frame.hop / frame.sample_rate_hz;
   const halfWindowUs = 5e5 * frame.fft_size / frame.sample_rate_hz;
   ctx.fillStyle = '#9eb6c9';
+  const timeTicks = right - left < 360 ? 2 : 4;
   for (let tick = 0; tick <= 4; tick++) {
     const fraction = tick / 4;
     const y = Number.isFinite(projection) ? (top + bottom) / 2 + (0.5 - fraction) * (bottom - top) * projection :
       bottom - fraction * (bottom - top);
     ctx.textAlign = 'right';
     ctx.fillText(((fraction - 0.5) * frame.sample_rate_hz / 1000).toFixed(0), left - 6, y + 3);
-    const x = left + fraction * (right - left);
-    ctx.textAlign = tick === 0 ? 'left' : tick === 4 ? 'right' : 'center';
-    ctx.fillText((-halfWindowUs - timeUs * (1 - fraction)).toFixed(2) + ' \u00b5s', x, bottom + 17);
+    if (tick % (4 / timeTicks) === 0) {
+      const x = left + fraction * (right - left);
+      ctx.textAlign = tick === 0 ? 'left' : tick === 4 ? 'right' : 'center';
+      ctx.fillText((-halfWindowUs - timeUs * (1 - fraction)).toFixed(2) + ' \u00b5s', x, bottom + 17);
+    }
   }
   ctx.textAlign = 'left';
   ctx.fillText('I/Q kHz', left, top - 4);
   drawColourBar(plot, palette, Math.round(lo), Math.round(hi), false);
 }
 
-function drawPendingWaterfallFrame() {
-  if (!snapshotMonitorRun() || !pendingWaterfallFrame || !snapshotToggle.checked || activeWorkspaceView !== 'rf') return;
-  const frame = pendingWaterfallFrame;
-  pendingWaterfallFrame = null;
-  try { renderWaterfallSnapshot(frame); }
-  catch (error) { snapshotMessage.textContent = error.message; }
-}
-
-function renderWaterfallSnapshot(frame) {
+function prepareWaterfallSnapshot(frame) {
   const {bins, frames, levels_hex:hex} = frame;
   if (!Number.isInteger(bins) || !Number.isInteger(frames) || bins < 2 || bins > 512 ||
       frames < 2 || frames > 1024 || typeof hex !== 'string' || hex.length !== bins * frames * 2 ||
@@ -2016,20 +2046,29 @@ function renderWaterfallSnapshot(frame) {
     }
   }
   bitmapContext.putImageData(pixels, 0, 0);
-  $('waterfallSnapshotPlots').hidden = false;
+  for (const [index, row] of rows.entries()) row.sequence = frame.run_id + ':' + frame.first_sample + ':' + frame.fft_size + ':' + frame.hop + ':' + index;
+  return {frame, rows, bitmap, lo, hi};
+}
 
+function drawFrozenWaterfall() {
+  if (!frozenWaterfall || !snapshotToggle.checked || activeWorkspaceView !== 'rf') return;
+  const {frame, rows, bitmap, lo, hi} = frozenWaterfall;
   const map = surface('waterfallSnapshot');
   const relief = surface('waterfallSnapshot3D');
   if (!map || !relief) return;
   map.ctx.imageSmoothingEnabled = false;
   map.ctx.drawImage(bitmap, map.left, map.top, map.right - map.left, map.bottom - map.top);
   snapshotAxes(map, frame, lo, hi, waterfallPalette);
-  snapshotReliefRenderer ??= createWaterfallSurface(snapshotReliefBitmap);
-  for (const [index, row] of rows.entries()) row.sequence = frame.run_id + ':' + frame.first_sample + ':' + frame.fft_size + ':' + frame.hop + ':' + index;
-  const width = relief.right - relief.left, height = relief.bottom - relief.top;
-  const geometry = snapshotReliefRenderer.draw(rows, bins, frames, lo, hi, Math.round(width), Math.round(height), 0);
-  relief.ctx.drawImage(snapshotReliefBitmap, relief.left, relief.top, width, height);
-  snapshotAxes(relief, frame, lo, hi, reliefPalette, geometry.projection[1]);
+  try {
+    snapshotReliefRenderer ??= createWaterfallSurface(snapshotReliefBitmap);
+    const width = relief.right - relief.left, height = relief.bottom - relief.top;
+    const geometry = snapshotReliefRenderer.draw(rows, frame.bins, frame.frames, lo, hi,
+      Math.round(width), Math.round(height), 0);
+    relief.ctx.drawImage(snapshotReliefBitmap, relief.left, relief.top, width, height);
+    snapshotAxes(relief, frame, lo, hi, reliefPalette, geometry.projection[1]);
+  } catch (error) {
+    snapshotMessage.textContent = error.message;
+  }
 }
 
 async function captureWaterfallSnapshot(run, repeat) {
@@ -2042,11 +2081,12 @@ async function captureWaterfallSnapshot(run, repeat) {
       fft_size:Number(snapshotFft.value), overlap_percent:Number(snapshotOverlap.value)});
     if (run !== snapshotMonitorRun() || activeWorkspaceView !== 'rf' || !snapshotToggle.checked) return;
     if (repeat && repeat !== snapshotRepeat) return;
-    pendingWaterfallFrame = frame;
+    frozenWaterfall = prepareWaterfallSnapshot(frame);
+    $('waterfallSnapshotPlots').hidden = false;
     const us = samples => (1e6 * samples / frame.sample_rate_hz).toFixed(2);
     const group = frame.bins < frame.fft_size ? ' · display ' + (frame.sample_rate_hz / frame.bins / 1000).toFixed(2) + ' kHz/group' : '';
     snapshotMessage.textContent = `${us(frame.pairs)} \u00b5s captured · ${frame.frames} frames · Hann ${us(frame.fft_size)} \u00b5s · step ${us(frame.hop)} \u00b5s · Δf ${(frame.sample_rate_hz / frame.fft_size).toFixed(1)} Hz${group} · dBFS/bin · run ${frame.run_id} / sample ${frame.first_sample}`;
-    drawPendingWaterfallFrame();
+    drawFrozenWaterfall();
   } catch (error) {
     if (run === snapshotMonitorRun() && (!repeat || repeat === snapshotRepeat)) {
       snapshotMessage.textContent = error.message;
@@ -2076,6 +2116,116 @@ $('waterfallSnapshotForm').addEventListener('submit', event => {
   const interval = snapshotRepeatTime.valueAsNumber * 1000;
   if (interval > 0) snapshotRepeat = {run, interval};
   captureWaterfallSnapshot(run, snapshotRepeat);
+});
+
+let scalogramCapture = null, frozenScalogram = null, scalogramNotice = '';
+const scalogramSnapshotToggle = $('showScalogramSnapshot');
+const scalogramSnapshotButton = $('captureScalogramSnapshot');
+const scalogramSnapshotRepeat = $('scalogramSnapshotRepeat');
+const scalogramSnapshotPlots = $('scalogramSnapshotPlots');
+
+function scalogramSnapshotEnabled() {
+  return scalogramSnapshotToggle.checked && activeWorkspaceView === 'rf';
+}
+
+function cancelScalogramCapture() {
+  clearTimeout(scalogramCapture?.timer);
+  scalogramCapture = null;
+}
+
+function syncScalogramSnapshot() {
+  const run = snapshotMonitorRun();
+  const active = Boolean(monitoringLanes() & 4);
+  const enabled = scalogramSnapshotEnabled();
+  if (!run || (frozenScalogram && frozenScalogram.run !== run)) {
+    frozenScalogram = null;
+    scalogramNotice = '';
+  }
+  if (scalogramCapture && (!active || !enabled || scalogramCapture.run !== run)) {
+    cancelScalogramCapture();
+    scalogramNotice = '';
+  }
+  scalogramSnapshotPlots.hidden = !frozenScalogram;
+  scalogramSnapshotButton.disabled = !active || !enabled;
+  scalogramSnapshotButton.textContent = scalogramCapture ? 'Stop' : 'Start';
+  scalogramSnapshotRepeat.disabled = Boolean(scalogramCapture);
+  const message = !run ? 'Start signal monitoring to capture a snapshot.'
+    : !active ? 'Enable Wavelet transform under Analyses to run.'
+    : scalogramNotice || frozenScalogram?.description || 'Ready to capture the next wavelet frame.';
+  const label = $('scalogramSnapshotStatus');
+  if (label.textContent !== message) label.textContent = message;
+}
+
+function drawFrozenScalogram() {
+  if (!frozenScalogram || !scalogramSnapshotEnabled()) return;
+  const {frame, lo, hi} = frozenScalogram;
+  for (const [id, relief] of [['scalogramSnapshot', null], ['scalogramSnapshot3D', scalogramSnapshotRelief]]) {
+    if (drawWaveletPlot(id, frame, lo, hi, relief)) $(id).dataset.waveletSequence = frame.sequence;
+    else delete $(id).dataset.waveletSequence;
+  }
+}
+
+/** Subscribe to the next published wavelet observation after the current analysis sequence. */
+function waitForScalogram(capture) {
+  if (capture !== scalogramCapture) return;
+  capture.after = BigInt(status.analysis?.sequence ?? '0');
+  capture.started = performance.now();
+  scalogramNotice = 'Waiting for a new wavelet frame…';
+  const rate = status.analysis?.config?.wavelet_rate_hz ?? 4;
+  capture.timer = setTimeout(() => {
+    cancelScalogramCapture();
+    scalogramNotice = 'No new wavelet frame arrived. Check the input and wavelet settings.';
+    syncScalogramSnapshot();
+    requestStatus();
+  }, Math.max(15000, 3000 + 2000 / rate));
+  syncScalogramSnapshot();
+  requestStatus();
+}
+
+function publishScalogramSnapshot(frame) {
+  const capture = scalogramCapture;
+  clearTimeout(capture.timer);
+  capture.after = null;
+  const name = waveletLabel(frame.family, frame.order, frame.gamma);
+  const pairs = frame.times[0] + frame.times.at(-1) + 1;
+  frozenScalogram = {frame, run:capture.run, lo:capture.lo, hi:capture.hi,
+    description:name + ' · ' + pairs + ' I/Q pairs · sample ' + frame.firstSample};
+  scalogramNotice = '';
+  if (capture.interval > 0) {
+    capture.timer = setTimeout(() => waitForScalogram(capture),
+      Math.max(0, capture.interval - (performance.now() - capture.started)));
+  } else {
+    cancelScalogramCapture();
+  }
+  syncScalogramSnapshot();
+  drawFrozenScalogram();
+  requestStatus();
+}
+
+scalogramSnapshotToggle.addEventListener('change', () => {
+  $('scalogramSnapshotBody').hidden = !scalogramSnapshotToggle.checked;
+  syncScalogramSnapshot();
+  drawFrozenScalogram();
+  requestStatus();
+});
+$('scalogramSnapshotForm').addEventListener('submit', event => {
+  event.preventDefault();
+  if (scalogramCapture) {
+    cancelScalogramCapture();
+    scalogramNotice = frozenScalogram ? '' : 'Capture stopped.';
+    syncScalogramSnapshot();
+    requestStatus();
+    return;
+  }
+  if (scalogramSnapshotButton.disabled) return;
+  const lo = waveletDbMin.valueAsNumber, hi = waveletDbMax.valueAsNumber;
+  if (!(lo < hi)) {
+    scalogramNotice = 'Set the scalogram minimum below the maximum in Display settings.';
+    syncScalogramSnapshot();
+    return;
+  }
+  scalogramCapture = {run:snapshotMonitorRun(), interval:scalogramSnapshotRepeat.valueAsNumber * 1000, lo, hi};
+  waitForScalogram(scalogramCapture);
 });
 
 function animateWaterfallScroll(){
@@ -2447,6 +2597,14 @@ setInterval(() => { if (document.hidden || quitting) return; if (waiting && perf
 
 const plotResizeObserver=new ResizeObserver(schedulePlotDraw);
 for(const id of ['spectrum','waterfall','waterfall3D','histogramI','histogramQ',...waveletIds])plotResizeObserver.observe($(id));
+function drawFrozenSnapshots() {
+  drawFrozenWaterfall();
+  drawFrozenScalogram();
+}
+const snapshotResizeObserver = new ResizeObserver(() => requestAnimationFrame(drawFrozenSnapshots));
+for (const id of ['waterfallSnapshot','waterfallSnapshot3D','scalogramSnapshot','scalogramSnapshot3D']) {
+  snapshotResizeObserver.observe($(id));
+}
 let observedChannelId=0,observedSent=0,observedPending=false;
 receiverWorkspace = createReceiverWorkspace({
   async onOsnmaAccess(action, credentials) {
@@ -2482,7 +2640,7 @@ receiverWorkspace = createReceiverWorkspace({
     if (view === 'source' && !sharedTopics.has(selectedSettings)) selectSettings('source');
     if (view === 'setup' && sharedTopics.has(selectedSettings)) selectSettings('receiver');
     requestStatus();
-    if (view === 'rf') requestAnimationFrame(() => { drawAnalysis(); drawPendingWaterfallFrame(); });
+    if (view === 'rf') requestAnimationFrame(() => { drawAnalysis(); drawFrozenSnapshots(); });
     if (receiverWorkspace) controls();
   },
   onOpenSettings(topic) {
