@@ -1033,8 +1033,7 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
                               TNgPvtSnapshot *solution)
 {
     if (history->blocked || solution->available || !(sampleRate > 0) || !isfinite(sampleRate) ||
-        config->startMode != NG_START_ASSISTED || config->assistanceRadioOrbitOnly ||
-        (config->pvtMethod != NG_PVT_LMS && config->pvtMethod != NG_PVT_WEIGHTED_LMS)) {
+        config->startMode == NG_START_COLD || config->assistanceRadioOrbitOnly) {
         return;
     }
     const TNgPvtSnapshot *trusted = &history->trusted;
@@ -1162,9 +1161,13 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
     }
     NgAssistanceApplyIono(assistance, channels, now);
     TNgPvtSnapshot candidate;
-    NgPvtComputeEstimated(NULL, config->pvtMethod, channels, solution->epoch, solution->sample,
-                          sampleRate, config->broadcastIonosphere, config->preferGpsL1c,
-                          corrections, &candidate);
+    /* Evaluate the selected method on one epoch so that the qualification
+     * still requires current Doppler, and provisional ambiguities cannot
+     * affect the conventional estimator's history. */
+    TNgPvtEstimator provisionalEstimator = {0};
+    NgPvtComputeEstimated(&provisionalEstimator, config->pvtMethod, channels, solution->epoch,
+                          solution->sample, sampleRate, config->broadcastIonosphere,
+                          config->preferGpsL1c, corrections, &candidate);
     if (!NgPvtCodeQualified(&candidate) || !candidate.velocityAvailable ||
         hypot(hypot(candidate.ecef[0] - receiver[0], candidate.ecef[1] - receiver[1]),
               candidate.ecef[2] - receiver[2]) > radius) {

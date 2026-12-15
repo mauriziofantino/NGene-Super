@@ -824,13 +824,13 @@ async function refreshAssistanceStatus() {
         line('Active start mode ' + aid.mode + (aid.utc_measured_unix_s ?
           ' \u00b7 UTC corrected \u00b1' + aid.utc_uncertainty_s.toFixed(4) + ' s \u00b7 ' +
           new Date(aid.utc_measured_unix_s * 1000).toLocaleString() : ' \u00b7 host clock'));
-        if (aid.mode === 'assisted') {
+        if (aid.mode === 'assisted' || aid.mode === 'warm') {
           if (aid.doppler_bound_hz === 0)
-            line('Startup Doppler uncertainty is 0 Hz.');
-          else if (!aid.bounded_position)
-            line('Doppler acquisition needs a recent qualified fix or manual position and a positive position radius.');
-          else if (!['GPS','Galileo','BeiDou'].some(name => aid[name]?.valid_orbits > 0))
-            line('Doppler acquisition is waiting for valid broadcast orbits.');
+            line('Startup Doppler uncertainty is 0 Hz. The Doppler search uses its full grid.');
+          if (!aid.bounded_position)
+            line('A valid position and a positive radius are required for restricted Doppler and for a provisional fix at startup.');
+          if (!['GPS','Galileo'].some(name => aid[name]?.valid_orbits > 0))
+            line('No valid GPS or Galileo broadcast orbits available for startup assistance.');
         }
         for (const name of ['GPS','Galileo','BeiDou']) {
           const data = aid[name];

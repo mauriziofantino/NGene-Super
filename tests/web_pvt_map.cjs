@@ -63,7 +63,7 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   const labels = page.locator('.channel-list tbody td:nth-child(4)');
   assert.equal(await labels.first().textContent(), 'Acquisition');
   assert.equal(await labels.last().textContent(), 'Confirmed');
-  assert.equal(await labels.last().evaluate(cell=>getComputedStyle(cell).color),'rgb(101, 170, 255)');
+  assert.equal(await labels.last().evaluate(cell=>getComputedStyle(cell).color),'rgb(244, 188, 104)');
   assert.equal(await page.locator('[data-tracking-table]').getByText(/Full grid/i).count(), 0);
   assert.match(await labels.last().getAttribute('title'), /Code phase restricted/);
   await page.evaluate(() => {

@@ -192,6 +192,30 @@ iniziale, geometria e lunghezza della finestra. Per isolare i due effetti
 serve una serie a osservabili e seed identici.
 
 
+## Ordine degli eventi durante le cadute del fix
+
+Rilettura del 15 dicembre dei log HackRF a 8,1838 Msps, confrontando i
+campioni consecutivi della stessa assegnazione e dello stesso epoch.
+
+- Kalman statico, `assisted-user-profile-8m-online-cached/timeline.jsonl`.
+  Tra 100,79 e 101,06 s di parete, G06 e G29 rimangono in PLL mentre
+  il Doppler filtrato diminuisce di 44,0 e 43,1 Hz. I canali con TOW
+  passano da 8 a 1. La prima pubblicazione senza posizione arriva a
+  101,87 s, al campione PVT 819.216.000.
+- Nello stesso log, a 80,13 s il PLL passa da 16 a 7 canali e il TOW
+  scende da 9 a 0. Il salto di 35,5 Hz di G25 compare nello snapshot
+  a 80,66 s, insieme alla pubblicazione senza posizione.
+- FGO, `assisted-user-profile-8m-online-cached-fgo/timeline.jsonl`.
+  Tra 72,00 e 72,26 s il TOW scende da 5 a 0. La prima pubblicazione
+  senza posizione arriva a 72,53 s. Lo snapshot di perdita del TOW
+  mostra variazioni Doppler fino a 1,2 Hz tra assegnazioni comparabili.
+
+I contatori di gap e campioni persi sono a zero in queste finestre.
+Gli snapshot sono distanziati di circa 0,27 s e il PVT pubblica
+separatamente. L'ordine interno agli snapshot e la causa fisica restano
+da verificare sullo stesso flusso I/Q, allineando frequenza NCO,
+Doppler filtrato, stato PLL/holdover e TOW al contatore di campioni.
+
 ## Mappa PVT
 
 Il selettore conserva traccia, centro, stato del FIX e preferenza nel browser.

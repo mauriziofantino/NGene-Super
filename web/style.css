@@ -216,6 +216,7 @@ td a{color:#80dce4}
 .configuration-heading{padding:23px 24px 20px}
 .configuration-heading h2{font-size:21px;letter-spacing:-.4px}
 .settings-tabs{grid-template-columns:repeat(3,minmax(0,1fr));padding:0 22px 18px;gap:6px}
+#configurationView .settings-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}
 .settings-tabs button{font-size:10px;background:#0d1c2d;border-color:#2a4056;padding:11px 7px}
 .settings-tabs button.active{background:#173b4b;border-color:#4c9cb2;color:#99edf4}
 .settings-context{padding:22px 24px 0}
@@ -411,6 +412,7 @@ td a{color:#80dce4}
 .channel-list td.acquisition-active,[data-satellite-stages] .acquisition-active{color:#ff737f}
 .channel-list th:nth-child(4){width:190px}
 .channel-list td.confirmed-assisted{color:#65aaff;font-weight:600}
+.channel-list td.confirmed-warm{color:#f4bc68;font-weight:600}
 .channel-list td.confirmed{color:#fff;font-weight:600}
 .acquisition-legend{font-size:.875rem;line-height:1.55}
 #assistanceStatus{overflow-wrap:anywhere;line-height:1.6}

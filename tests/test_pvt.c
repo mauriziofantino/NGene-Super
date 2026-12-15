@@ -419,7 +419,7 @@ static void Fixture(unsigned mask, int rollover)
             for (unsigned slot = 0; slot < 10; ++slot) {
                 aided[slot].holdover = 0;
             }
-            /* One real TOW cannot qualify the remaining channels for warm PVT. */
+            /* Cached orbits alone cannot supply conventional per-channel TOW. */
             for (unsigned slotIndex = 1; slotIndex < 10; ++slotIndex) {
                 aided[slotIndex].navigation.towValid = 0;
             }
@@ -458,6 +458,29 @@ static void Fixture(unsigned mask, int rollover)
             assistance.manualRadiusMetres = 1000;
             static TNgTrackingSnapshot phases[64];
             memcpy(phases, aided, sizeof(phases));
+            const TNgStartMode modes[] = {NG_START_WARM, NG_START_ASSISTED};
+            for (size_t modeIndex = 0; modeIndex < sizeof(modes) / sizeof(modes[0]); ++modeIndex) {
+                for (TNgPvtMethod method = NG_PVT_LMS; method < NG_PVT_METHOD_COUNT; ++method) {
+                    TNgTrackingConfig startupProfile = profile;
+                    startupProfile.startMode = modes[modeIndex];
+                    startupProfile.pvtMethod = method;
+                    TNgCodeHistory startup = {0};
+                    TNgPvtSnapshot provisional = early;
+                    aided[0].navigation.howValid = 0;
+                    NgAssistanceResolveCodes(&assistance, &startup, aided, &startupProfile, 2400000,
+                                             now, NULL, &provisional);
+                    CHECK(!provisional.available);
+                    aided[0].navigation.howValid = 1;
+                    NgAssistanceResolveCodes(&assistance, &startup, aided, &startupProfile, 2400000,
+                                             now, NULL, &provisional);
+                    CHECK(provisional.available && provisional.startupAssistance &&
+                          provisional.method == method && provisional.provisionalCodes == 10);
+                    if (method == NG_PVT_FACTOR_GRAPH) {
+                        CHECK(provisional.graphEpochs == 1);
+                    }
+                    memcpy(aided, phases, sizeof(phases));
+                }
+            }
             /* A valid orbit cannot extend the lifetime of an expired ionosphere model. */
             for (unsigned slot = 0; slot < 10; ++slot) {
                 aided[slot].navigation.broadcast.ionoReceived = 0;

@@ -451,7 +451,7 @@ static void ComputePoolPvt(TNgPvtJob *job)
                           job->expected, job->sampleRate, job->config.broadcastIonosphere,
                           job->config.preferGpsL1c, corrections, solution);
     NgAssistanceValidateCodes(&job->codeHistory, job->slots, job->sampleRate, solution);
-    if (assisted && job->config.startMode != NG_START_WARM && !solution->available) {
+    if (assisted && !solution->available) {
         NgAssistanceResolveCodes(assistance, &job->codeHistory, job->aided, &job->config,
                                  job->sampleRate, job->now, corrections, solution);
     }
@@ -480,7 +480,7 @@ static void ComputePoolPvt(TNgPvtJob *job)
             }
         }
     }
-    if (assisted && job->config.startMode == NG_START_ASSISTED) {
+    if (assisted) {
         NgAssistanceCodeWindows(assistance, solution, job->now, job->code);
     }
     solution->egnosPrn = job->egnosPrn;
@@ -543,9 +543,6 @@ static void ApplyAcquisitionAssistance(TNgChannelPool *pool, double hostUnix)
                                           pool->config.assistanceDopplerHz, &dopplerHz[index],
                                           &rangeMetres[index], &halfWidthHz[index])) {
                 visible |= UINT64_C(1) << index;
-                if (pool->config.startMode == NG_START_WARM) {
-                    halfWidthHz[index] = pool->config.assistanceDopplerHz;
-                }
             }
         }
         NgAcquisitionAssistWindows(pool->acquisition[system - 1], visible, dopplerHz,
@@ -592,7 +589,7 @@ static void CollectPvt(TNgChannelPool *pool, int drain)
                sizeof(result->qualifiedPosition));
     }
     pool->pvt = *result;
-    if (!drain && pool->config.startMode == NG_START_ASSISTED && pool->assistance.path[0]) {
+    if (!drain && pool->config.startMode != NG_START_COLD && pool->assistance.path[0]) {
         for (unsigned bank = 0; bank < 2; ++bank) {
             NgAcquisitionCodeWindows(pool->acquisition[bank], &job->code[bank]);
         }

@@ -443,7 +443,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     document.querySelector('[data-pvt-model]').textContent=pvt?.model||'Waiting for validated navigation data and consistent ephemerides.';
     const pvtValues=document.querySelector('[data-pvt-values]');pvtValues.replaceChildren();
     if (pvt?.available && pvt.method) {
-      const methods = {lms: 'Least squares', weighted_lms: 'Weighted least squares',
+      const methods = {lms: 'Least Mean Square', weighted_lms: 'Weighted least squares',
         kalman_static: 'Kalman (static)', kalman_dynamic: 'Kalman (dynamic)', factor_graph: 'Factor graph (GNSS)'};
       const term = document.createElement('dt'), description = document.createElement('dd');
       term.textContent = 'Position estimator';
@@ -648,9 +648,10 @@ function updateTracking(channels, run, status) {
     const seed = t.acquisition_seed;
     if (running && stages.acquisition === 'Confirmed') {
       const cell = row.cells[3];
-      cell.classList.add(seed?.assisted ? 'confirmed-assisted' : 'confirmed');
+      const warm = status?.assistance?.mode === 'warm';
+      cell.classList.add(seed?.assisted ? (warm ? 'confirmed-warm' : 'confirmed-assisted') : 'confirmed');
       if (seed?.assisted) {
-        cell.title = 'Doppler rows skipped ' + seed.doppler_rows_saved +
+        cell.title = (warm ? 'Warm start' : 'Assisted start') + ' \u00b7 Doppler rows skipped ' + seed.doppler_rows_saved +
           ' \u00b7 Code phase ' + (seed.code_limited ? 'restricted' : 'unrestricted');
       }
     }

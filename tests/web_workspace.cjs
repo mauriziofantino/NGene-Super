@@ -220,7 +220,14 @@ histogram_update_hz=20
     assert.equal((await get('status')).state, 'stopped', 'Selecting module workspaces must not start the receiver');
 
     // Receiver configuration groups the full chain while keeping unavailable modules read-only.
+    const assertReceiverTabsOnOneRow = async () => {
+      const positions = await page.locator('#configurationView .settings-tabs button:visible')
+        .evaluateAll(tabs => tabs.map(tab => tab.getBoundingClientRect().top));
+      assert.equal(positions.length, 4);
+      assert.equal(new Set(positions).size, 1, 'Receiver configuration tabs share one row');
+    };
     await select('setup');
+    await assertReceiverTabsOnOneRow();
     assert.equal(await page.locator('#showConfiguration').getAttribute('aria-label'), 'Open GNSS Receiver workspace');
     assert.deepEqual(await page.locator('[data-settings]').evaluateAll(buttons => buttons.map(button => button.dataset.settings)), configurationTopics);
     const beforeConfiguration = writes.length;
@@ -492,6 +499,7 @@ histogram_update_hz=20
       'PNG and fullscreen controls stay clear of histogram annotations');
     await screenshot('workspace-rf-mobile-real-replay.png');
     await select('setup');
+    await assertReceiverTabsOnOneRow();
     for (const topic of ['source', ...referenceTopics]) {
       await select(topic === 'source' ? 'source' : 'setup');
       await page.locator(`[data-settings="${topic}"]`).click();
