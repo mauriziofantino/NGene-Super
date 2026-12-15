@@ -121,7 +121,8 @@ e i PRN previsti, limitati e confermati dall'inizio della sessione. I log
 `A-GNSS` riportano le variazioni. Per il singolo fix consultare
 `pvt.sky[].assisted_orbit` e `provisional_codes`.
 
-Nella lista canali **Confirmed** è blu se la ricerca riuscita ha saltato righe
+Nella lista canali **Acquisition** è rosso durante la ricerca.
+**Confirmed** è blu se la ricerca riuscita ha saltato righe
 Doppler o applicato una finestra di fase al massimo coarse. È bianco per una
 conferma senza restrizioni, incluso il ripiego dopo una ricerca assistita fallita. La sola precedenza per visibilità in Warm e
 l'uso di effemeridi nel PVT non cambiano il colore. Il tracking parte dal

@@ -51,7 +51,7 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   });
   const colors = await page.locator('.channel-list tbody td:nth-child(4)').evaluateAll(cells =>
     cells.map(cell => getComputedStyle(cell).color));
-  assert.deepEqual(colors, ['rgb(195, 214, 229)', 'rgb(101, 170, 255)']);
+  assert.deepEqual(colors, ['rgb(255, 115, 127)', 'rgb(101, 170, 255)']);
   await page.evaluate(() => {
     const snapshot = window.geometrySnapshot;
     snapshot.status.assistance = {mode:'warm', GPS:{predicted:[1]}};
@@ -63,6 +63,7 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   const labels = page.locator('.channel-list tbody td:nth-child(4)');
   assert.equal(await labels.first().textContent(), 'Acquisition');
   assert.equal(await labels.last().textContent(), 'Confirmed');
+  assert.equal(await labels.last().evaluate(cell=>getComputedStyle(cell).color),'rgb(101, 170, 255)');
   assert.equal(await page.locator('[data-tracking-table]').getByText(/Full grid/i).count(), 0);
   assert.match(await labels.last().getAttribute('title'), /Code phase restricted/);
   await page.evaluate(() => {

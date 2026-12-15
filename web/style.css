@@ -408,6 +408,7 @@ td a{color:#80dce4}
 .plot-fullscreen:is(:fullscreen,.plot-expanded) > svg { height:0; align-self:stretch; }
 .tracking-active{color:#34d399}
 .acquisition-active{color:#c3d6e5}
+.channel-list td.acquisition-active,[data-satellite-stages] .acquisition-active{color:#ff737f}
 .channel-list th:nth-child(4){width:190px}
 .channel-list td.confirmed-assisted{color:#65aaff;font-weight:600}
 .channel-list td.confirmed{color:#fff;font-weight:600}
