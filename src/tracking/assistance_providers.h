@@ -5,6 +5,7 @@
 #include "platform/platform.h"
 
 typedef struct TNgNativeProviders TNgNativeProviders;
+typedef void (*TNgAssistancePublish)(void *context, const TNgAssistance *cache);
 
 /** @brief Create state owned by the assistance worker. Returns NULL on allocation failure. */
 TNgNativeProviders *NgNativeProvidersCreate(void);
@@ -17,10 +18,13 @@ void NgNativeProvidersDestroy(TNgNativeProviders *state);
  * @param timeOnly Nonzero to poll SNTP alone during the initial UTC pass.
  * @param stop Atomic cancellation flag, retained until the worker joins.
  * @param cache Worker-owned import cache.
+ * @param publish Optional callback after a provider updates the import cache.
+ * @param context Borrowed callback context.
  * @return Nonzero if at least one orbit was added or updated.
  */
 int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgStartMode mode,
-                          TNgAtomicInt *stop, TNgAssistance *cache, int timeOnly);
+                          TNgAtomicInt *stop, TNgAssistance *cache, int timeOnly,
+                          TNgAssistancePublish publish, void *context);
 /** @brief Import supported broadcast orbit and clock records from NUL-terminated RINEX.
  * @param cache Worker-owned destination.
  * @param input Borrowed RINEX text.

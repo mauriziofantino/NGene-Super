@@ -548,12 +548,12 @@ histogram_update_hz=12
     await channels.fill(String(Number(originalChannels) + 1));
     assert(await page.locator('#apply').isEnabled());
     assert(await page.locator('#exportIni').isEnabled());
-    assert(await page.locator('#start').isDisabled());
+    assert(await page.locator('#start').isEnabled());
     assert.match((await get('config')).ini, new RegExp('channels=' + originalChannels + '\\b'));
-    await channels.fill(originalChannels);
     if (process.env.NGENE_WORKSPACE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_WORKSPACE_SCREENSHOTS, 'receiver-draft-with-monitor.png'), fullPage:true});
     await page.locator('#start').click();
     const both = await wait(s => s.receiver_active && s.monitor_active_mask === 3 && channelTracking(s), 'shared GPS tracking and RF');
+    assert.match((await get('config')).ini, new RegExp('channels=' + (Number(originalChannels) + 1) + '\\b'));
     await until(() => channels.isEnabled(), 'Next-run receiver draft remains editable during tracking');
     await page.locator('[data-settings="navigation"]').click();
     const startMode = page.locator('[name="navigation.start_mode"]');

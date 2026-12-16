@@ -157,14 +157,20 @@ static int NativeRinex(void)
             NgSleepMs(10);
         }
     }
-    NgAssistanceStopFeed(&reader);
     CHECK(imported);
+    uint64_t importBytes = 0;
+    for (unsigned attempt = 0; attempt < 400; ++attempt) {
+        if (NgRegularFile(reader.importPath, &importBytes) == 0 && importBytes > 0) {
+            break;
+        }
+        NgSleepMs(10);
+    }
+    NgAssistanceStopFeed(&reader);
     CHECK(reader.records[0][6].broadcast.eph.iode2 == 7);
     CHECK(reader.records[0][6].broadcast.eph.toe == toe);
     CHECK(reader.records[0][6].broadcast.ionoReceived);
     CHECK(reader.records[0][6].broadcast.iono.alphaGps[0] == 9e-9);
-    uint64_t importBytes = 0;
-    CHECK(NgRegularFile(reader.importPath, &importBytes) == 0 && importBytes > 0);
+    CHECK(importBytes > 0);
     NgDirectoryRemoveFile(directory, "test.rnx");
     NgDirectoryRemoveFile(directory, "assistance-providers.json");
     NgDirectoryRemoveFile(directory, "assistance-status.json");
@@ -218,12 +224,20 @@ int main(int argc, char **argv)
         static TNgAssistance feed;
         NgAssistanceOpen(&feed, argv[2], 1);
         NgAssistanceStartFeed(&feed, argv[2], NG_START_ASSISTED);
+        int firstOrbitReported = 0;
         for (unsigned attempt = 0; attempt < 1200; ++attempt) {
             NgAssistancePollFeed(&feed);
+            if (!firstOrbitReported && feed.records[0][6].broadcast.eph.iode2 == 7) {
+                puts("First provider orbit ready");
+                fflush(stdout);
+                firstOrbitReported = 1;
+            }
+            uint64_t importBytes = 0;
             if (feed.records[0][4].broadcast.eph.iode2 == 53 &&
                 feed.records[1][21].broadcast.eph.iode2 == 800 &&
                 feed.records[0][6].broadcast.eph.iode2 == 7 &&
-                feed.records[0][7].broadcast.eph.iode2 == 7) {
+                feed.records[0][7].broadcast.eph.iode2 == 7 &&
+                NgRegularFile(feed.importPath, &importBytes) == 0 && importBytes > 0) {
                 NgAssistanceStopFeed(&feed);
                 return 0;
             }

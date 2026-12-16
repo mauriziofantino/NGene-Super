@@ -499,7 +499,8 @@ void NgNativeProvidersDestroy(TNgNativeProviders *state)
 
 /** @brief Check profile settings and refresh due native providers. */
 int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgStartMode mode,
-                          TNgAtomicInt *stop, TNgAssistance *cache, int timeOnly)
+                          TNgAtomicInt *stop, TNgAssistance *cache, int timeOnly,
+                          TNgAssistancePublish publish, void *context)
 {
     static const char defaults[] =
         "{\"version\":1,\"providers\":[{\"name\":\"IGS/BKG rapid broadcast\",\"enabled\":true,"
@@ -597,11 +598,12 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
                 cJSON_DeleteItemFromObjectCaseSensitive(status, "in_progress");
                 const double interval = NumberValue(provider, "interval_seconds", 900, 1, 86400);
                 const char *error;
+                int updated = 0;
                 if (rinex) {
-                    error = RefreshRinex(state, provider, directory, gpsUtc, stop, cache, &changed,
+                    error = RefreshRinex(state, provider, directory, gpsUtc, stop, cache, &updated,
                                          report);
                 } else if (strcmp(protocol, "ntrip") == 0) {
-                    error = RefreshNtrip(state, provider, gpsUtc, stop, cache, &changed, report);
+                    error = RefreshNtrip(state, provider, gpsUtc, stop, cache, &updated, report);
                 } else if (sntp) {
                     const unsigned port = (unsigned)NumberValue(provider, "port", 123, 1, 65535);
                     const double timeout = NumberValue(provider, "timeout_seconds", 2, 1, 120);
@@ -611,6 +613,10 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
                                 : "SNTP measurement failed or was rejected";
                 } else {
                     error = "Unsupported provider protocol";
+                }
+                changed |= updated;
+                if (updated && publish && !NgAtomicGet(stop)) {
+                    publish(context, cache);
                 }
                 report->latency = (NgMonotonicSeconds() - started) * 1000;
                 report->succeeded = error ? previousSuccess : NgAssistanceHostTime();

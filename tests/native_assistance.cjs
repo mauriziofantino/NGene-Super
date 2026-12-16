@@ -42,6 +42,8 @@ function rtcm(gps) {
 }
 async function run() {
   const dir=fs.mkdtempSync(path.join(path.dirname(path.resolve(process.argv[2])),'provider-test-'));
+  let firstOrbitReady = false;
+  let releaseGalileo;
   const server=net.createServer(socket=>{
     let request='';
     socket.on('data',function receive(data) {
@@ -50,11 +52,15 @@ async function run() {
       socket.off('data',receive);
       const route=request.split(' ')[1];
       if(route==='/bad') return socket.end('HTTP/1.1 404 Missing\r\nContent-Length: 0\r\n\r\n');
-      const body=route==='/archive'?rinex('G07'):rtcm(route==='/gps');
-      socket.write(route==='/gal'?'ICY 200 OK\r\n':
-        'HTTP/1.1 200 OK\r\nContent-Length: '+body.length+'\r\n\r\n');
-      socket.write(body.subarray(0,4));
-      setTimeout(()=>socket.end(body.subarray(4)),10);
+      const send = () => {
+        const body=route==='/archive'?rinex('G07'):rtcm(route==='/gps');
+        socket.write(route==='/gal'?'ICY 200 OK\r\n':
+          'HTTP/1.1 200 OK\r\nContent-Length: '+body.length+'\r\n\r\n');
+        socket.write(body.subarray(0,4));
+        setTimeout(()=>socket.end(body.subarray(4)),10);
+      };
+      if (route === '/gal' && !firstOrbitReady) releaseGalileo = send;
+      else send();
     });
   });
   const host='127.0.0.1';
@@ -71,9 +77,18 @@ async function run() {
     ].map(p=>({...p,enabled:true,timeout_seconds:2,stream_seconds:1}));
     fs.writeFileSync(path.join(dir,'local.gz'),rinex('G08'));
     fs.writeFileSync(path.join(dir,'assistance-providers.json'),JSON.stringify({version:1,providers}));
-    const child=spawn(process.argv[2],['--providers-loopback',dir],{stdio:'inherit',windowsHide:true,
+    const child=spawn(process.argv[2],['--providers-loopback',dir],{stdio:['ignore','pipe','inherit'],windowsHide:true,
       env:{...process.env,no_proxy:'127.0.0.1',NO_PROXY:'127.0.0.1'}});
-    const [exit]=await once(child,'exit');
+    let output = '';
+    child.stdout.on('data', data => {
+      output += data.toString();
+      if (!firstOrbitReady && output.includes('First provider orbit ready')) {
+        firstOrbitReady = true;
+        releaseGalileo?.();
+      }
+    });
+    const [exit]=await once(child,'close');
+    assert(firstOrbitReady, 'First RINEX orbit was delivered before the last provider could respond');
     const status=JSON.parse(fs.readFileSync(path.join(dir,'assistance-status.json')));
     assert.equal(status.providers[0].http_status,404);
     assert.equal(status.providers[0].state,'error');

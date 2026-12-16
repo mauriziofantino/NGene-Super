@@ -347,6 +347,19 @@ double NgAssistanceNow(const TNgAssistance *assistance, double hostUnix)
     return age >= 0 && age < clock->validSeconds ? hostUnix + clock->offsetSeconds : hostUnix;
 }
 
+/** Publish an import before starting another potentially slow provider. */
+static void PublishImport(void *context, const TNgAssistance *snapshot)
+{
+    TNgAssistanceFeed *feed = context;
+    NgMutexLock(&feed->mutex);
+    if (memcmp(feed->records, snapshot->records, sizeof(feed->records))) {
+        memcpy(feed->records, snapshot->records, sizeof(feed->records));
+        feed->ready = 1;
+    }
+    feed->clock = snapshot->clock;
+    NgMutexUnlock(&feed->mutex);
+}
+
 /** Keep provider network transfers, filesystem work and parsing off the receiver thread. */
 static void FeedWorker(void *context)
 {
@@ -362,7 +375,8 @@ static void FeedWorker(void *context)
     if (providers && feed->mode == NG_START_ASSISTED) {
         snapshot->clock = LocalReference(feed);
         const double previous = snapshot->clock.measuredUnix;
-        NgNativeProvidersPoll(providers, feed->directory, feed->mode, &feed->stop, snapshot, 1);
+        NgNativeProvidersPoll(providers, feed->directory, feed->mode, &feed->stop, snapshot, 1,
+                              NULL, NULL);
         if (snapshot->clock.measuredUnix > previous) {
             SaveReference(feed, &snapshot->clock);
         }
@@ -377,10 +391,12 @@ static void FeedWorker(void *context)
             memset(snapshot, 0, sizeof(*snapshot));
             snapshot->clock = LocalReference(feed);
             const double previous = snapshot->clock.measuredUnix;
-            const int imported = Load(snapshot, feed->importPath, 0);
+            if (Load(snapshot, feed->importPath, 0)) {
+                PublishImport(feed, snapshot);
+            }
             int refreshed =
                 providers && NgNativeProvidersPoll(providers, feed->directory, feed->mode,
-                                                   &feed->stop, snapshot, 0);
+                                                   &feed->stop, snapshot, 0, PublishImport, feed);
             if (snapshot->clock.measuredUnix > previous) {
                 SaveReference(feed, &snapshot->clock);
             }
@@ -392,11 +408,6 @@ static void FeedWorker(void *context)
                 }
             }
             NgMutexLock(&feed->mutex);
-            if ((imported || refreshed) &&
-                memcmp(feed->records, snapshot->records, sizeof(feed->records))) {
-                memcpy(feed->records, snapshot->records, sizeof(feed->records));
-                feed->ready = 1;
-            }
             feed->clock = snapshot->clock;
             NgMutexUnlock(&feed->mutex);
             nextRead = now + 2.0;

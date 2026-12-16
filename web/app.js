@@ -68,7 +68,7 @@ let profileValidationRequested = false, analysisValidationRequested = false, pro
 let lastNotice = {error:false, owner:'receiver'};
 const analysisHelp = 'Runtime changes stay in this session. Save the full profile while stopped to persist them.';
 const profileParameterHelp = {
-  "frontend.type": "Select the SDR or file that supplies the shared I/Q stream. Apply the profile while the source is stopped.",
+  "frontend.type": "Select the SDR or file that supplies the shared I/Q stream. Saved source settings take effect the next time streaming starts.",
   "frontend.sample_rate_hz": "Complex I/Q pairs per second. It determines sample timing and how many samples each processing interval contains.",
   "frontend.center_frequency_hz": "Hardware tuning centre in the displayed RF units. Offset from the signal centre sets digital IF.",
   "hackrf.lna_gain_db": "Gain of the HackRF LNA stage in dB. Higher gain raises sample levels and can cause clipping.",
@@ -229,7 +229,7 @@ function attachFieldFeedback(input, wrapper) {
 }
 function profileSummary() {
   const first = profileErrors.values().next().value;
-  const message = first || profileRequestNotice?.message || (dirty ? 'Unsaved draft. Save an INI copy or apply it on the receiver.' : `Profile r${revision} · parameters lock during reception.`);
+  const message = first || profileRequestNotice?.message || (dirty ? 'Unsaved draft. Save an INI copy or apply it on the receiver.' : `Profile r${revision}`);
   const node = $('configMessage');
   if (node.textContent !== message) node.textContent = message;
   node.classList.toggle('error', Boolean(first || profileRequestNotice?.error));
@@ -644,7 +644,7 @@ function controls() {
   $('cancelCalibration').textContent = calibrationStopRequested ? 'Stopping…' : 'Stop calibration';
   $('apply').hidden = quitting || !token || !status;
   $('apply').disabled = !canEdit || !canSaveProfile();
-  $('apply').textContent = running ? 'Save for next start' : 'Apply & save on receiver';
+  $('apply').textContent = 'Apply & save on receiver';
   $('applyAndStart').disabled = !ready;
   updateSourceFields();
   moduleForm?.update($('configForm'), values, canEdit);
@@ -652,7 +652,7 @@ function controls() {
   const lockReason = profileConflict
     ? 'The receiver profile changed. Save your draft as INI, then reload to review the current profile.'
     : quitting ? 'Edit and save an INI here. Restart NGene and select Reconnect to save on the receiver.'
-    : status?.state === 'running' ? 'Save the profile now. The active stream uses its current settings until the next start.'
+    : status?.state === 'running' ? 'GNSS settings apply on the next GNSS Receiver start. RX settings apply on the next streaming start.'
     : '';
   if (lock.textContent !== lockReason) lock.textContent = lockReason;
   lock.hidden = !lockReason;
@@ -716,7 +716,7 @@ function updateModuleControls(ready, running, pending) {
       badge.dataset.state = label.toLowerCase();
     }
     const requested = module === 'receiver' ? status?.receiver_requested : status?.monitor_requested;
-    const canActivate = startable && (module === 'monitoring' ? monitorCanStart() : !receiverDraftDirty() || !running);
+    const canActivate = startable && (module !== 'monitoring' || monitorCanStart());
     const canDeactivate = online && !pending && !['starting', 'stopping'].includes(state) && requested;
     const turnOff = Boolean(requested);
     for (const button of document.querySelectorAll(`[data-module-action="${module}"]`)) {
@@ -797,7 +797,7 @@ async function applyConfig(validateOnly = false) {
       selectSettings(selectedSettings);
       syncPlotVisibility();
     }
-    const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `Profile r${revision} saved on the receiver for the next RX run.`;
+    const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `Profile r${revision} saved on the receiver.`;
     profileRequestNotice = {message,error:false}; profileSummary(); notice(message); log(validateOnly ? 'Configuration validated.' : `Configuration r${revision} saved.`);
     return true;
   } catch (error) { profileRequestNotice = {message:error.message,error:true}; profileSummary(); notice(error.message, true); log(error.message, true); }
@@ -944,7 +944,7 @@ function renderStatus(next) {
   $('runState').textContent = next.input_ended ? 'End of input' : ({stopped:'Idle', starting:'Starting', running:'Streaming', stopping:'Stopping', error:'Error'})[next.state];
   $('runState').dataset.state = next.state;
   $('runState').className = `state ${next.state}`;
-  $('revision').textContent = next.active_revision === '0' ? 'Not started yet' : `Active profile r${next.active_revision}`;
+  $('revision').textContent = next.active_revision === '0' ? 'Not started yet' : `RX profile r${next.active_revision}`;
   const source = savedValues['frontend.type'] || '—', fs = Number(savedValues['frontend.sample_rate_hz'] || 0), rf = Number(savedValues['frontend.center_frequency_hz'] || 0);
   const live = next.state === 'running';
   const hardware = live ? next.hardware_frequency_hz || rf : rf;
@@ -2307,8 +2307,7 @@ async function startRx(module) {
     return;
   }
   if (module === 'receiver' && status.state === 'running' && receiverDraftDirty()) {
-    notice('Stop streaming to apply the Receiver profile before starting.', true);
-    return;
+    if (!await applyConfig()) return;
   }
   if (status.state !== 'running') {
     if (dirty && !await applyConfig()) return;

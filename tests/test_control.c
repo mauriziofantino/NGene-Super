@@ -200,6 +200,30 @@ int main(void)
     CHECK(NgControlRequest(c, NG_CMD_STOP, revision, &id, &error) == NG_OK);
     WaitState(c, NG_STOPPED, NG_REC_OFF, &s);
     CHECK(s.commandOk);
+    /* Restart GNSS with a saved profile while the same stream and recorder run. */
+    CHECK(NgControlRequest(c, NG_CMD_RECEIVER_ON, revision, &id, &error) == NG_OK);
+    WaitState(c, NG_RUNNING, NG_REC_OFF, &s);
+    const uint64_t streamRunId = s.runId;
+    CHECK(s.receiverActive && s.activeStartMode == NG_START_ASSISTED);
+    CHECK(NgControlRequest(c, NG_CMD_RECORD_START, revision, &id, &error) == NG_OK);
+    WaitState(c, NG_RUNNING, NG_REC_ACTIVE, &s);
+    saved.tracking.startMode = NG_START_COLD;
+    CHECK(NgControlConfigure(c, &saved, revision, &error) == NG_OK);
+    NgControlConfig(c, &saved, &revision);
+    NgControlSnapshot(c, &s);
+    CHECK(s.activeStartMode == NG_START_ASSISTED && s.configuredStartMode == NG_START_COLD);
+    CHECK(NgControlRequest(c, NG_CMD_RECEIVER_OFF, revision, &id, &error) == NG_OK);
+    WaitState(c, NG_RUNNING, NG_REC_ACTIVE, &s);
+    CHECK(!s.receiverActive && s.runId == streamRunId);
+    CHECK(NgControlRequest(c, NG_CMD_RECORD_STOP, revision, &id, &error) == NG_OK);
+    WaitState(c, NG_RUNNING, NG_REC_OFF, &s);
+    const uint64_t streamSamples = s.receiver.processedSamples;
+    CHECK(NgControlRequest(c, NG_CMD_RECEIVER_ON, revision, &id, &error) == NG_OK);
+    WaitState(c, NG_RUNNING, NG_REC_OFF, &s);
+    CHECK(s.receiverActive && s.activeStartMode == NG_START_COLD && s.runId == streamRunId);
+    CHECK(s.receiver.processedSamples >= streamSamples);
+    CHECK(NgControlRequest(c, NG_CMD_STOP, revision, &id, &error) == NG_OK);
+    WaitState(c, NG_STOPPED, NG_REC_OFF, &s);
     /* Immediate cancellation is legal before or during frontend startup. */
     for (k = 0; k < 8; ++k) {
         CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);

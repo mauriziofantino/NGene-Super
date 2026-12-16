@@ -229,7 +229,8 @@ flowchart LR
    il lavoro di trasporto.
 2. Una sola pubblicazione atomica consolida i record di ciascun satellite in
    `navigation-import.txt` (NGNAV1). Orbita e clock avanzano insieme. Il
-   confronto controlla le rispettive epoche e conserva la consistenza del
+   ricevitore riceve gli aggiornamenti in memoria dopo ogni provider utile,
+   mentre il file viene consolidato a fine giro. Il confronto controlla le rispettive epoche e conserva la consistenza del
    record broadcast. La stessa cache serve acquisizione e PVT, quindi il
    PVT non esegue un download separato. Ogni provider segue la propria cadenza. Il ricevitore preferisce i dati radio a parità di generazione. L’età massima generale della cache è due ore.
 3. Il worker C legge gli snapshot. Il thread ricevitore usa un try-lock per

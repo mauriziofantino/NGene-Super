@@ -533,16 +533,21 @@ static void DestroyChannels(TNgControl *c)
 }
 
 /** Initialize the original composite registrations against the already applied stream format. */
-static int CreateChannels(TNgControl *c, TNgError *error)
+static int CreateChannels(TNgControl *c, const TNgConfig *config, TNgError *error)
 {
+    TNgConfig receiverConfig = *config;
+    receiverConfig.acquisition.enabled = 1;
+    receiverConfig.galileoAcquisition.enabled = 1;
+    receiverConfig.beidouAcquisition.enabled = 1;
+    receiverConfig.tracking.enabled = 1;
     size_t acquisitionCount = 0;
     int result = NG_OK;
     if (result == NG_OK) {
-        result = NgAcquisitionCreate(&c->runConfig.acquisition, &c->info, &c->acquisition,
+        result = NgAcquisitionCreate(&receiverConfig.acquisition, &c->info, &c->acquisition,
                                      &c->channels[acquisitionCount], error);
         if (result == NG_OK && c->acquisition) {
             result =
-                NgTrackingBankCreate(&c->runConfig.tracking, &c->info, c->acquisition,
+                NgTrackingBankCreate(&receiverConfig.tracking, &c->info, c->acquisition,
                                      &c->channels[acquisitionCount], &c->trackingBanks[0], error);
         }
         if (c->acquisition) {
@@ -550,12 +555,12 @@ static int CreateChannels(TNgControl *c, TNgError *error)
         }
     }
     if (result == NG_OK) {
-        result = NgAcquisitionCreateGalileo(&c->runConfig.galileoAcquisition, &c->info,
+        result = NgAcquisitionCreateGalileo(&receiverConfig.galileoAcquisition, &c->info,
                                             &c->galileoAcquisition, &c->channels[acquisitionCount],
                                             error);
         if (result == NG_OK && c->galileoAcquisition) {
             result =
-                NgTrackingBankCreate(&c->runConfig.tracking, &c->info, c->galileoAcquisition,
+                NgTrackingBankCreate(&receiverConfig.tracking, &c->info, c->galileoAcquisition,
                                      &c->channels[acquisitionCount], &c->trackingBanks[1], error);
         }
         if (c->galileoAcquisition) {
@@ -567,11 +572,11 @@ static int CreateChannels(TNgControl *c, TNgError *error)
     }
     if (result == NG_OK) {
         result =
-            NgAcquisitionCreateBeidou(&c->runConfig.beidouAcquisition, &c->info,
+            NgAcquisitionCreateBeidou(&receiverConfig.beidouAcquisition, &c->info,
                                       &c->beidouAcquisition, &c->channels[acquisitionCount], error);
         if (result == NG_OK) {
             result =
-                NgTrackingBankCreate(&c->runConfig.tracking, &c->info, c->beidouAcquisition,
+                NgTrackingBankCreate(&receiverConfig.tracking, &c->info, c->beidouAcquisition,
                                      &c->channels[acquisitionCount++], &c->trackingBanks[2], error);
         }
         if (result == NG_OK) {
@@ -628,7 +633,10 @@ static int ChannelWork(void *context, const TNgIqView *view, TNgError *error)
 static void PrepareLiveChannels(TNgControl *control)
 {
     TNgError error = {{0}};
-    const int result = CreateChannels(control, &error);
+    NgMutexLock(&control->mutex);
+    const TNgConfig receiverConfig = control->config;
+    NgMutexUnlock(&control->mutex);
+    const int result = CreateChannels(control, &receiverConfig, &error);
     if (result != NG_OK) {
         DestroyChannels(control);
     }
@@ -636,6 +644,7 @@ static void PrepareLiveChannels(TNgControl *control)
     if (control->status.state == NG_RUNNING && !NgAtomicGet(&control->done)) {
         if (result == NG_OK) {
             ClearChannels(control);
+            control->status.activeStartMode = receiverConfig.tracking.startMode;
             NgAtomicSet(&control->receiverRequested, 1);
         } else {
             control->status.receiverError = 1;
@@ -660,10 +669,6 @@ static void ReceiverWorker(void *context)
     NgThreadSchedulingPriority(1);
     TNgControl *c = context;
     c->channelsAttached = 0;
-    c->runConfig.acquisition.enabled = 1;
-    c->runConfig.galileoAcquisition.enabled = 1;
-    c->runConfig.beidouAcquisition.enabled = 1;
-    c->runConfig.tracking.enabled = 1;
     TNgFrontend source;
     TNgConditioner conditioner = NgConditionerBypass();
     TNgReceiverHooks hooks = {c, 1, Started, Block, Progress, RawBlock, Backpressure, ChannelWork};
@@ -691,7 +696,7 @@ static void ReceiverWorker(void *context)
         }
         if (c->workerResult == NG_OK && NgAtomicGet(&c->stop) == 0) {
             if (NgAtomicGet(&c->receiverRequested)) {
-                c->workerResult = CreateChannels(c, &c->workerError);
+                c->workerResult = CreateChannels(c, &c->runConfig, &c->workerError);
                 if (c->workerResult == NG_OK) {
                     (void)ChannelWork(c, NULL, &c->workerError);
                 } else {
@@ -1235,6 +1240,10 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
             }
             if (command == NG_CMD_RECEIVER_ON || command == NG_CMD_RECEIVER_OFF) {
                 int requested = command == NG_CMD_RECEIVER_ON;
+                if (!requested && running && control->status.receiverActive) {
+                    /* Keep the input available across an explicit GNSS restart. */
+                    control->holdInput = 1;
+                }
                 control->status.receiverError = 0;
                 if (running && requested == control->status.receiverActive) {
                     control->status.receiverRequested = requested;
@@ -1274,6 +1283,7 @@ int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
             return NG_OK;
         }
         control->runConfig = control->config;
+        control->status.activeStartMode = control->runConfig.tracking.startMode;
         control->liveAnalysis = control->runConfig.analysis;
         snprintf(control->status.outputDirectory, sizeof(control->status.outputDirectory), "%s",
                  control->runConfig.recordingDirectory);
@@ -1338,7 +1348,6 @@ void NgControlSnapshot(TNgControl *control, TNgControlStatus *status)
     }
     *status = control->status;
     status->configuredStartMode = control->config.tracking.startMode;
-    status->activeStartMode = control->runConfig.tracking.startMode;
     status->activeReplay = control->runConfig.frontend == NG_FRONTEND_FILE;
     NgMutexUnlock(&control->mutex);
 }
@@ -1548,7 +1557,7 @@ void NgControlAnalysisSettings(TNgControl *control, TNgAnalysisConfig *config, u
 }
 
 /**
- * @brief Validate and atomically persist the profile for the next receiver run.
+ * @brief Validate and atomically persist the profile for subsequent GNSS and stream starts.
  *
  * @details
  * Accepts a stable running, stopped or failed receiver at the expected revision. Prepares the
@@ -1617,7 +1626,7 @@ int NgControlConfigure(TNgControl *control, const TNgConfig *config, uint64_t ex
         }
         ++control->status.revision;
         snprintf(control->status.message, sizeof(control->status.message),
-                 "Configuration saved; applies on next Start");
+                 "Profile saved for subsequent starts");
     } else {
         (void)remove(temporary);
     }

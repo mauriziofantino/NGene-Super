@@ -21,7 +21,8 @@ bladeRF RX0, fixed-profile SiGe, and optional USB ADALM-Pluto inputs; file repla
 browser diagnostics; and modular DSP and channel interfaces.
 
 The web Receiver supports editing, exporting and saving the loaded RX and GNSS profile
-while streaming. The active stream keeps its settings until the next start. After a terminal
+while streaming. GNSS settings take effect on the next GNSS module start. Input settings
+apply when streaming starts. After a terminal
 shutdown the same browser tab can export its draft, reconnect and save. Channel diagnostics
 show the acquisition seed for the active tracking assignment. The Zoom FFT
 validation covers synthetic and recorded SiGe I/Q on Windows. Live USB and
