@@ -30,6 +30,7 @@ typedef struct {
     double manualPosition[3];  /**< Optional configured WGS84 ECEF prior in metres. */
     double manualRadiusMetres; /**< Three-dimensional error bound; zero means unknown. */
     int useCachedPosition;     /**< Use the cached fix with an explicit position error bound. */
+    int assistedStartup;       /**< Assisted may test the configured radius around an older fix. */
     int livePosition;          /**< Position has been refreshed by the current receiver session. */
     char importPath[384];      /**< Profile-local web/manual navigation input. */
     char path[384];            /**< Profile-local cache destination; empty for replay. */
@@ -49,8 +50,13 @@ typedef struct {
 
 /** Bounded, receiver-owned state. Never persisted or shared with the navigation decoder. */
 typedef struct {
-    TNgCodeDecision pending[64]; /**< Decisions waiting for measured time. */
-    TNgPvtSnapshot trusted;      /**< Latest redundant, conventional code and Doppler epoch. */
+    TNgCodeDecision pending[64];      /**< Decisions waiting for measured time. */
+    TNgPvtSnapshot trusted;           /**< Latest redundant, conventional code and Doppler epoch. */
+    uint64_t trialEpoch, trialSample; /**< Previous independent coarse-time trial. */
+    double trialTime;                 /**< Coarse reception estimate [s of week]. */
+    double trialPosition[3];          /**< Trial position [m ECEF], never used as a prior. */
+    double trialVelocity[3];          /**< Trial velocity [m/s ECEF]. */
+    double relativePeriod; /**< Common ambiguity [s] until a label anchors the pending cohort. */
     int blocked; /**< Contradiction inhibits further assistance until conventional recovery. */
 } TNgCodeHistory;
 
@@ -69,7 +75,7 @@ void NgAssistanceValidateCodes(TNgCodeHistory *history, const TNgTrackingSnapsho
  * @param channels Private copy with the conventional broadcast selection, modified in place.
  * @param config Receiver settings, including the selected epoch solver.
  * @param sampleRate Native samples per second.
- * @param now Current UTC used only for cache freshness.
+ * @param now Coarse UTC for freshness and the initial orbit epoch.
  * @param corrections Borrowed optional augmentation state.
  * @param solution Conventional result, replaced only on successful validation.
  */
@@ -131,6 +137,10 @@ void NgAssistanceSetPosition(TNgAssistance *assistance, const TNgTrackingConfig 
 
 /** Return the selected ECEF prior for the user-specified bound, or NULL when unavailable. */
 const double *NgAssistanceBoundedPosition(const TNgAssistance *assistance, double now);
+/** Return one for a healthy historical GPS or Galileo orbit usable only for acquisition. */
+int NgAssistanceSearchOnly(const TNgAssistance *assistance, unsigned system, unsigned prn,
+                           double now);
+
 /** @brief Compute a coarse Doppler prediction and propagate a position error bound if available.
  * @param assistance Receiver cache and current UTC reference.
  * @param system Tracked constellation.
@@ -146,6 +156,19 @@ const double *NgAssistanceBoundedPosition(const TNgAssistance *assistance, doubl
 int NgAssistancePredictWindow(const TNgAssistance *assistance, unsigned system, unsigned prn,
                               TNgGpsSignal signal, double hostUnix, double unmodelledHz,
                               double *doppler, double *range, double *halfWidth);
+/** @brief Estimate a common L1/E1 oscillator offset from independent tracked PRNs.
+ * @param[in] assistance Receiver-local model and bounded position.
+ * @param[in] channels Original tracking snapshots.
+ * @param[in] epoch Stream continuity generation.
+ * @param[in] sample Current common sample index.
+ * @param[in] sampleRate Sample rate in Hz.
+ * @param[in] hostUnix Uncorrected host UTC seconds.
+ * @param[out] offset Median measured minus predicted frequency [Hz] for search only.
+ * @return One if three or more independent channels agree and form a majority.
+ */
+int NgAssistanceCarrierOffset(const TNgAssistance *assistance,
+                              const TNgTrackingSnapshot channels[64], uint64_t epoch,
+                              uint64_t sample, double sampleRate, double hostUnix, double *offset);
 /** Predict visibility and range-rate Doppler from the cached live ECEF position. */
 int NgAssistancePredict(const TNgAssistance *assistance, unsigned system, unsigned prn,
                         TNgGpsSignal signal, double now, double *doppler, double *range);

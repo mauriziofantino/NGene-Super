@@ -21,6 +21,7 @@ typedef struct {
     int started, stop, ready, done; /**< Lifecycle and handoff, protected by mutex after startup. */
     uint64_t generation;            /**< Local gap serial, even if a source reuses its epoch. */
     uint64_t epoch, expected;       /**< Exact common sample in the source generation. */
+    double hostUnix;                /**< Uncorrected reference used for acquisition predictions. */
     double sampleRate, now;   /**< Sample rate and live cache timestamp, zero time in replay. */
     TNgTrackingConfig config; /**< Frozen profile. */
     const TNgAssistance *assistance; /**< Owner pins the cache while the job is in flight. */
@@ -37,17 +38,19 @@ typedef struct {
 
 /** Receiver-owned pool. All allocation/assignment happens outside DSP jobs. */
 typedef struct {
-    TNgEgnos *egnos;               /**< Optional GPS L1 augmentation channel. */
-    TNgPvtJob navigation;          /**< One bounded PVT worker per linked pool. */
-    int inFlight;                  /**< Only the owner changes submission state. */
-    uint64_t generation;           /**< Incremented on every continuity loss. */
-    TNgPvtSnapshot pvt;            /**< Last published solution. */
-    TNgAssistance assistance;      /**< Pinned until the job completes. */
-    double sampleRate;             /**< Actual source pairs per second. */
-    uint64_t lastPvtSample;        /**< Last periodic solver invocation. */
-    TNgTrackingConfig config;      /**< Frozen total capacity and reservations. */
-    TNgTracking *tracking[64];     /**< One reusable private workspace per receiver slot. */
-    TNgChannel jobs[64];           /**< Stable identities independent of constellation. */
+    TNgEgnos *egnos;           /**< Optional GPS L1 augmentation channel. */
+    TNgPvtJob navigation;      /**< One bounded PVT worker per linked pool. */
+    int inFlight;              /**< Only the owner changes submission state. */
+    uint64_t generation;       /**< Incremented on every continuity loss. */
+    TNgPvtSnapshot pvt;        /**< Last published solution. */
+    TNgAssistance assistance;  /**< Pinned until the job completes. */
+    double sampleRate;         /**< Actual source pairs per second. */
+    double searchOffsetHz;     /**< First common L1/E1 error estimated in this continuity epoch. */
+    int haveSearchOffset;      /**< Only one centre adjustment per continuous startup. */
+    uint64_t lastPvtSample;    /**< Last periodic solver invocation. */
+    TNgTrackingConfig config;  /**< Frozen total capacity and reservations. */
+    TNgTracking *tracking[64]; /**< One reusable private workspace per receiver slot. */
+    TNgChannel jobs[64];       /**< Stable identities independent of constellation. */
     TNgTrackingSnapshot slots[64]; /**< Copied observation state. */
     unsigned reservation[64];      /**< 0 shared, 1 GPS, 2 Galileo. */
     TNgChannel
@@ -166,6 +169,8 @@ static int Frame(TNgChannelPool *pool, const TNgIqView *window, TNgError *error)
         ++pool->generation;
         memset(&pool->pvt, 0, sizeof(pool->pvt));
         pool->lastPvtSample = 0;
+        pool->haveSearchOffset = 0;
+        pool->searchOffsetHz = 0;
         const TNgCodeWindows empty = {0};
         for (unsigned bank = 0; bank < 2; ++bank) {
             NgAcquisitionCodeWindows(pool->acquisition[bank], &empty);
@@ -460,6 +465,11 @@ static void ComputePoolPvt(TNgPvtJob *job)
     if (assistance->path[0] && job->config.startMode != NG_START_COLD) {
         solution->boundedPosition = NgAssistanceBoundedPosition(assistance, job->now) != NULL;
         solution->assistanceDopplerHz = job->config.assistanceDopplerHz;
+        if (job->config.startMode == NG_START_ASSISTED && solution->assistanceDopplerHz > 0) {
+            solution->haveSearchOffset = NgAssistanceCarrierOffset(
+                assistance, job->slots, job->epoch, job->expected, job->sampleRate, job->hostUnix,
+                &solution->searchOffsetHz);
+        }
         const TNgAssistTime *clock = &assistance->clock;
         const double age = job->now - clock->offsetSeconds - clock->measuredUnix;
         if (age >= 0 && age < clock->validSeconds) {
@@ -469,6 +479,8 @@ static void ComputePoolPvt(TNgPvtJob *job)
         for (unsigned system = 1; system <= NG_CONSTELLATION_COUNT; ++system) {
             const unsigned last = NgConstellationPrnLimit((TNgConstellation)system);
             for (unsigned prn = 1; prn <= last; ++prn) {
+                solution->searchOnlyCache[system - 1] +=
+                    NgAssistanceSearchOnly(assistance, system, prn, job->now) != 0;
                 solution->validCache[system - 1] +=
                     NgAssistanceBroadcast(assistance, system, prn, NG_GPS_L1_CA, job->now) != NULL;
             }
@@ -536,6 +548,9 @@ static void ApplyAcquisitionAssistance(TNgChannelPool *pool, double hostUnix)
             if (NgAssistancePredictWindow(&pool->assistance, system, prn, NG_GPS_L1_CA, hostUnix,
                                           pool->config.assistanceDopplerHz, &dopplerHz[index],
                                           &rangeMetres[index], &halfWidthHz[index])) {
+                if (system == NG_CONSTELLATION_GPS || system == NG_CONSTELLATION_GALILEO) {
+                    dopplerHz[index] += pool->searchOffsetHz;
+                }
                 visible |= UINT64_C(1) << index;
             }
         }
@@ -572,6 +587,14 @@ static void CollectPvt(TNgChannelPool *pool, int drain)
     }
     TNgPvtSnapshot *result = &job->solution;
     result->publishedSeconds = NgMonotonicSeconds();
+    int refresh = 0;
+    if (!pool->haveSearchOffset && result->haveSearchOffset) {
+        pool->searchOffsetHz = result->searchOffsetHz;
+        pool->haveSearchOffset = 1;
+        refresh = 1;
+    }
+    result->searchOffsetHz = pool->searchOffsetHz;
+    result->haveSearchOffset = pool->haveSearchOffset;
     if (NgPvtCodeQualified(result)) {
         result->qualifiedSample = result->sample;
         result->qualifiedPosition[0] = result->latitude;
@@ -591,20 +614,24 @@ static void CollectPvt(TNgChannelPool *pool, int drain)
     if (NgPvtCodeQualified(&pool->pvt) && pool->assistance.path[0]) {
         const int hadLivePosition = pool->assistance.livePosition;
         NgAssistanceUpdate(&pool->assistance, NULL, &pool->pvt, job->now);
-        if (!drain && !hadLivePosition && pool->config.startMode != NG_START_COLD) {
-            ApplyAcquisitionAssistance(pool, NgAssistanceHostTime());
-        }
+        refresh |= !hadLivePosition && pool->config.startMode != NG_START_COLD;
+    }
+    if (!drain && refresh) {
+        ApplyAcquisitionAssistance(pool, NgAssistanceHostTime());
     }
 }
 
-/** Submit at most one snapshot per second of signal. Never queue work behind
+/** Poll at 5 Hz during Assisted startup, then return to 1 Hz. Never queue work behind
  * a stalled solver. The provider only writes its private feed until our next poll. */
 static void SchedulePvt(TNgChannelPool *pool)
 {
     CollectPvt(pool, 0);
+    const int starting = pool->config.startMode == NG_START_ASSISTED && pool->assistance.path[0] &&
+                         !pool->pvt.available && !pool->pvt.qualifiedSample;
+    const double interval = starting ? 0.2 * pool->sampleRate : pool->sampleRate;
     if (!pool->haveWindow || pool->inFlight ||
         (pool->lastPvtSample && pool->expected >= pool->lastPvtSample &&
-         (double)(pool->expected - pool->lastPvtSample) < pool->sampleRate)) {
+         (double)(pool->expected - pool->lastPvtSample) < interval)) {
         return;
     }
     TNgPvtJob *job = &pool->navigation;
@@ -616,6 +643,7 @@ static void SchedulePvt(TNgChannelPool *pool)
         memset(&job->codeHistory, 0, sizeof(job->codeHistory));
     }
     const double hostUnix = pool->assistance.path[0] ? NgAssistanceHostTime() : 0;
+    job->hostUnix = hostUnix;
     if (pool->assistance.path[0] && pool->config.startMode != NG_START_COLD &&
         NgAssistancePollFeed(&pool->assistance)) {
         ApplyAcquisitionAssistance(pool, hostUnix);

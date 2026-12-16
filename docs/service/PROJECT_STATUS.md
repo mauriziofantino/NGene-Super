@@ -223,8 +223,11 @@ qualification remain open.
 Live startup offers [Cold, Warm and Assisted (A-GNSS)](STARTUP_ASSISTANCE.md).
 Warm and Assisted share local navigation data and native C11 RINEX refresh. The receiver no longer launches an interpreter. HTTP(S) and NTRIP use libcurl, and compressed RINEX uses libarchive when available.
 Assisted can also use configured NTRIP/RTCM and SNTP providers.
-Assisted retains valid local position, orbits and time offline. It can use a parity-checked GPS HOW with bounded prior
-position and measured code phase for provisional LMS or weighted LMS.
+Assisted can use older GPS and Galileo orbits for the first acquisition search
+while enforcing a separate two-hour limit on navigation reuse. With a bounded
+position, fresh orbits and redundant tracked codes, it can estimate the common
+epoch before a GPS HOW or decoded TOW. All five estimators can return a
+provisional fix. [Live HackRF evidence](validation/ASSISTED_2026-12-16.md).
 Conventional time validation and fallback remain independent. Pilot peak
 checks at B1C handover corrected the historical C32 and C12 discrepancies.
 Channel colors show actual Doppler or code restrictions, independently of visibility order.
@@ -234,7 +237,7 @@ and OpenFreeMap vector styles including 3D buildings. The auxiliary
 EGNOS channel publishes the same tracking state as the main slots.
 [Windows live and replay checks](validation/REGRESSION_2026-12-14.md) document
 the observed RF timing losses and remaining deadline excursions.
-A hard 1 ms deadline, unanchored UTC starts and native Linux and macOS
+A hard 1 ms deadline, absolute sample timestamps and native Linux and macOS
 qualification remain open. [TTFF validation](validation/TTFF_HACKRF_2026-12-12.md).
 
 PLL power qualification and bounded loss/reacquisition now release failed slots;

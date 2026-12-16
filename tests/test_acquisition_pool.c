@@ -193,6 +193,12 @@ static int MockSearch(void *context, const TNgAcquisitionCapture *capture, unsig
     (void)config;
     (void)error;
     CHECK(capture->count == 2048);
+    if (NgAtomicGet(&mock->block) == 2) {
+        NgAtomicSet(&mock->entered, 1);
+        while (NgAtomicGet(&mock->block) && !cancel(cancelContext)) {
+            NgSleepMs(1);
+        }
+    }
     if (NgAtomicGet(&mock->block)) {
         NgAtomicSet(&mock->entered, 1);
         while (!cancel(cancelContext)) {
@@ -246,6 +252,41 @@ static void WaitMock(TNgAcquisition *a, uint64_t searches)
         NgSleepMs(1);
     }
     CHECK(0 && "mock acquisition timed out");
+}
+
+/** A feed arriving after the first claim ranks the unclaimed suffix immediately. */
+static void LateAssistance(void)
+{
+    TNgAcquisitionConfig config;
+    TNgStreamInfo stream = {0};
+    TNgError error = {{0}};
+    TNgChannel channel;
+    TNgAcquisition *acquisition = NULL;
+    unsigned order[3], count = 0;
+    double widths[3];
+    MockSubscription mock = {
+        .system = NG_CONSTELLATION_GPS, .order = order, .count = &count, .widths = widths};
+    const double doppler[NG_SATELLITE_MAX_PRN] = {35, 560, 250};
+    const double range[NG_SATELLITE_MAX_PRN] = {21000000, 24000000, 22000000};
+    const double halfWidth[NG_SATELLITE_MAX_PRN] = {300, 450, 320};
+    NgAcquisitionDefaults(&config);
+    config.firstPrn = 1;
+    config.lastPrn = 3;
+    stream.sampleRateHz = 2048000;
+    CHECK(NgAcquisitionCreateForConstellation(&config, &stream, mock.system, 1, &mockStrategy,
+                                              &mock, &acquisition, &channel, &error) == NG_OK);
+    NgAtomicSet(&mock.block, 2);
+    FeedMock(&channel, 0);
+    for (unsigned attempt = 0; attempt < 5000 && !NgAtomicGet(&mock.entered); ++attempt) {
+        NgSleepMs(1);
+    }
+    CHECK(NgAtomicGet(&mock.entered));
+    NgAcquisitionAssistWindows(acquisition, 7, doppler, range, halfWidth);
+    NgAtomicSet(&mock.block, 0);
+    WaitMock(acquisition, 3);
+    CHECK(order[0] == 101 && order[1] == 103 && order[2] == 102);
+    CHECK(widths[0] == 0 && widths[1] == 320 && widths[2] == 450);
+    NgAcquisitionDestroy(acquisition);
 }
 
 /** A newer feed must not re-arm a restricted attempt which already ran. */
@@ -407,6 +448,7 @@ int main(void)
               a->dopplerHz == b->dopplerHz && a->codePhaseChips == b->codePhaseChips &&
               a->peakRatio == b->peakRatio);
     }
+    LateAssistance();
     AssistanceFallback();
     ThreeConstellations();
     BeidouPrnLimits();

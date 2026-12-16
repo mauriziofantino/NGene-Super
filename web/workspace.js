@@ -470,7 +470,8 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
       const description = document.createElement('dd');
       term.textContent = 'Fix quality';
       description.textContent = pvt.provisional_codes > 0
-        ? 'Provisional (' + pvt.provisional_codes + ' code measurements awaiting TOW)'
+        ? (pvt.coarse_time ? 'Provisional, estimated time (' : 'Provisional (') +
+            pvt.provisional_codes + ' code measurements awaiting TOW)'
         : pvt.motion_inconsistent
         ? 'Degraded (code jump inconsistent with Doppler, omitted from track)'
         : pvt.code_degrees_of_freedom === 0
@@ -627,11 +628,15 @@ function updateTracking(channels, run, status) {
         'Current fix · cached orbits ' + cachedOrbits + ' · provisional code measurements ' +
           (status.pvt.provisional_codes ?? 0) :
         'Waiting for a current fix');
+    if (Number.isFinite(aid.search_offset_hz))
+      summary.append(' \u00b7 L1/E1 search offset ' + Math.round(aid.search_offset_hz) + ' Hz');
     const dopplerBlockers = [];
     if (aid.telemetry_ready !== false) {
       if (aid.doppler_bound_hz === 0) dopplerBlockers.push('Doppler uncertainty is 0 Hz');
       if (aid.bounded_position === false) dopplerBlockers.push('no position with a valid radius');
-      if (aid.GPS?.valid_orbits === 0 && aid.Galileo?.valid_orbits === 0)
+      const historical = (aid.GPS?.search_only_orbits ?? 0) + (aid.Galileo?.search_only_orbits ?? 0);
+      if (historical) summary.append(' \u00b7 ' + historical + ' older orbits for acquisition only');
+      if (!historical && aid.GPS?.valid_orbits === 0 && aid.Galileo?.valid_orbits === 0)
         dopplerBlockers.push('no valid GPS or Galileo orbits');
     }
     if (dopplerBlockers.length) summary.append(' · Doppler aid unavailable (' + dopplerBlockers.join(', ') + ')');

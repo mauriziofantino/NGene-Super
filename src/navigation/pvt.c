@@ -96,8 +96,8 @@ static double EarthRotation(unsigned system)
 
 /** Broadcast Kepler/harmonic equations, analytic velocity, relativistic clock correction. */
 static int Satellite(const TNgBroadcast *broadcast, unsigned constellation, int gpsL1c,
-                     double transmitTime, double position[3], double velocity[3], double *clock,
-                     double *drift)
+                     int searchOnly, double transmitTime, double position[3], double velocity[3],
+                     double *clock, double *drift)
 {
     const TNgOrbit *o = &broadcast->eph;
     const TNgBroadcastClock *c = &broadcast->clk;
@@ -110,7 +110,8 @@ static int Satellite(const TNgBroadcast *broadcast, unsigned constellation, int 
     if (!broadcast->ephemeridesReceived ||
         !NgConstellationPrnLimit((TNgConstellation)constellation) || !isfinite(transmitTime) ||
         !isfinite(o->sqrtA) || o->sqrtA < 4000 || o->sqrtA > 7000 || !isfinite(o->eccentricity) ||
-        o->eccentricity < 0 || o->eccentricity >= 1 || fabs(Week(transmitTime - o->toe)) > 14400) {
+        o->eccentricity < 0 || o->eccentricity >= 1 ||
+        fabs(Week(transmitTime - o->toe)) > (searchOnly ? NG_ACQUISITION_ORBIT_AGE : 14400)) {
         return 0;
     }
     dt = Week(transmitTime - (gpsL1c ? o->toe : c->toc));
@@ -195,7 +196,18 @@ static int Satellite(const TNgBroadcast *broadcast, unsigned constellation, int 
 int NgPvtSatellite(const TNgBroadcast *broadcast, unsigned constellation, double transmitTime,
                    double position[3], double velocity[3], double *clock, double *drift)
 {
-    return Satellite(broadcast, constellation, 0, transmitTime, position, velocity, clock, drift);
+    return Satellite(broadcast, constellation, 0, 0, transmitTime, position, velocity, clock,
+                     drift);
+}
+
+int NgPredictSearchOrbit(const TNgBroadcast *broadcast, unsigned constellation, double transmitTime,
+                         double position[3], double velocity[3])
+{
+    double clock, drift;
+    return (constellation == NG_CONSTELLATION_GPS || constellation == NG_CONSTELLATION_GALILEO) &&
+           !broadcast->eph.health && !broadcast->eph.galileoDataValidity &&
+           Satellite(broadcast, constellation, 0, 1, transmitTime, position, velocity, &clock,
+                     &drift);
 }
 
 /** Column-pivoted Householder QR; no normal-equation squaring of the condition number. */
@@ -416,6 +428,104 @@ static int Align(const TNgTrackingSnapshot *tracking, uint64_t epoch, uint64_t s
     return isfinite(*native) && isfinite(*rangeRate);
 }
 
+/**
+ * @brief Fit a common time displacement separately from each range clock.
+ * @details A displacement dt shifts both labels, leaving c(tRx - tTx)
+ * unchanged. It changes the satellite model by (dR/dt - c * drift) dt.
+ * Solve this extra column with the same pivoted QR as conventional PVT.
+ * No prior position observation is added. Only the time displacement is
+ * returned, so the selected estimator must solve the measured codes anew.
+ */
+unsigned NgPvtRefineCodeEpoch(const TNgTrackingSnapshot channels[64], uint64_t selected,
+                              uint64_t epoch, uint64_t sample, double sampleRate,
+                              const double receiver[3], double reception, double *offset)
+{
+    unsigned clockColumn[2] = {0};
+    unsigned columns = 4;
+    unsigned rows = 0;
+    for (unsigned slot = 0; slot < 64; ++slot) {
+        if (!(selected & (UINT64_C(1) << slot))) {
+            continue;
+        }
+        const unsigned system = channels[slot].constellation;
+        if (system != NG_CONSTELLATION_GPS && system != NG_CONSTELLATION_GALILEO) {
+            return 0;
+        }
+        if (!clockColumn[system - 1]) {
+            clockColumn[system - 1] = columns++;
+        }
+        ++rows;
+    }
+    if (rows <= columns) {
+        return 0;
+    }
+    double state[NG_PVT_COLUMNS] = {receiver[0], receiver[1], receiver[2]};
+    for (unsigned iteration = 0; iteration < 5; ++iteration) {
+        double matrix[64][NG_PVT_COLUMNS] = {{0}}, rhs[64], step[NG_PVT_COLUMNS];
+        double covariance[NG_PVT_COLUMNS][NG_PVT_COLUMNS];
+        double latitude, longitude, height;
+        Geodetic(state, &latitude, &longitude, &height);
+        unsigned row = 0;
+        for (unsigned slot = 0; slot < 64; ++slot) {
+            if (!(selected & (UINT64_C(1) << slot))) {
+                continue;
+            }
+            const TNgTrackingSnapshot *channel = &channels[slot];
+            const unsigned system = channel->constellation;
+            const unsigned bias = clockColumn[system - 1];
+            double native, transmit, rate, satellite[3], velocity[3], clock, drift;
+            if (!Align(channel, epoch, sample, sampleRate, &native, &transmit, &rate) ||
+                !NgPvtSatellite(&channel->navigation.broadcast, system, native + state[3],
+                                satellite, velocity, &clock, &drift)) {
+                return 0;
+            }
+            const double range = hypot(hypot(state[0] - satellite[0], state[1] - satellite[1]),
+                                       state[2] - satellite[2]);
+            if (!(range > 1e7 && range < 4e7)) {
+                return 0;
+            }
+            const double rotation =
+                NG_OMEGA / NG_C * (satellite[0] * state[1] - satellite[1] * state[0]);
+            matrix[row][3] = -NG_C * drift;
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                matrix[row][axis] = (state[axis] - satellite[axis]) / range;
+                matrix[row][3] -= matrix[row][axis] * velocity[axis];
+            }
+            matrix[row][bias] = 1;
+            const double up = -matrix[row][0] * cos(latitude) * cos(longitude) -
+                              matrix[row][1] * cos(latitude) * sin(longitude) -
+                              matrix[row][2] * sin(latitude);
+            const double delay = up > 0 ? Troposphere(asin(fmin(1, up)), height) : 0;
+            rhs[row] = NG_C * (Week(reception - transmit) + clock) -
+                       (range + rotation + delay + state[bias]);
+            ++row;
+        }
+        if (!Solve(matrix, rhs, rows, columns, step, covariance)) {
+            return 0;
+        }
+        double trace = 0;
+        double largest = 0;
+        for (unsigned column = 0; column < columns; ++column) {
+            state[column] += step[column];
+            if (!isfinite(state[column])) {
+                return 0;
+            }
+            if (column != 3) {
+                trace += covariance[column][column];
+                largest = fmax(largest, fabs(step[column]));
+            }
+        }
+        /* The common epoch variance has units s²/m². Exclude it from GDOP,
+         * retaining its impact on all the metre-valued unknowns. */
+        if (largest < 0.01 && fabs(step[3]) < 1e-5 && fabs(state[3]) <= 2.0 && trace > 0 &&
+            trace <= 100) {
+            *offset = state[3];
+            return rows;
+        }
+    }
+    return 0;
+}
+
 int NgPvtObserve(const TNgTrackingSnapshot *channel, uint64_t epoch, uint64_t sample,
                  double sampleRate, double receiverTow, TNgPvtObservation *observation)
 {
@@ -432,7 +542,7 @@ int NgPvtObserve(const TNgTrackingSnapshot *channel, uint64_t epoch, uint64_t sa
     if (!Satellite(&channel->navigation.broadcast, channel->constellation,
                    channel->constellation == NG_CONSTELLATION_GPS &&
                        channel->gpsSignal != NG_GPS_L1_CA,
-                   next.nativeTransmitTow, position, velocity, &clock, &drift)) {
+                   0, next.nativeTransmitTow, position, velocity, &clock, &drift)) {
         return NG_END;
     }
     next.pseudorange = NG_C * Week(receiverTow - next.commonTransmitTow);
@@ -546,8 +656,8 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
         if (selectedGpsPrns & gpsPrnBit) {
             continue;
         }
-        if (!Satellite(b, t->constellation, gpsL1c, native, satellite[n], velocity[n], &clocks[n],
-                       &drifts[n])) {
+        if (!Satellite(b, t->constellation, gpsL1c, 0, native, satellite[n], velocity[n],
+                       &clocks[n], &drifts[n])) {
             continue;
         }
         if (n) {

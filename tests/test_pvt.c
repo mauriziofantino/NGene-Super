@@ -218,6 +218,93 @@ static void CheckSingletonBeiDou(TNgTrackingSnapshot channels[64])
                 mixed.ecef[2] - conventional.ecef[2]) < 0.001);
 }
 
+/** Exercise true modulo-code phases before bit sync, with a 2 km position error,
+ * a fractional-second epoch error and no RF time labels or broadcast records. */
+static void CheckCoarseTime(const TNgTrackingSnapshot measured[64], const double receiver[3])
+{
+    static TNgTrackingSnapshot phases[64], attempt[64];
+    static TNgAssistance assistance;
+    memset(&assistance, 0, sizeof(assistance));
+    strcpy(assistance.path, "in-memory-test");
+    const double now = 1760000000;
+    NgAssistanceUpdate(&assistance, measured, NULL, now);
+    memcpy(assistance.manualPosition, receiver, sizeof(assistance.manualPosition));
+    assistance.manualPosition[0] += 2000;
+    assistance.manualRadiusMetres = 10000;
+    memcpy(phases, measured, sizeof(phases));
+    for (unsigned slot = 0; slot < 10; ++slot) {
+        TNgTrackingSnapshot *channel = &phases[slot];
+        const double period = channel->constellation == NG_CONSTELLATION_GPS ? 0.001 : 0.004;
+        const double time = channel->navigation.transmitTimeSeconds;
+        channel->codePhaseChips = (time - period * floor(time / period)) * 1023000;
+        channel->mainPeakVerified = 1;
+        memset(&channel->navigation, 0, sizeof(channel->navigation));
+    }
+    TNgTrackingConfig profile = {0};
+    profile.startMode = NG_START_ASSISTED;
+    const TNgPvtSnapshot empty = {.epoch = 7, .sample = 2400000};
+    for (TNgPvtMethod method = NG_PVT_LMS; method < NG_PVT_METHOD_COUNT; ++method) {
+        TNgPvtSnapshot fix = empty;
+        TNgCodeHistory history = {0};
+        profile.pvtMethod = method;
+        /* Back-propagate measured code with independent carrier Doppler. */
+        memcpy(attempt, phases, sizeof(attempt));
+        fix.sample -= 480000;
+        for (unsigned slot = 0; slot < 10; ++slot) {
+            TNgTrackingSnapshot *channel = &attempt[slot];
+            const double length = channel->constellation == NG_CONSTELLATION_GPS ? 1023 : 4092;
+            channel->endSample = fix.sample;
+            const double phase = channel->codePhaseChips - 0.2 * channel->dopplerHz / 1540;
+            channel->codePhaseChips = phase - length * floor(phase / length);
+        }
+        NgAssistanceResolveCodes(&assistance, &history, attempt, &profile, 2400000, now + 0.19,
+                                 NULL, &fix);
+        CHECK(!fix.available && history.trialSample == fix.sample);
+        TNgCodeHistory displaced = history;
+        displaced.trialPosition[0] += 110;
+        fix = empty;
+        memcpy(attempt, phases, sizeof(attempt));
+        NgAssistanceResolveCodes(&assistance, &displaced, attempt, &profile, 2400000, now + 0.39,
+                                 NULL, &fix);
+        CHECK(!fix.available && !displaced.pending[0].prn);
+        memcpy(attempt, phases, sizeof(attempt));
+        NgAssistanceResolveCodes(&assistance, &history, attempt, &profile, 2400000, now + 0.39,
+                                 NULL, &fix);
+        CHECK(fix.available && fix.coarseTime && fix.provisionalCodes == 10);
+        CHECK(fix.method == method && !NgPvtCodeQualified(&fix) && !history.trusted.available);
+        CHECK(fix.codeDegreesOfFreedom == (fix.gps && fix.galileo ? 4u : 5u));
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            CHECK(fabs(fix.ecef[axis] - receiver[axis]) < 2);
+        }
+        /* The first label resolves the common ambiguity. A disagreement of
+         * one primary on a different channel must still block reuse. */
+        TNgCodeHistory conflict = history;
+        TNgPvtSnapshot audit = empty;
+        memcpy(attempt, measured, sizeof(attempt));
+        for (unsigned slot = 0; slot < 10; ++slot) {
+            attempt[slot].codePhaseChips = phases[slot].codePhaseChips;
+            attempt[slot].navigation.transmitTimeSeconds += 0.012;
+        }
+        NgAssistanceValidateCodes(&history, attempt, 2400000, &audit);
+        CHECK(audit.confirmedCodes == 9 && !audit.rejectedCodes && !history.blocked);
+        audit = empty;
+        attempt[1].navigation.transmitTimeSeconds += 0.004;
+        NgAssistanceValidateCodes(&conflict, attempt, 2400000, &audit);
+        CHECK(audit.rejectedCodes == 1 && conflict.blocked);
+    }
+    TNgCodeHistory history = {0};
+    TNgPvtSnapshot fix = empty;
+    memcpy(attempt, phases, sizeof(attempt));
+    NgAssistanceResolveCodes(&assistance, &history, attempt, &profile, 2400000, now + 7201, NULL,
+                             &fix);
+    CHECK(!fix.available);
+    for (unsigned slot = 5; slot < 10; ++slot) {
+        attempt[slot].holdover = 1;
+    }
+    NgAssistanceResolveCodes(&assistance, &history, attempt, &profile, 2400000, now, NULL, &fix);
+    CHECK(!fix.available);
+}
+
 /** Create a diverse healthy circular-orbit constellation and exact synthetic transmit times. */
 static void Fixture(unsigned mask, int rollover)
 {
@@ -319,6 +406,9 @@ static void Fixture(unsigned mask, int rollover)
     }
     CHECK(fabs(solution.residualRms - sqrt(squaredResidual / solution.skyCount)) < 1e-10);
     CheckDop(&solution);
+    if (mask <= 3) {
+        CheckCoarseTime(channels, receiver);
+    }
     if (mask == 7 && !rollover) {
         CheckSingletonBeiDou(channels);
         Estimators(channels, receiver);
@@ -470,7 +560,10 @@ static void Fixture(unsigned mask, int rollover)
                     NgAssistanceResolveCodes(&assistance, &startup, aided, &startupProfile, 2400000,
                                              now, NULL, &provisional);
                     CHECK(!provisional.available);
-                    aided[0].navigation.howValid = 1;
+                    CHECK((startup.trialSample != 0) ==
+                          (startupProfile.startMode == NG_START_ASSISTED));
+                    memcpy(aided, phases, sizeof(phases));
+                    provisional = early;
                     NgAssistanceResolveCodes(&assistance, &startup, aided, &startupProfile, 2400000,
                                              now, NULL, &provisional);
                     CHECK(provisional.available && provisional.startupAssistance &&

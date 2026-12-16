@@ -75,7 +75,10 @@ static int Ephemeris(TNgAssistance *cache, char lines[10][256], unsigned count, 
     const double native = Epoch(lines[0]);
     const double reference = native - leap;
     const double age = now - reference;
-    if (!isfinite(native) || native < epochs[bank] || age < 0 || age > 7200) {
+    /* Keep historical GPS/Galileo records for a first search only. The PVT
+     * consumer still ages the UTC reference, toe and toc independently. */
+    const double limit = bank == 2 ? 7200.0 : NG_ACQUISITION_ORBIT_AGE;
+    if (!isfinite(native) || native < epochs[bank] || age < 0 || age > limit) {
         return 0;
     }
     const double week = floor((native - epochs[bank]) / 604800.0);
@@ -104,7 +107,8 @@ static int Ephemeris(TNgAssistance *cache, char lines[10][256], unsigned count, 
     }
     const double toe = row[2][0];
     if (!isfinite(toe) || toe < 0 || toe >= 604800 ||
-        fabs(remainder(toc + age - toe, 604800)) > 7200) {
+        fabs(remainder(toc + age - toe, 604800)) > limit ||
+        (age > 7200 && fabs(remainder(toc - toe, 604800)) > 7200)) {
         return 0;
     }
     TNgAssistRecord record = {0};

@@ -347,6 +347,46 @@ int main(int argc, char **argv)
     CHECK(NgAssistancePredictWindow(&loaded, NG_CONSTELLATION_GPS, 2, NG_GPS_L1_CA, now, 300,
                                     &doppler, &range, &largerWidth));
     CHECK(largerWidth > halfWidth);
+    /* Two orbital revolutions bring this synthetic orbit back above the receiver.
+     * A broader first-pass prediction must not enable an observation. */
+    config.tracking.startMode = NG_START_ASSISTED;
+    loaded.livePosition = 0;
+    config.tracking.assistanceUseCachedPosition = 1;
+    NgAssistanceSetPosition(&loaded, &config.tracking);
+    const double historical = now + 2 * 43082;
+    CHECK(NgAssistanceSearchOnly(&loaded, NG_CONSTELLATION_GPS, 2, historical));
+    CHECK(!NgAssistanceBroadcast(&loaded, NG_CONSTELLATION_GPS, 2, NG_GPS_L1_CA, historical));
+    CHECK(NgAssistancePredictWindow(&loaded, NG_CONSTELLATION_GPS, 2, NG_GPS_L1_CA, historical, 300,
+                                    &doppler, &range, &halfWidth));
+    CHECK(halfWidth > largerWidth);
+    CHECK(!NgAssistanceSearchOnly(&loaded, NG_CONSTELLATION_GPS, 2, now + 604800));
+    loaded.records[0][1].broadcast.eph.health = 1;
+    CHECK(!NgAssistanceSearchOnly(&loaded, NG_CONSTELLATION_GPS, 2, historical));
+    loaded.records[0][1].broadcast.eph.health = 0;
+    /* A third independent PLL must agree before the oscillator can re-centre
+     * an acquisition. Duplicate PRNs and holdover do not vote. */
+    static TNgTrackingSnapshot locked[64];
+    double offset = 0;
+    for (unsigned index = 0; index < 3; ++index) {
+        const unsigned prn = index + 1;
+        locked[index] = channels[0];
+        locked[index].prn = prn;
+        locked[index].integrations = 200;
+        if (index == 2) {
+            loaded.records[0][index] = loaded.records[0][0];
+            loaded.records[0][index].broadcast = Orbit(prn, 0.2);
+        }
+        CHECK(NgAssistancePredict(&loaded, NG_CONSTELLATION_GPS, prn, NG_GPS_L1_CA, now, &doppler,
+                                  &range));
+        locked[index].dopplerHz = doppler + 899 + index;
+    }
+    CHECK(NgAssistanceCarrierOffset(&loaded, locked, 7, sample, sampleRate, now, &offset));
+    CHECK(fabs(offset - 900) < 1e-6);
+    locked[2].dopplerHz += 300;
+    CHECK(!NgAssistanceCarrierOffset(&loaded, locked, 7, sample, sampleRate, now, &offset));
+    locked[2] = locked[1];
+    CHECK(!NgAssistanceCarrierOffset(&loaded, locked, 7, sample, sampleRate, now, &offset));
+    memset(&loaded.records[0][2], 0, sizeof(loaded.records[0][2]));
     loaded.clock = (TNgAssistTime){now, 0.125, 0.01, 5};
     CHECK(NgAssistanceNow(&loaded, now) == now + 0.125);
     CHECK(NgAssistanceNow(&loaded, now + 5) == now + 5);
@@ -435,6 +475,14 @@ int main(int argc, char **argv)
     loaded.positionUnix = now;
     CHECK(NgAssistanceBoundedPosition(&loaded, now) == loaded.position);
     CHECK(!NgAssistanceBoundedPosition(&loaded, now + 7201));
+    positioning.startMode = NG_START_ASSISTED;
+    NgAssistanceSetPosition(&loaded, &positioning);
+    CHECK(NgAssistanceBoundedPosition(&loaded, now + 172800) == loaded.position);
+    CHECK(!NgAssistanceBoundedPosition(&loaded, now - 1));
+    CHECK(!NgAssistanceBroadcast(&loaded, NG_CONSTELLATION_GPS, 1, NG_GPS_L1_CA, now + 172800));
+    positioning.assistancePositionRadiusM = 0;
+    NgAssistanceSetPosition(&loaded, &positioning);
+    CHECK(!NgAssistanceBoundedPosition(&loaded, now));
     CHECK(NativeRinex() == 0);
     CHECK(NativeRtcm() == 0);
     puts(

@@ -348,6 +348,22 @@ static void ApplyAssistance(TNgAcquisition *acquisition, uint64_t visible, const
     NgMutexLock(&acquisition->mutex);
     memcpy(acquisition->preferredOrder + first - 1, order + first - 1,
            (last - first + 1) * sizeof(order[0]));
+    /* An orbit download can complete during a sweep. Preserve every claimed
+     * PRN (including in-flight jobs), and rank the entire unclaimed suffix,
+     * including future bounded captures of the same sweep. */
+    if (NgAtomicGet(&acquisition->slot)) {
+        uint64_t remaining = 0;
+        unsigned destination = acquisition->nextPrn;
+        for (unsigned index = destination; index <= last; ++index) {
+            remaining |= UINT64_C(1) << (acquisition->prnOrder[index - 1] - 1);
+        }
+        for (unsigned index = first; index <= last; ++index) {
+            const unsigned prn = order[index - 1];
+            if (remaining & (UINT64_C(1) << (prn - 1))) {
+                acquisition->prnOrder[destination++ - 1] = prn;
+            }
+        }
+    }
     acquisition->snapshot.predicted = visible;
     acquisition->assistedPending = 0;
     for (unsigned prn = first; dopplerHz && prn <= last; ++prn) {

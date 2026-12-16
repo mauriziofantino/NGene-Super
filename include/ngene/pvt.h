@@ -24,6 +24,7 @@ typedef struct {
     unsigned graphEpochs;       /**< Number of measured epochs in the current FGO window. */
     int available;              /**< Position/clock iteration converged with full rank. */
     int motionInconsistent;     /**< Code displacement disagrees with recent Doppler velocity. */
+    int coarseTime;             /**< Provisional epoch fitted from code phases before RF time. */
     unsigned provisionalCodes;  /**< Used code periods still awaiting full RF TOW validation. */
     unsigned confirmedCodes;    /**< Earlier provisional code periods confirmed by RF this epoch. */
     unsigned rejectedCodes;     /**< Previous ambiguous periods contradicted by measured RF time. */
@@ -65,9 +66,12 @@ typedef struct {
     uint64_t qualifiedSample; /**< Last conventional code-qualified solution, zero if absent. */
     double qualifiedPosition[3]; /**< Last qualified latitude/longitude [rad] and height [m]. */
     double qualifiedAge;         /**< Elapsed signal seconds since the last qualified position. */
+    unsigned searchOnlyCache[3]; /**< Historical orbits excluded from PVT. */
     unsigned validCache[3];      /**< Reusable C/A, E1 and B1C orbits at this epoch. */
     double utcMeasured, utcUncertainty; /**< Applied host UTC measurement and uncertainty [s]. */
     int boundedPosition;        /**< Active assistance has a position and a valid error radius. */
+    int haveSearchOffset;       /**< Search oscillator correction available. */
+    double searchOffsetHz;      /**< L1/E1 search-centre shift in Hz. */
     double assistanceDopplerHz; /**< Configured oscillator and dynamics bound [Hz]. */
 } TNgPvtSnapshot;
 
@@ -76,6 +80,21 @@ typedef struct {
  * @return One if suitable for aiding. This check is not a protection level.
  */
 int NgPvtCodeQualified(const TNgPvtSnapshot *solution);
+
+/** @brief Estimate the common epoch error before broadcast time is decoded.
+ * @param[in] channels Private GPS C/A or Galileo E1 integer candidates.
+ * @param[in] selected Slot mask of the candidate code measurements.
+ * @param[in] epoch Stream continuity generation.
+ * @param[in] sample Common measurement sample.
+ * @param[in] sampleRate Complex sample rate in Hz.
+ * @param[in] receiver Coarse ECEF reference in metres.
+ * @param[in] reception Approximate common reception TOW in seconds.
+ * @param[out] offset Estimated common shift in seconds, before primary rounding.
+ * @return Number of rows for a redundant, bounded fit, or zero.
+ */
+unsigned NgPvtRefineCodeEpoch(const TNgTrackingSnapshot channels[64], uint64_t selected,
+                              uint64_t epoch, uint64_t sample, double sampleRate,
+                              const double receiver[3], double reception, double *offset);
 
 /** Raw common-epoch code and Doppler observables, before broadcast corrections. */
 typedef struct {
@@ -116,6 +135,20 @@ int NgPvtObserve(const TNgTrackingSnapshot *channel, uint64_t epoch, uint64_t sa
  */
 int NgPvtSatellite(const TNgBroadcast *broadcast, unsigned constellation, double transmitTime,
                    double position[3], double velocity[3], double *clock, double *drift);
+/** Maximum extrapolation for GPS/Galileo acquisition hypotheses only [s]. */
+#define NG_ACQUISITION_ORBIT_AGE (72.0 * 3600.0)
+
+/** @brief Extrapolate GPS or Galileo geometry for a first search, never for observations.
+ * @param[in] broadcast Previously healthy broadcast with externally checked absolute age.
+ * @param[in] constellation GPS or Galileo.
+ * @param[in] transmitTime Approximate time of week [s].
+ * @param[out] position Predicted satellite ECEF coordinates [m].
+ * @param[out] velocity Predicted ECEF velocity [m/s].
+ * @return One if usable for search. No satellite clock is exported.
+ */
+int NgPredictSearchOrbit(const TNgBroadcast *broadcast, unsigned constellation, double transmitTime,
+                         double position[3], double velocity[3]);
+
 /** @brief Solve common-epoch code/Doppler with broadcast ionosphere enabled and no SBAS.
  * @param[in] channels Array of 64 tracking snapshots.
  * @param[in] epoch Receiver continuity generation.

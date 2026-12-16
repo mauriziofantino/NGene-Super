@@ -986,6 +986,9 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         cJSON_AddBoolToObject(aid, "telemetry_ready", active && s->publishedSeconds > 0);
         cJSON_AddBoolToObject(aid, "bounded_position", s->boundedPosition);
         Number(aid, "doppler_bound_hz", s->assistanceDopplerHz);
+        if (s->haveSearchOffset) {
+            Number(aid, "search_offset_hz", s->searchOffsetHz);
+        }
         Number(aid, "utc_measured_unix_s", s->utcMeasured);
         Number(aid, "utc_uncertainty_s", s->utcUncertainty);
         const TNgAcquisitionSnapshot *banks[] = {&status->acquisition, &status->galileoAcquisition,
@@ -995,6 +998,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             const TNgAcquisitionSnapshot *search = banks[bank];
             cJSON *system = cJSON_AddObjectToObject(aid, names[bank]);
             Number(system, "valid_orbits", s->validCache[bank]);
+            Number(system, "search_only_orbits", s->searchOnlyCache[bank]);
             Counter(system, "rows_saved", search->rowsSaved);
             const uint64_t masks[] = {search->predicted, search->narrowed, search->codeLimited,
                                       search->assistedLocks};
@@ -1012,6 +1016,7 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
         cJSON_AddNumberToObject(p, "startup_assistance", s->startupAssistance);
         cJSON_AddBoolToObject(p, "motion_inconsistent", s->motionInconsistent);
         cJSON_AddBoolToObject(p, "code_qualified", NgPvtCodeQualified(s));
+        cJSON_AddBoolToObject(p, "coarse_time", s->coarseTime);
         cJSON_AddNumberToObject(p, "provisional_codes", s->provisionalCodes);
         cJSON_AddNumberToObject(p, "confirmed_codes", s->confirmedCodes);
         cJSON_AddNumberToObject(p, "rejected_codes", s->rejectedCodes);

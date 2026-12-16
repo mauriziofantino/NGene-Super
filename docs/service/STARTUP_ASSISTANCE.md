@@ -11,7 +11,17 @@ I profili precedenti con `start_mode=hot` o `start_mode=hot_local` vengono migra
 La modalità è disponibile anche da CLI nella sezione `[navigation]`.
 Il replay usa solo i dati della registrazione e non avvia il gestore.
 
-## Primo fix con una HOW
+## Primo fix e assistenza di acquisizione
+
+Il modello è quello del posizionamento calcolato dal ricevitore descritto in
+[3GPP TS 38.305 §8.1.1](https://www.etsi.org/deliver/etsi_ts/138300_138399/138305/15.10.00_60/ts_138305v151000p.pdf#page=32).
+[3GPP TS 37.355 §6.5.2.2](https://www.etsi.org/deliver/etsi_ts/137300_137399/137355/17.03.00_60/ts_137355v170300p.pdf#page=134)
+distingue tempo e posizione di riferimento con la relativa incertezza,
+modello di navigazione e dati di acquisizione. EVO ricava questi dati dai
+provider e dal ricevitore locale. LPP resta fuori dall'implementazione.
+I limiti e il metodo numerico qui descritti sono scelte di EVO.
+
+### Posizione e frequenza
 
 Selezionare Warm o Assisted. Specificare
 `assistance_latitude_deg`, `assistance_longitude_deg`, `assistance_height_m`
@@ -20,17 +30,57 @@ deve includere l'errore tridimensionale della posizione e l'eventuale movimento.
 Un raggio nullo disabilita l'avvio anticipato basato su posizione manuale.
 La posizione salvata senza raggio resta utile per ordinare i PRN.
 Con `assistance_use_cached_position=true` il raggio si applica al centro
-dell'ultimo fix qualificato, fino a due ore dopo la sua misura. Il raggio
-deve includere lo spostamento possibile dall'epoca di quel fix.
+dell'ultimo fix qualificato. Warm richiede una misura entro due ore.
+Assisted può usare un centro più vecchio per formulare un'ipotesi. Il raggio
+deve coprire lo spostamento possibile dall'epoca del fix. Se l'antenna si è
+spostata oltre il raggio, aggiornare il centro o disattivare il riuso.
 Impostare anche una `assistance_doppler_hz` positiva per limitare il
 Doppler. Il pannello provider indica quando il limite è a zero, quando
 manca la posizione con raggio o quando mancano effemeridi valide.
+
+Per GPS C/A e Galileo E1 la ricerca può estrapolare orbite sane fino a 72 ore
+dalla registrazione, toe e toc. Il limite resta sotto mezza settimana.
+Oltre la validità di navigazione, la finestra si amplia di 250 Hz per giorno
+di estrapolazione. L'API separa `search_only_orbits` da `valid_orbits`.
+Si tratta di una previsione per il primo tentativo. La griglia completa
+rimane disponibile al successivo. Il limite di due ore di orbita e clock
+rimane vincolante per il riuso in PVT e nelle finestre di fase.
+
+In Assisted il primo gruppo di almeno tre PRN distinti con PLL, picco
+verificato e almeno 100 ms integrati può ricentrare le finestre ancora
+da esaminare. La maggioranza deve concordare entro 100 Hz dalla mediana
+del Doppler misurato meno quello previsto. La correzione di ricerca
+`search_offset_hz` dura fino al gap. La larghezza configurata rimane
+invariata. I Doppler originali alimentano tracking e PVT.
+Un nuovo import riordina subito i PRN ancora da assegnare nella scansione.
+
+### Tempo di ricezione e primo fix
 
 La soluzione convenzionale ha precedenza. Se manca, il ricevitore tenta
 un fix provvisorio con codice GPS L1 C/A e Galileo E1 e con effemeridi valide.
 Anche il fix provvisorio usa lo stimatore configurato. Kalman e Factor
 graph valutano la singola epoca provvisoria con uno stato temporaneo.
 La storia convenzionale resta riservata alle misure con tempo decodificato.
+Prima di una HOW o di un TOW, Assisted può stimare anche l'epoca comune.
+L'idea di stimare separatamente il tempo grossolano e il bias di codice
+è discussa nella [letteratura sul posizionamento da snapshot](https://www.cambridge.org/core/journals/journal-of-navigation/article/mixedinteger-leastsquares-formulation-of-the-gnss-snapshot-positioning-problem/2F9861F4BF564868D325642D26792FB4).
+Il periodo primario più lungo misurato definisce la griglia, 4 ms per E1
+e 1 ms per C/A. Servono PLL e picco verificato. Il codice GPS è osservabile
+anche prima del sincronismo dei bit. L'ora del modello dà un punto di
+partenza. Una QR stima posizione, un bias per sistema e uno scarto di
+tempo comune attraverso la velocità radiale e la deriva del clock satellite.
+Serve ridondanza anche dopo questa incognita aggiuntiva, quindi almeno sei
+satelliti per un sistema o sette per due. La correzione entro 2 s si arrotonda
+a periodi interi comuni senza modificare le frazioni misurate. Si verifica
+anche il GDOP del modello esteso, escludendo dal calcolo la varianza in secondi.
+
+Durante l'avvio Assisted i tentativi avvengono ogni 200 ms. Prima di pubblicare
+`coarse_time=true`, due soluzioni su campioni diversi a distanza di 0,1–1,5 s
+devono concordare entro 20 ms di tempo trascorso e 25 m di spostamento
+rispetto alla velocità Doppler. La prima etichetta RF risolve lo scarto
+comune della prima serie di interi. Le altre verificano i singoli canali.
+Una posizione con tempo stimato rimane provvisoria.
+
 La prima coppia TLM/HOW con parità e identificativo coerenti fornisce
 il tempo al termine della seconda parola, 4,8 s prima del TOW annunciato.
 Il decoder continua a richiedere dieci parole per dichiarare valido il TOW.
@@ -72,12 +122,11 @@ I limiti sono controlli ingegneristici da verificare su traiettorie dinamiche.
 Per un'interruzione breve dopo una soluzione convenzionale ridondante, la
 propagazione di bias e deriva sul contatore di campioni può fornire un nuovo
 riferimento fino a 2,5 s. Il margine di posizione usato è 1 km più 500 m/s
-per il tempo trascorso. Senza un riferimento radio precedente e senza un
-vincolo UTC fisico dei campioni, il percorso senza HOW resta disabilitato.
+per il tempo trascorso. Questo percorso usa il clock convenzionale precedente.
 
 In Assisted il worker interroga SNTP prima dei trasferimenti di navigazione.
-La preparazione attende fino a 2,1 s il primo risultato. Una misura tardiva
-rimane utilizzabile per l'aggiornamento periodico. Il riferimento corregge
+Il ricevitore parte con il riferimento locale e acquisisce la risposta
+durante l'aggiornamento periodico. Il riferimento corregge
 l'UTC interno. La HackRF pubblica la dimensione del primo trasferimento e
 l'intervallo monotono tra richiesta RX e primo callback con
 `first_transfer_samples` e `first_transfer_seconds`. Questo intervallo include
@@ -232,7 +281,7 @@ flowchart LR
    ricevitore riceve gli aggiornamenti in memoria dopo ogni provider utile,
    mentre il file viene consolidato a fine giro. Il confronto controlla le rispettive epoche e conserva la consistenza del
    record broadcast. La stessa cache serve acquisizione e PVT, quindi il
-   PVT non esegue un download separato. Ogni provider segue la propria cadenza. Il ricevitore preferisce i dati radio a parità di generazione. L’età massima generale della cache è due ore.
+   PVT non esegue un download separato. Ogni provider segue la propria cadenza. Il ricevitore preferisce i dati radio a parità di generazione. Per il riuso in PVT il limite di orbita e clock è due ore.
 3. Il worker C legge gli snapshot. Il thread ricevitore usa un try-lock per
    importare quelli pronti in memoria durante l'aggiornamento periodico del
    PVT. In caso di contesa riprova al prossimo aggiornamento. Download,
@@ -266,7 +315,7 @@ Vedi la [verifica live e replay](validation/REGRESSION_2026-12-14.md).
 
 | Ingresso | Stato | Uso |
 | --- | --- | --- |
-| RINEX 3 LNAV GPS, I/NAV Galileo | Importati | Orbit–clock, acquisizione e PVT con TOW RF. |
+| RINEX 3 LNAV GPS, I/NAV Galileo | Importati | Orbita, clock, acquisizione e PVT convenzionale o provvisoria. |
 | RINEX 4 LNAV GPS, I/NAV Galileo, CNV1 BeiDou | Importati | Orbit–clock e modelli iono compatibili. |
 | RTCM 1019 GPS e 1046 Galileo | Decodificati | Stesso modello broadcast e regole di validità del RINEX. |
 | RTCM 1005/1006 | Decodificati | Coordinate ARP e altezza opzionale della stazione. |
@@ -355,8 +404,8 @@ misure RF. È una dipendenza del futuro adattamento dell'offset.
 | Milestone | Stato |
 | --- | --- |
 | M0–M3 | Baseline Windows, cache/gestore, import RINEX 3/4, NTRIP v1/v2 e RTCM 1019/1046. |
-| M4–M5 | UTC host/SNTP, posizione manuale o precedente, priorità e prima finestra Doppler con fallback. PPS con ancoraggio RF e stima adattiva dell'offset RF restano aperti. |
-| M6–M8 | Decodifica ARP/MSM e integrazione PVT con transmit time misurato. Da misurare il beneficio della stazione sul Doppler. Il percorso provvisorio con una HOW è disponibile con i vincoli riportati sopra. Resta aperto l'avvio da UTC senza ancoraggio RF. |
+| M4–M5 | UTC host/SNTP, posizione manuale o precedente, priorità e prima finestra Doppler con fallback. Ricentraggio iniziale per l'acquisizione. Restano aperti PPS e adattamento continuo. |
+| M6–M8 | Decodifica ARP/MSM e integrazione PVT con transmit time misurato. Da misurare il beneficio della stazione sul Doppler. Assisted stima l'epoca prima della HOW e passa alla verifica con tempo RF. Resta aperta la marcatura UTC assoluta dei campioni. |
 | M9–M10 | Configurazione e diagnostica nel profilo web e test automatici; servono benchmark A/B su RF/replay, caster reali con accesso e build native Linux e macOS. |
 | M11 | SUPL, LPP e RRLP restano estensioni. Valutare interoperabilità, identità richieste dai server e licenze prima della loro attivazione. |
 

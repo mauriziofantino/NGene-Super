@@ -84,19 +84,35 @@ static double Tow(double time)
 }
 
 /** Check the age of both the persisted time reference and broadcast orbit/clock. */
-static int Fresh(const TNgAssistRecord *record, double now)
+static int WithinAge(const TNgAssistRecord *record, double now, double limit)
 {
     const double elapsed = now - record->unixSeconds;
     const double nativeTow = record->nativeTow + elapsed;
     return record->broadcast.ephemeridesReceived && !record->broadcast.eph.health &&
-           !record->broadcast.eph.galileoDataValidity && elapsed >= 0 && elapsed <= NG_ASSIST_AGE &&
+           !record->broadcast.eph.galileoDataValidity && elapsed >= 0 && elapsed <= limit &&
            record->broadcast.eph.toe >= 0 && record->broadcast.eph.toe < NG_ASSIST_WEEK &&
            record->broadcast.clk.toc >= 0 && record->broadcast.clk.toc < NG_ASSIST_WEEK &&
            record->broadcast.eph.sqrtA >= 4000 && record->broadcast.eph.sqrtA <= 7000 &&
            record->broadcast.eph.eccentricity >= 0 && record->broadcast.eph.eccentricity < 1 &&
-           fabs(remainder(nativeTow - record->broadcast.eph.toe, NG_ASSIST_WEEK)) <=
-               NG_ASSIST_AGE &&
-           fabs(remainder(nativeTow - record->broadcast.clk.toc, NG_ASSIST_WEEK)) <= NG_ASSIST_AGE;
+           fabs(remainder(nativeTow - record->broadcast.eph.toe, NG_ASSIST_WEEK)) <= limit &&
+           fabs(remainder(nativeTow - record->broadcast.clk.toc, NG_ASSIST_WEEK)) <= limit;
+}
+
+/** Never extrapolate downloaded or stored measurements for navigation. */
+static int Fresh(const TNgAssistRecord *record, double now)
+{
+    return WithinAge(record, now, NG_ASSIST_AGE);
+}
+
+int NgAssistanceSearchOnly(const TNgAssistance *assistance, unsigned system, unsigned prn,
+                           double now)
+{
+    if ((system != NG_CONSTELLATION_GPS && system != NG_CONSTELLATION_GALILEO) ||
+        !NgSatellitePrnValid((TNgConstellation)system, prn)) {
+        return 0;
+    }
+    const TNgAssistRecord *record = &assistance->records[system - 1][prn - 1];
+    return !Fresh(record, now) && WithinAge(record, now, NG_ACQUISITION_ORBIT_AGE);
 }
 
 /** Accept a persisted surface position, independently of the orbit/clock age limit. */
@@ -267,17 +283,16 @@ void NgAssistanceKeepDiskCache(TNgAssistance *assistance)
 /** Native provider worker and the latest immutable import for the receiver. */
 struct TNgAssistanceFeed {
     TNgAssistRecord records[3][NG_SATELLITE_MAX_PRN]; /**< Snapshot under mutex. */
-    TNgAssistTime clock;    /**< Coarse host UTC correction guarded by mutex. */
-    TNgMutex mutex;         /**< Bounded handoff; receiver uses try-lock. */
-    TNgThread thread;       /**< Worker owning provider, file and parsing operations. */
-    TNgAtomicInt timeReady; /**< Initial time-only pass published or unavailable. */
-    TNgAtomicInt stop;      /**< Controller's asynchronous shutdown request. */
-    int ready;              /**< One newer snapshot is waiting for the receiver. */
-    char directory[384];    /**< Absolute receiver profile path. */
-    char importPath[384];   /**< Normalized import atomically replaced by the providers. */
-    char sntpPath[416];     /**< Last validated SNTP measurement for offline reuse. */
-    char timePath[416];     /**< Provider UTC estimate atomically replaced alongside status. */
-    TNgStartMode mode;      /**< Provider selection for this receiver run. */
+    TNgAssistTime clock;  /**< Coarse host UTC correction guarded by mutex. */
+    TNgMutex mutex;       /**< Bounded handoff; receiver uses try-lock. */
+    TNgThread thread;     /**< Worker owning provider, file and parsing operations. */
+    TNgAtomicInt stop;    /**< Controller's asynchronous shutdown request. */
+    int ready;            /**< One newer snapshot is waiting for the receiver. */
+    char directory[384];  /**< Absolute receiver profile path. */
+    char importPath[384]; /**< Normalized import atomically replaced by the providers. */
+    char sntpPath[416];   /**< Last validated SNTP measurement for offline reuse. */
+    char timePath[416];   /**< Provider UTC estimate atomically replaced alongside status. */
+    TNgStartMode mode;    /**< Provider selection for this receiver run. */
 };
 
 /** Read a versioned UTC offset snapshot. It carries no RF sample-time information. */
@@ -384,7 +399,6 @@ static void FeedWorker(void *context)
         feed->clock = snapshot->clock;
         NgMutexUnlock(&feed->mutex);
     }
-    NgAtomicSet(&feed->timeReady, 1);
     while (!NgAtomicGet(&feed->stop)) {
         const double now = NgMonotonicSeconds();
         if (now >= nextRead) {
@@ -439,7 +453,6 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNg
         assistance->clock = LocalReference(feed);
         feed->clock = assistance->clock;
     }
-    NgAtomicSet(&feed->timeReady, 0);
     NgAtomicSet(&feed->stop, 0);
     if (NgThreadStart(&feed->thread, FeedWorker, feed) != 0) {
         NgMutexDestroy(&feed->mutex);
@@ -447,17 +460,8 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNg
         return;
     }
     assistance->feed = feed;
-    /* Setup only, before publishing channels. Keep offline startup bounded even
-     * during DNS stalls. A late reply still enters through the normal poll. */
-    if (mode == NG_START_ASSISTED) {
-        const double deadline = NgMonotonicSeconds() + 2.1;
-        while (!NgAtomicGet(&feed->timeReady) && NgMonotonicSeconds() < deadline) {
-            NgSleepMs(1);
-        }
-        NgMutexLock(&feed->mutex);
-        assistance->clock = feed->clock;
-        NgMutexUnlock(&feed->mutex);
-    }
+    /* LocalReference is already available. Poll the first network reply like
+     * subsequent ones so DNS and SNTP cannot delay the first RF window. */
 }
 
 /** Skip an import on contention and try again at the next navigation epoch. */
@@ -654,11 +658,13 @@ void NgAssistanceApplyIono(const TNgAssistance *assistance, TNgTrackingSnapshot 
 
 /** Compute geometric range and range rate in the receiver ECEF frame. */
 static int Geometry(const TNgBroadcast *broadcast, unsigned system, const double receiver[3],
-                    double transmitTow, double *range, double *rate, double *elevation,
-                    double *speed, double *geometricRange)
+                    double transmitTow, int searchOnly, double *range, double *rate,
+                    double *elevation, double *speed, double *geometricRange)
 {
-    double satellite[3], velocity[3], clock, drift, difference[3];
-    if (!NgPvtSatellite(broadcast, system, transmitTow, satellite, velocity, &clock, &drift)) {
+    double satellite[3], velocity[3], clock = 0, drift = 0, difference[3];
+    if (searchOnly ? !NgPredictSearchOrbit(broadcast, system, transmitTow, satellite, velocity)
+                   : !NgPvtSatellite(broadcast, system, transmitTow, satellite, velocity, &clock,
+                                     &drift)) {
         return 0;
     }
     for (unsigned axisIndex = 0; axisIndex < 3; ++axisIndex) {
@@ -693,9 +699,12 @@ void NgAssistanceSetPosition(TNgAssistance *assistance, const TNgTrackingConfig 
     assistance->manualPosition[2] = (radius * (1 - eccentricitySquared) + height) * latitudeSine;
     assistance->manualRadiusMetres = config->assistancePositionRadiusM;
     assistance->useCachedPosition = config->assistanceUseCachedPosition;
+    assistance->assistedStartup = config->startMode == NG_START_ASSISTED;
 }
 
-/** A recent qualified position needs an explicit bound covering motion since that fix. */
+/** Use the configured motion bound independently of orbit age in Assisted.
+ * An older centre is a search hypothesis only. It never refreshes an orbit
+ * or supplies a measurement, time anchor or estimator state. */
 const double *NgAssistanceBoundedPosition(const TNgAssistance *assistance, double now)
 {
     if (!(assistance->manualRadiusMetres > 0)) {
@@ -704,7 +713,9 @@ const double *NgAssistanceBoundedPosition(const TNgAssistance *assistance, doubl
     if (!assistance->useCachedPosition && !assistance->livePosition) {
         return assistance->manualPosition;
     }
-    return PositionValid(assistance, now) && now - assistance->positionUnix <= NG_ASSIST_AGE
+    return PositionValid(assistance, now) &&
+                   ((assistance->assistedStartup && assistance->useCachedPosition) ||
+                    now - assistance->positionUnix <= NG_ASSIST_AGE)
                ? assistance->position
                : NULL;
 }
@@ -725,7 +736,11 @@ int NgAssistancePredictWindow(const TNgAssistance *assistance, unsigned system, 
 {
     *halfWidth = 0;
     const double now = NgAssistanceNow(assistance, hostUnix);
-    const TNgBroadcast *broadcast = NgAssistanceBroadcast(assistance, system, prn, signal, now);
+    const int searchOnly =
+        signal == NG_GPS_L1_CA && NgAssistanceSearchOnly(assistance, system, prn, now);
+    const TNgBroadcast *broadcast =
+        searchOnly ? &assistance->records[system - 1][prn - 1].broadcast
+                   : NgAssistanceBroadcast(assistance, system, prn, signal, now);
     const double *bounded = NgAssistanceBoundedPosition(assistance, now);
     if (!broadcast || signal != NG_GPS_L1_CA || (!bounded && !PositionValid(assistance, now))) {
         return 0;
@@ -734,7 +749,7 @@ int NgAssistancePredictWindow(const TNgAssistance *assistance, unsigned system, 
     const double *receiver = bounded ? bounded : assistance->position;
     double rate, elevation, speed, geometricRange;
     if (!Geometry(broadcast, system, receiver, Tow(record->nativeTow + now - record->unixSeconds),
-                  range, &rate, &elevation, &speed, &geometricRange)) {
+                  searchOnly, range, &rate, &elevation, &speed, &geometricRange)) {
         return 0;
     }
     const double carrierOverLight = (double)NG_GNSS_L1_FREQUENCY_HZ / NG_ASSIST_C;
@@ -748,6 +763,14 @@ int NgAssistancePredictWindow(const TNgAssistance *assistance, unsigned system, 
         const double lineOfSightError =
             fmin(2, 2 * positionError / (geometricRange - positionError));
         *halfWidth = unmodelledHz + carrierOverLight * (speed * lineOfSightError + 3 * timeError);
+        if (searchOnly) {
+            /* Search margin, not an accuracy claim. Add 250 Hz
+             * per day of extrapolation and preserve the unrestricted retry. */
+            const double elapsed = now - record->unixSeconds;
+            const double orbitAge =
+                fabs(remainder(record->nativeTow + elapsed - broadcast->eph.toe, NG_ASSIST_WEEK));
+            *halfWidth += 250.0 * fmax(elapsed, orbitAge) / 86400.0;
+        }
     }
     return elevation > 0;
 }
@@ -797,6 +820,28 @@ static double PrimaryPeriod(unsigned system)
     return system == NG_CONSTELLATION_GPS ? 0.001 : 0.004;
 }
 
+/** Resolve the single common ambiguity of a coarse-time cohort on the first
+ * independent RF label. A mixed cohort must shift by whole E1 periods. Never
+ * repair an individual row to make it agree with the others. */
+static int AnchorHistory(TNgCodeHistory *history, double difference)
+{
+    const double period = history->relativePeriod;
+    if (period == 0) {
+        return 0;
+    }
+    const double shift = period * round(difference / period);
+    if (!isfinite(shift) || fabs(shift) > 2.0) {
+        return 0;
+    }
+    for (unsigned slot = 0; slot < 64; ++slot) {
+        if (history->pending[slot].prn) {
+            history->pending[slot].boundary = Tow(history->pending[slot].boundary + shift);
+        }
+    }
+    history->relativePeriod = 0;
+    return 1;
+}
+
 /** Validate the integer itself. Use integration counts, not nominal sample time,
  * so oscillator drift and the DLL do not masquerade as an integer change. */
 void NgAssistanceValidateCodes(TNgCodeHistory *history, const TNgTrackingSnapshot channels[64],
@@ -842,8 +887,11 @@ void NgAssistanceValidateCodes(TNgCodeHistory *history, const TNgTrackingSnapsho
                                      channel->codePhaseChips / 1023000.0;
             const double error =
                 remainder(channel->navigation.transmitTimeSeconds - predicted, NG_ASSIST_WEEK);
-            if (fabs(error) < 0.25 * period) {
-                ++solution->confirmedCodes;
+            const double commonPeriod = history->relativePeriod;
+            const int reference = AnchorHistory(history, error);
+            const double residual = reference ? remainder(error, commonPeriod) : error;
+            if (fabs(residual) < 0.25 * period) {
+                solution->confirmedCodes += !reference;
             } else {
                 ++solution->rejectedCodes;
                 history->blocked = 1;
@@ -902,7 +950,7 @@ void NgAssistanceCodeWindows(const TNgAssistance *assistance, const TNgPvtSnapsh
             double range;
             double rate, elevation, speed, geometricRange;
             if (orbit &&
-                Geometry(orbit, bank + 1, solution->ecef, Tow(reception - 0.070), &range, &rate,
+                Geometry(orbit, bank + 1, solution->ecef, Tow(reception - 0.070), 0, &range, &rate,
                          &elevation, &speed, &geometricRange) &&
                 elevation > 0) {
                 table->phase[prn - 1] =
@@ -915,13 +963,13 @@ void NgAssistanceCodeWindows(const TNgAssistance *assistance, const TNgPvtSnapsh
 
 /** Restrict tentative rows to current, qualified primary-code tracking. */
 static int CodeEligible(const TNgTrackingSnapshot *channel, uint64_t epoch, uint64_t sample,
-                        double sampleRate)
+                        double sampleRate, int assisted)
 {
     const unsigned system = channel->constellation;
     return channel->active && channel->pll && !channel->holdover && channel->mainPeakVerified &&
            (system == NG_CONSTELLATION_GALILEO ||
             (system == NG_CONSTELLATION_GPS && channel->gpsSignal == NG_GPS_L1_CA &&
-             channel->navigation.bitSynchronized)) &&
+             (assisted || channel->navigation.bitSynchronized))) &&
            NgSatellitePrnValid((TNgConstellation)system, channel->prn) && channel->epoch == epoch &&
            channel->endSample <= sample &&
            (double)(sample - channel->endSample) <= ceil(sampleRate * PrimaryPeriod(system)) &&
@@ -929,6 +977,135 @@ static int CodeEligible(const TNgTrackingSnapshot *channel, uint64_t epoch, uint
            channel->codePhaseChips < 1023000 * PrimaryPeriod(system) &&
            channel->codeRateHz > 1000000 && channel->codeRateHz < 1050000 &&
            isfinite(channel->dopplerHz);
+}
+
+/** Shift only the centres of unclaimed windows. The median rejects outlying
+ * tracking loops. A majority within 100 Hz is required, and the original
+ * uncertainty is retained for motion, temperature drift and orbit errors.
+ * Never subtract this estimate from tracking or PVT observations. */
+int NgAssistanceCarrierOffset(const TNgAssistance *assistance,
+                              const TNgTrackingSnapshot channels[64], uint64_t epoch,
+                              uint64_t sample, double sampleRate, double hostUnix, double *offset)
+{
+    if (!NgAssistanceBoundedPosition(assistance, NgAssistanceNow(assistance, hostUnix))) {
+        return 0;
+    }
+    uint64_t seen[2] = {0};
+    double errors[64];
+    unsigned count = 0;
+    for (unsigned slot = 0; slot < 64; ++slot) {
+        const TNgTrackingSnapshot *channel = &channels[slot];
+        const unsigned system = channel->constellation;
+        if (!CodeEligible(channel, epoch, sample, sampleRate, 1) ||
+            (double)channel->integrations * PrimaryPeriod(system) < 0.1) {
+            continue;
+        }
+        const uint64_t bit = UINT64_C(1) << (channel->prn - 1);
+        double doppler, range;
+        if ((seen[system - 1] & bit) ||
+            !NgAssistancePredict(assistance, system, channel->prn, NG_GPS_L1_CA, hostUnix, &doppler,
+                                 &range)) {
+            continue;
+        }
+        seen[system - 1] |= bit;
+        const double error = channel->dopplerHz - doppler;
+        unsigned index = count++;
+        while (index && errors[index - 1] > error) {
+            errors[index] = errors[index - 1];
+            --index;
+        }
+        errors[index] = error;
+    }
+    if (count < 3) {
+        return 0;
+    }
+    const double median = 0.5 * (errors[(count - 1) / 2] + errors[count / 2]);
+    unsigned agreeing = 0;
+    for (unsigned index = 0; index < count; ++index) {
+        agreeing += fabs(errors[index] - median) <= 100;
+    }
+    if (agreeing < 3 || 2 * agreeing <= count) {
+        return 0;
+    }
+    *offset = median;
+    return 1;
+}
+
+/** @brief Select a common reception epoch modulo the longest measured primary.
+ * @details The orbit reference provides a coarse second only. The receiver
+ * clock phase comes from an observed primary plus predicted flight time.
+ * A 4 ms E1 reference also fixes the 1 ms GPS lattice. A decoded time
+ * label takes precedence, including one that failed the anchor checks.
+ */
+static double CoarseReception(const TNgAssistance *assistance,
+                              const TNgTrackingSnapshot channels[64],
+                              const TNgPvtSnapshot *solution, const double receiver[3],
+                              double sampleRate, double now, double *reception)
+{
+    double longest = 0;
+    for (unsigned slot = 0; slot < 64; ++slot) {
+        const TNgTrackingSnapshot *channel = &channels[slot];
+        if (!channel->active || !channel->pll || channel->epoch != solution->epoch) {
+            continue;
+        }
+        if (channel->navigation.towValid || channel->navigation.howValid) {
+            return 0;
+        }
+        if (!CodeEligible(channel, solution->epoch, solution->sample, sampleRate, 1)) {
+            continue;
+        }
+        const unsigned system = channel->constellation;
+        const double period = PrimaryPeriod(system);
+        if (period <= longest) {
+            continue;
+        }
+        const TNgAssistRecord *record = &assistance->records[system - 1][channel->prn - 1];
+        const TNgBroadcast *radio = &channel->navigation.broadcast;
+        if (!Fresh(record, now) ||
+            (radio->ephemeridesReceived && (radio->eph.health || radio->eph.galileoDataValidity))) {
+            continue;
+        }
+        const double approximate = Tow(record->nativeTow + (now - record->unixSeconds));
+        double range;
+        if (!CodeRange(&record->broadcast, system, receiver, approximate - 0.070, &range)) {
+            continue;
+        }
+        const double elapsed = (double)(solution->sample - channel->endSample) / sampleRate;
+        const double phase = (channel->codePhaseChips + elapsed * channel->codeRateHz) / 1023000;
+        *reception = approximate + remainder(phase + range / NG_ASSIST_C - approximate, period);
+        longest = period;
+    }
+    return longest;
+}
+
+/** @brief Reject isolated coarse solutions before committing any code integers.
+ * @details A newly acquired channel can bias the extra time column while
+ * fitting a low residual. Require another independent sample, consistent
+ * within 20 ms of integrated time and 25 m of Doppler-propagated position.
+ * A failed comparison starts a new pair. Neither trial seeds a PVT solver.
+ */
+static int ConsistentTrial(TNgCodeHistory *history, const TNgPvtSnapshot *candidate,
+                           double sampleRate)
+{
+    const double bias = candidate->gps ? candidate->clockGps : candidate->clockGalileo;
+    const double time = candidate->towSeconds - bias / NG_ASSIST_C;
+    const double elapsed = history->trialSample && history->trialEpoch == candidate->epoch &&
+                                   candidate->sample > history->trialSample
+                               ? (double)(candidate->sample - history->trialSample) / sampleRate
+                               : 0;
+    double displacement = 0;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        const double velocity = 0.5 * (candidate->velocity[axis] + history->trialVelocity[axis]);
+        displacement = hypot(displacement, candidate->ecef[axis] - history->trialPosition[axis] -
+                                               elapsed * velocity);
+        history->trialPosition[axis] = candidate->ecef[axis];
+        history->trialVelocity[axis] = candidate->velocity[axis];
+    }
+    const double error = remainder(time - history->trialTime - elapsed, NG_ASSIST_WEEK);
+    history->trialTime = time;
+    history->trialEpoch = candidate->epoch;
+    history->trialSample = candidate->sample;
+    return elapsed >= 0.1 && elapsed <= 1.5 && fabs(error) <= 0.020 && displacement <= 25.0;
 }
 
 /** @brief Recover code-period integers on a copy, never by synthesizing a range.
@@ -962,6 +1139,8 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
         return;
     }
     double reception = 0;
+    double commonPeriod = 0;
+    const int assisted = config->startMode == NG_START_ASSISTED;
     int anchored = 0;
     uint64_t tentative = 0;
     /* Prefer a fully checked subframe. A two-word anchor must also agree with
@@ -970,7 +1149,7 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
         for (unsigned slot = 0; slot < 64; ++slot) {
             TNgTrackingSnapshot *channel = &channels[slot];
             TNgNavigationSnapshot *nav = &channel->navigation;
-            if (!CodeEligible(channel, solution->epoch, solution->sample, sampleRate) ||
+            if (!CodeEligible(channel, solution->epoch, solution->sample, sampleRate, assisted) ||
                 (pass == 0 ? !nav->towValid
                            : nav->towValid || !nav->howValid ||
                                  channel->constellation != NG_CONSTELLATION_GPS ||
@@ -1006,19 +1185,25 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
             break;
         }
     }
-    if (!anchored) {
-        if (!recent || (!trusted->gps && !trusted->galileo)) {
-            return;
-        }
+    if (!anchored && recent && (trusted->gps || trusted->galileo)) {
         const double bias = trusted->gps ? trusted->clockGps : trusted->clockGalileo;
         reception =
             trusted->towSeconds + elapsed - (bias + elapsed * trusted->clockDrift) / NG_ASSIST_C;
+    } else if (!anchored) {
+        if (!assisted) {
+            return;
+        }
+        commonPeriod =
+            CoarseReception(assistance, channels, solution, receiver, sampleRate, now, &reception);
+        if (!commonPeriod) {
+            return;
+        }
     }
     for (unsigned slot = 0; slot < 64; ++slot) {
         TNgTrackingSnapshot *channel = &channels[slot];
         TNgNavigationSnapshot *nav = &channel->navigation;
         if (nav->towValid ||
-            !CodeEligible(channel, solution->epoch, solution->sample, sampleRate)) {
+            !CodeEligible(channel, solution->epoch, solution->sample, sampleRate, assisted)) {
             continue;
         }
         const unsigned system = channel->constellation;
@@ -1050,13 +1235,18 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
             }
         }
         const TNgCodeDecision *pending = &history->pending[slot];
-        if (pending->prn &&
-            fabs(remainder(boundary - pending->boundary -
-                               (double)(channel->integrations - pending->periods) * period,
-                           NG_ASSIST_WEEK)) > period * 0.25) {
-            history->blocked = 1;
-            ++solution->rejectedCodes;
-            return;
+        if (pending->prn && !commonPeriod) {
+            const double elapsedCodes = (double)(channel->integrations - pending->periods) * period;
+            const double difference =
+                remainder(boundary - pending->boundary - elapsedCodes, NG_ASSIST_WEEK);
+            const double lattice = history->relativePeriod;
+            const double residual =
+                AnchorHistory(history, difference) ? remainder(difference, lattice) : difference;
+            if (!(fabs(residual) < period * 0.25)) {
+                history->blocked = 1;
+                ++solution->rejectedCodes;
+                return;
+            }
         }
         nav->transmitTimeSeconds = Tow(boundary + fraction);
         nav->towValid = 1;
@@ -1072,6 +1262,22 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
     if (!tentative) {
         return;
     }
+    unsigned fittedRows = 0;
+    if (commonPeriod) {
+        double offset;
+        fittedRows = NgPvtRefineCodeEpoch(channels, tentative, solution->epoch, solution->sample,
+                                          sampleRate, receiver, reception, &offset);
+        if (!fittedRows) {
+            return;
+        }
+        const double shift = commonPeriod * round(offset / commonPeriod);
+        for (unsigned slot = 0; slot < 64; ++slot) {
+            if (tentative & (UINT64_C(1) << slot)) {
+                TNgNavigationSnapshot *nav = &channels[slot].navigation;
+                nav->transmitTimeSeconds = Tow(nav->transmitTimeSeconds + shift);
+            }
+        }
+    }
     NgAssistanceApplyIono(assistance, channels, now);
     TNgPvtSnapshot candidate;
     /* Evaluate the selected method on one epoch so that the qualification
@@ -1081,9 +1287,31 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
     NgPvtComputeEstimated(&provisionalEstimator, config->pvtMethod, channels, solution->epoch,
                           solution->sample, sampleRate, config->broadcastIonosphere,
                           config->preferGpsL1c, corrections, &candidate);
+    if (commonPeriod) {
+        if (candidate.satellites != fittedRows || candidate.codeDegreesOfFreedom <= 1) {
+            return;
+        }
+        --candidate.codeDegreesOfFreedom;
+        candidate.coarseTime = 1;
+    }
     if (!NgPvtCodeQualified(&candidate) || !candidate.velocityAvailable ||
         hypot(hypot(candidate.ecef[0] - receiver[0], candidate.ecef[1] - receiver[1]),
               candidate.ecef[2] - receiver[2]) > radius) {
+        return;
+    }
+    if (commonPeriod && !ConsistentTrial(history, &candidate, sampleRate)) {
+        return;
+    }
+    /* Preserve the first unanchored cohort until independent time arrives.
+     * A new fit can move by whole primaries and must not overwrite those
+     * decisions or mix them with a previous absolute assignment. */
+    int retain = 0;
+    for (unsigned slot = 0; slot < 64; ++slot) {
+        retain |= history->pending[slot].prn != 0;
+    }
+    if (!retain) {
+        history->relativePeriod = commonPeriod;
+    } else if (!commonPeriod && history->relativePeriod) {
         return;
     }
     for (unsigned slot = 0; slot < 64; ++slot) {
@@ -1094,10 +1322,13 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
         for (unsigned row = 0; row < candidate.skyCount; ++row) {
             if (candidate.sky[row].prn == channel->prn &&
                 candidate.sky[row].constellation == channel->constellation) {
-                history->pending[slot] = (TNgCodeDecision){
-                    channel->trackingStartSample, channel->integrations,
-                    channel->navigation.transmitTimeSeconds - channel->codePhaseChips / 1023000.0,
-                    channel->prn, channel->constellation};
+                if (!commonPeriod || !retain) {
+                    history->pending[slot] =
+                        (TNgCodeDecision){channel->trackingStartSample, channel->integrations,
+                                          channel->navigation.transmitTimeSeconds -
+                                              channel->codePhaseChips / 1023000.0,
+                                          channel->prn, channel->constellation};
+                }
                 ++candidate.provisionalCodes;
                 break;
             }

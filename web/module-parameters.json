@@ -722,7 +722,7 @@
                 {"value":"false","label":"Manual position"},
                 {"value":"true","label":"Last qualified fix"}
               ],
-              "hint": "Last qualified fix uses a position from the current or previous session up to two hours old. Set a radius that covers any receiver motion since the fix."
+              "hint": "Set a radius covering all motion since the last qualified fix. Assisted can search around older fixes too. Warm requires a fix within two hours."
             },
             {
               "key": "navigation.assistance_latitude_deg",

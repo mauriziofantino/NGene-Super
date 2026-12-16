@@ -6,6 +6,18 @@ use PowerShell, Ninja and Release binaries built with the Windows SDK.
 Keep the entire working directory private. Profiles, seed navigation cache
 and timelines can contain antenna coordinates.
 
+## Assisted live profile
+
+[The 16 December HackRF profile](hackrf-l1-assisted.ini) captures L1 at
+8.1838 MS/s with 7 MHz bandwidth, LNA/VGA 32/38 dB, RF amplifier and
+antenna power off. Its 36 slots share a 512-block ingress queue. Validate
+gains for the connected hardware before reusing them. The 10 km position
+bound assumes that the antenna is within that distance of the last qualified
+fix. The profile includes no reference coordinates or provider credentials.
+Use it with the appropriate site cache or supply a bounded manual position.
+[Measurements and limitations](../../../docs/service/validation/ASSISTED_2026-12-16.md)
+cover the first provisional position and subsequent RF checks.
+
 ## Physical receiver
 
 Build `ngene` with native HackRF, web and tests enabled, then explicitly
