@@ -218,6 +218,8 @@ histogram_update_hz=12
     await until(async () => /idle_timeout_ms=4500/.test((await get('config')).ini), 'apply settings before start');
     const sourceOnly = await wait(s => s.state === 'running' && BigInt(s.processed_samples) > 0n, 'stream without modules');
     assert(!sourceOnly.receiver_requested && !sourceOnly.monitor_requested);
+    assert.equal(sourceOnly.assistance.mode, 'inactive');
+    assert.equal(sourceOnly.assistance.telemetry_ready, false);
     assert(await page.locator('#journeyView').isVisible(), 'Start streaming keeps Home open');
     assert.equal(count(sourceOnly, 'sequence_id'), 0n);
     await navigate('rf');
@@ -238,6 +240,8 @@ histogram_update_hz=12
     const combined = await wait(s => s.receiver_active && s.monitor_active_mask === 7 &&
       s.tracking?.some(channel => channel.active && BigInt(channel.integrations) > 0n), 'independent modules and GPS tracking');
     assert.equal(combined.run_id, sourceOnly.run_id);
+    assert.equal(combined.assistance.mode, 'replay');
+    assert.equal(combined.assistance.configured_mode, 'cold');
     assert(await page.locator('#scalogramBody').isVisible(), 'Integrated start opens the 2D scalogram');
     await until(() => new Set(waves).size >= 2, 'live scalogram frames with tracking active');
     await navigate('setup');

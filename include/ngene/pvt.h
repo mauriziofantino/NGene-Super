@@ -69,7 +69,6 @@ typedef struct {
     double utcMeasured, utcUncertainty; /**< Applied host UTC measurement and uncertainty [s]. */
     int boundedPosition;        /**< Active assistance has a position and a valid error radius. */
     double assistanceDopplerHz; /**< Configured oscillator and dynamics bound [Hz]. */
-    int assistanceMode;         /**< Effective live start policy, zero for cold or replay. */
 } TNgPvtSnapshot;
 
 /** @brief Check code redundancy, geometry and residuals for reuse of a conventional fix.

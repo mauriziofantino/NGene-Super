@@ -41,6 +41,10 @@ typedef struct {
     /** Requested GNSS state and acknowledged existence of the live channel scheduler. */
     int receiverRequested;
     int receiverActive;
+    /** Saved startup mode and frozen mode/source of the current RX run. */
+    TNgStartMode configuredStartMode;
+    TNgStartMode activeStartMode;
+    int activeReplay;
     /** Requested monitoring state and selected analysis lanes. */
     int monitorRequested;
     unsigned monitorMask;

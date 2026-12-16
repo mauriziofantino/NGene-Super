@@ -117,10 +117,15 @@ dei provider prima dell'avvio Assisted. La migrazione di un vecchio profilo loca
 ad Assisted abilita il normale comportamento dei provider configurati.
 
 Il pannello mostra `assistance-status.json` tramite `/api/v1/navigation/assistance`.
+Lo stato di ciascun download e il relativo esito sono consultabili nel pannello.
 La risposta riguarda l'ultimo tentativo, anche in caso di HTTP 404. La presenza
 di byte o frame non garantisce dati validi. I conteggi del provider descrivono
 l'import. Il campo `assistance` in `/api/v1/status` riporta la cache del ricevitore
 e i PRN previsti, limitati e confermati dall'inizio della sessione.
+Il campo `configured_mode` riporta il profilo salvato. `mode` descrive
+il ricevitore in esecuzione e vale `inactive` con il modulo GNSS fermo
+o `replay` con un file I/Q. `telemetry_ready` indica la pubblicazione
+della prima epoca di navigazione.
 Per il singolo fix consultare
 `pvt.sky[].assisted_orbit` e `provisional_codes`.
 

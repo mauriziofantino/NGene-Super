@@ -824,7 +824,9 @@ async function refreshAssistanceStatus() {
         line('Active start mode ' + aid.mode + (aid.utc_measured_unix_s ?
           ' \u00b7 UTC corrected \u00b1' + aid.utc_uncertainty_s.toFixed(4) + ' s \u00b7 ' +
           new Date(aid.utc_measured_unix_s * 1000).toLocaleString() : ' \u00b7 host clock'));
-        if (aid.mode === 'assisted' || aid.mode === 'warm') {
+        if (aid.telemetry_ready === false) {
+          line('Waiting for the first receiver navigation epoch.');
+        } else if (aid.mode === 'assisted' || aid.mode === 'warm') {
           if (aid.doppler_bound_hz === 0)
             line('Startup Doppler uncertainty is 0 Hz. The Doppler search uses its full grid.');
           if (!aid.bounded_position)

@@ -458,7 +458,6 @@ static void ComputePoolPvt(TNgPvtJob *job)
         }
     }
     if (assistance->path[0] && job->config.startMode != NG_START_COLD) {
-        solution->assistanceMode = job->config.startMode;
         solution->boundedPosition = NgAssistanceBoundedPosition(assistance, job->now) != NULL;
         solution->assistanceDopplerHz = job->config.assistanceDopplerHz;
         const TNgAssistTime *clock = &assistance->clock;

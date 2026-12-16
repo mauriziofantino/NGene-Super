@@ -446,11 +446,6 @@ void NgAssistanceStartFeed(TNgAssistance *assistance, const char *directory, TNg
         NgMutexLock(&feed->mutex);
         assistance->clock = feed->clock;
         NgMutexUnlock(&feed->mutex);
-        const double age = NgAssistanceHostTime() - assistance->clock.measuredUnix;
-        fprintf(stderr, "A-GNSS pre-acquisition UTC=%s uncertainty_s=%.6f initial_pass=%s\n",
-                age >= 0 && age < assistance->clock.validSeconds ? "corrected" : "host",
-                assistance->clock.uncertaintySeconds,
-                NgAtomicGet(&feed->timeReady) ? "complete" : "timeout");
     }
 }
 

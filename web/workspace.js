@@ -628,10 +628,12 @@ function updateTracking(channels, run, status) {
           (status.pvt.provisional_codes ?? 0) :
         'Waiting for a current fix');
     const dopplerBlockers = [];
-    if (aid.doppler_bound_hz === 0) dopplerBlockers.push('Doppler uncertainty is 0 Hz');
-    if (aid.bounded_position === false) dopplerBlockers.push('no position with a valid radius');
-    if (aid.GPS?.valid_orbits === 0 && aid.Galileo?.valid_orbits === 0)
-      dopplerBlockers.push('no valid GPS or Galileo orbits');
+    if (aid.telemetry_ready !== false) {
+      if (aid.doppler_bound_hz === 0) dopplerBlockers.push('Doppler uncertainty is 0 Hz');
+      if (aid.bounded_position === false) dopplerBlockers.push('no position with a valid radius');
+      if (aid.GPS?.valid_orbits === 0 && aid.Galileo?.valid_orbits === 0)
+        dopplerBlockers.push('no valid GPS or Galileo orbits');
+    }
     if (dopplerBlockers.length) summary.append(' · Doppler aid unavailable (' + dopplerBlockers.join(', ') + ')');
     table.append(summary);
   }

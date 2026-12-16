@@ -974,10 +974,16 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
             Number(last, "height_m", s->qualifiedPosition[2]);
         }
         cJSON *aid = cJSON_AddObjectToObject(object, "assistance");
-        String(aid, "mode",
-               s->assistanceMode == NG_START_ASSISTED ? "assisted"
-               : s->assistanceMode == NG_START_WARM   ? "warm"
-                                                      : "cold");
+        const char *configuredMode = status->configuredStartMode == NG_START_ASSISTED ? "assisted"
+                                     : status->configuredStartMode == NG_START_WARM   ? "warm"
+                                                                                      : "cold";
+        const char *activeMode = status->activeStartMode == NG_START_ASSISTED ? "assisted"
+                                 : status->activeStartMode == NG_START_WARM   ? "warm"
+                                                                              : "cold";
+        const int active = running && status->receiverActive;
+        String(aid, "configured_mode", configuredMode);
+        String(aid, "mode", !active ? "inactive" : status->activeReplay ? "replay" : activeMode);
+        cJSON_AddBoolToObject(aid, "telemetry_ready", active && s->publishedSeconds > 0);
         cJSON_AddBoolToObject(aid, "bounded_position", s->boundedPosition);
         Number(aid, "doppler_bound_hz", s->assistanceDopplerHz);
         Number(aid, "utc_measured_unix_s", s->utcMeasured);

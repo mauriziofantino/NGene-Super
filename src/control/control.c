@@ -1337,6 +1337,9 @@ void NgControlSnapshot(TNgControl *control, TNgControlStatus *status)
         NgAnalysisRead(control->analysis, &control->status.analysis);
     }
     *status = control->status;
+    status->configuredStartMode = control->config.tracking.startMode;
+    status->activeStartMode = control->runConfig.tracking.startMode;
+    status->activeReplay = control->runConfig.frontend == NG_FRONTEND_FILE;
     NgMutexUnlock(&control->mutex);
 }
 

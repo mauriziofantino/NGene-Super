@@ -595,11 +595,6 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
                 cJSON_AddNumberToObject(activity, "started_unix_s", report->attempted);
                 WriteStatus(directory, status);
                 cJSON_DeleteItemFromObjectCaseSensitive(status, "in_progress");
-                fprintf(stderr, "A-GNSS %.3f provider %d (%s) starting %s\n", report->attempted,
-                        index + 1, protocol,
-                        local  ? "local read"
-                        : sntp ? "UTC query"
-                               : "download");
                 const double interval = NumberValue(provider, "interval_seconds", 900, 1, 86400);
                 const char *error;
                 if (rinex) {
@@ -622,11 +617,6 @@ int NgNativeProvidersPoll(TNgNativeProviders *state, const char *directory, TNgS
                 if (sntp) {
                     report->responded = !error;
                 }
-                fprintf(stderr,
-                        "A-GNSS %.3f provider %d response=%ld bytes=%zu frames=%u "
-                        "updates=%u elapsed_ms=%.1f %s\n",
-                        NgAssistanceHostTime(), index + 1, report->response, report->bytes,
-                        report->frames, report->updates, report->latency, error ? error : "ok");
                 snprintf(state->errors[index], sizeof(state->errors[index]), "%s",
                          error ? error : "");
                 state->due[index] = NgMonotonicSeconds() + (error ? fmin(interval, 60) : interval);
