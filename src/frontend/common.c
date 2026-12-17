@@ -17,7 +17,7 @@ typedef struct {
     TNgError failure;
     TNgOverflowPolicy policy;
     int live; /**< Hardware reader with a finite USB scheduling margin. */
-    uint64_t dropped, pending;
+    uint64_t dropped;
     int ready, started, hasRun, startupFailed, running, finished, failed;
 } Common;
 
@@ -46,6 +46,9 @@ static void Worker(void *context)
     uint64_t expected = 0;
     uint64_t epoch = 0;
     int haveInput = 0;
+    int gapPending = 0;
+    int pendingKnown = 1;
+    uint64_t pendingMissing = 0;
     if (s->live) {
         NgThreadSchedulingPriority(1);
     }
@@ -85,18 +88,29 @@ static void Worker(void *context)
             s->native.ops->release(s->native.context);
             break;
         }
+        /* Keep the native gap separate until this view is either published or dropped.
+         * A change of epoch breaks the basis for adding sample counts. */
+        int nativeGapKnown =
+            (!haveInput || view.meta.epoch == epoch) && view.meta.firstSample >= expected;
+        uint64_t nativeMissing = 0;
+        if ((view.meta.flags & NG_BLOCK_GAP) != 0) {
+            nativeGapKnown = nativeGapKnown && view.meta.missingKnown;
+            nativeMissing = nativeGapKnown ? view.meta.missingBefore : 0;
+        } else if (nativeGapKnown) {
+            nativeMissing = view.meta.firstSample - expected;
+        }
         expected = view.meta.firstSample + view.meta.count;
         epoch = view.meta.epoch;
         haveInput = 1;
-        if (s->pending) {
-            int unknown = (view.meta.flags & NG_BLOCK_GAP) != 0 && !view.meta.missingKnown;
+        if (gapPending) {
             view.meta.flags |= NG_BLOCK_GAP;
-            if (!unknown) {
-                if (UINT64_MAX - view.meta.missingBefore < s->pending) {
+            view.meta.missingKnown = pendingKnown && nativeGapKnown;
+            view.meta.missingBefore = 0;
+            if (view.meta.missingKnown) {
+                if (UINT64_MAX - nativeMissing < pendingMissing) {
                     rc = NgFail(&error, "Common stream gap overflow");
                 } else {
-                    view.meta.missingBefore += s->pending;
-                    view.meta.missingKnown = 1;
+                    view.meta.missingBefore = nativeMissing + pendingMissing;
                 }
             }
         }
@@ -116,20 +130,29 @@ static void Worker(void *context)
         }
         s->native.ops->release(s->native.context);
         if (rc == NG_FULL) {
-            if (UINT64_MAX - s->dropped < view.meta.count ||
-                UINT64_MAX - s->pending < view.meta.count) {
+            if (UINT64_MAX - s->dropped < view.meta.count) {
                 rc = NgFail(&error, "Common stream counter overflow");
             } else {
                 s->dropped += view.meta.count;
-                s->pending += view.meta.count;
-                rc = s->policy == NG_OVERFLOW_STOP
-                         ? NgFail(
-                               &error,
-                               "Common stream reader stalled for 50 ms; ring full, continuity lost")
-                         : NG_OK;
+                if (s->policy == NG_OVERFLOW_STOP) {
+                    rc = NgFail(
+                        &error,
+                        "Common stream reader stalled for 50 ms; ring full, continuity lost");
+                } else {
+                    /* The offered gap already includes earlier drops when one is pending. */
+                    pendingKnown = gapPending ? view.meta.missingKnown : nativeGapKnown;
+                    pendingMissing = gapPending ? view.meta.missingBefore : nativeMissing;
+                    gapPending = 1;
+                    if (pendingKnown && UINT64_MAX - pendingMissing < view.meta.count) {
+                        rc = NgFail(&error, "Common stream gap overflow");
+                    } else {
+                        pendingMissing = pendingKnown ? pendingMissing + view.meta.count : 0;
+                        rc = NG_OK;
+                    }
+                }
             }
         } else if (rc == NG_OK) {
-            s->pending = 0;
+            gapPending = 0;
         } else if (!error.message[0]) {
             NgFail(&error, "Common stream conversion/publication failed");
         }

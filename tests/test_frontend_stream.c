@@ -246,6 +246,188 @@ static void WorkerTest(TNgSampleFormat target, int overflow)
     NgFrontendDestroy(&source);
 }
 
+/** @brief Script two accepted blocks, a full-ring burst and two recovery blocks. */
+typedef struct {
+    const TNgBlockMeta *blocks; /**< Immutable scripted metadata. */
+    size_t blockCount;          /**< Number of scripted blocks. */
+    size_t recoveryIndex;       /**< First block after the consumer frees space. */
+    size_t nextBlock;           /**< Index owned by the native reader. */
+    TNgAtomicInt ready;         /**< The full-ring burst has been consumed by the worker. */
+    TNgAtomicInt proceed;       /**< The consumer has released both accepted blocks. */
+    TNgIq8 samples[17];         /**< Immutable payload for every block. */
+} TNgGapFixture;
+
+/** @brief Wait for a fixture phase with a deadline to expose deadlocks. */
+static void WaitForGapFixture(TNgAtomicInt *flag)
+{
+    double deadline = NgMonotonicSeconds() + 5.0;
+    while (!NgAtomicGet(flag)) {
+        CHECK(NgMonotonicSeconds() < deadline);
+        NgSleepMs(1);
+    }
+}
+
+/** @brief Return a scripted view, pausing immediately before recovery. */
+static int AcquireGapFixture(void *context, TNgIqView *view, unsigned timeoutMs, TNgError *error)
+{
+    TNgGapFixture *fixture = context;
+    size_t blockIndex = fixture->nextBlock;
+    (void)timeoutMs;
+    (void)error;
+    if (blockIndex == fixture->recoveryIndex) {
+        NgAtomicSet(&fixture->ready, 1);
+        WaitForGapFixture(&fixture->proceed);
+    }
+    if (blockIndex == fixture->blockCount) {
+        return NG_END;
+    }
+    ++fixture->nextBlock;
+    view->samples = fixture->samples;
+    view->format = NG_FORMAT_CI8;
+    view->meta = fixture->blocks[blockIndex];
+    view->meta.count = 17;
+    return NG_OK;
+}
+
+/** @brief This fixture owns no transport resources. */
+static int StartGapFixture(void *context, TNgError *error)
+{
+    (void)context;
+    (void)error;
+    return NG_OK;
+}
+
+/** @brief Continuity cases at the common ring boundary. */
+typedef enum {
+    NG_TEST_SOFTWARE_DROP,
+    NG_TEST_UNKNOWN_GAP,
+    NG_TEST_KNOWN_GAP,
+    NG_TEST_CONSECUTIVE_GAPS,
+    NG_TEST_NEW_EPOCH,
+    NG_TEST_GAP_OVERFLOW,
+    NG_TEST_INDEX_JUMP,
+    NG_TEST_GAP_CASES
+} TNgGapCase;
+
+/** @brief Check the loss report independently of the software discard counter. */
+static void CommonGapTest(TNgGapCase scenario)
+{
+    static const TNgFrontendOps operations = {
+        StartGapFixture, AcquireGapFixture, Release, StartGapFixture, NULL, Destroy};
+    TNgBlockMeta blocks[6] = {{0}};
+    TNgGapFixture fixture = {0};
+    TNgConfig config;
+    TNgFrontend source = {0};
+    TNgIqView view = {0};
+    TNgError error = {{0}};
+    TNgFrontendStats stats = {0};
+    size_t dropCount =
+        scenario == NG_TEST_CONSECUTIVE_GAPS || scenario == NG_TEST_NEW_EPOCH ? 2 : 1;
+    uint64_t expectedMissing = 17;
+    int expectedKnown = 1;
+
+    fixture.blocks = blocks;
+    fixture.recoveryIndex = 2 + dropCount;
+    fixture.blockCount = fixture.recoveryIndex + 2;
+    for (size_t blockIndex = 0; blockIndex < fixture.blockCount; ++blockIndex) {
+        blocks[blockIndex].firstSample = 17 * blockIndex;
+    }
+    if (scenario == NG_TEST_UNKNOWN_GAP || scenario == NG_TEST_KNOWN_GAP ||
+        scenario == NG_TEST_CONSECUTIVE_GAPS || scenario == NG_TEST_GAP_OVERFLOW) {
+        blocks[2].flags = NG_BLOCK_GAP;
+        blocks[2].missingKnown = scenario != NG_TEST_UNKNOWN_GAP;
+        blocks[2].missingBefore = scenario == NG_TEST_GAP_OVERFLOW  ? UINT64_MAX
+                                  : scenario == NG_TEST_UNKNOWN_GAP ? 0
+                                                                    : 5;
+    }
+    if (scenario == NG_TEST_UNKNOWN_GAP || scenario == NG_TEST_NEW_EPOCH) {
+        expectedKnown = 0;
+        expectedMissing = 0;
+    }
+    if (scenario == NG_TEST_KNOWN_GAP || scenario == NG_TEST_CONSECUTIVE_GAPS ||
+        scenario == NG_TEST_INDEX_JUMP) {
+        for (size_t blockIndex = 2; blockIndex < fixture.blockCount; ++blockIndex) {
+            blocks[blockIndex].firstSample += 5;
+        }
+        expectedMissing = 5 + 17 * dropCount;
+    }
+    if (scenario == NG_TEST_CONSECUTIVE_GAPS) {
+        blocks[3].flags = NG_BLOCK_GAP;
+        blocks[3].missingKnown = 1;
+        blocks[3].missingBefore = 7;
+        blocks[4].flags = NG_BLOCK_GAP | NG_BLOCK_HARDWARE_TIME;
+        blocks[4].missingKnown = 1;
+        blocks[4].missingBefore = 3;
+        blocks[4].hardwareTimestamp = 900;
+        blocks[3].firstSample += 7;
+        blocks[4].firstSample += 10;
+        blocks[5].firstSample += 10;
+        expectedMissing += 10;
+    }
+    if (scenario == NG_TEST_NEW_EPOCH) {
+        for (size_t blockIndex = 3; blockIndex < fixture.blockCount; ++blockIndex) {
+            blocks[blockIndex].epoch = 1;
+            blocks[blockIndex].firstSample = 17 * (blockIndex - 3);
+        }
+    }
+
+    NgConfigDefaults(&config);
+    config.frontend = NG_FRONTEND_HACKRF;
+    config.windowSamples = 17;
+    config.ingressBlocks = 2;
+    config.overflowPolicy = NG_OVERFLOW_DROP_NEWEST;
+    source.ops = &operations;
+    source.context = &fixture;
+    source.info.format = NG_FORMAT_CI8;
+    source.info.sampleRateHz = 4000000;
+    source.info.sourceName = "gap fixture";
+    CHECK(NgFrontendCommon(&config, &source, &error) == NG_OK);
+    CHECK(source.ops->start(source.context, &error) == NG_OK);
+
+    if (scenario != NG_TEST_GAP_OVERFLOW) {
+        WaitForGapFixture(&fixture.ready);
+    }
+    for (size_t blockIndex = 0; blockIndex < 2; ++blockIndex) {
+        /* The overflow case must also fill the ring before the third acquire. */
+        if (scenario == NG_TEST_GAP_OVERFLOW && blockIndex == 0) {
+            double deadline = NgMonotonicSeconds() + 5.0;
+            do {
+                source.ops->stats(source.context, &stats);
+                CHECK(NgMonotonicSeconds() < deadline);
+                if (stats.ingress.overflowEvents == 0) {
+                    NgSleepMs(1);
+                }
+            } while (stats.ingress.overflowEvents == 0);
+        }
+        CHECK(source.ops->acquire(source.context, &view, 1000, &error) == NG_OK);
+        CHECK(view.meta.firstSample == 17 * blockIndex);
+        source.ops->release(source.context);
+    }
+    NgAtomicSet(&fixture.proceed, 1);
+    if (scenario == NG_TEST_GAP_OVERFLOW) {
+        CHECK(source.ops->acquire(source.context, &view, 1000, &error) == NG_ERROR);
+        CHECK(strstr(error.message, "Common stream gap overflow") != NULL);
+        CHECK(source.ops->stop(source.context, &error) == NG_ERROR);
+    } else {
+        const TNgBlockMeta *recovery = &blocks[fixture.recoveryIndex];
+        CHECK(source.ops->acquire(source.context, &view, 1000, &error) == NG_OK);
+        CHECK(view.meta.firstSample == recovery->firstSample && view.meta.epoch == recovery->epoch);
+        CHECK(view.meta.flags == (recovery->flags | NG_BLOCK_GAP));
+        CHECK(view.meta.hardwareTimestamp == recovery->hardwareTimestamp);
+        CHECK(view.meta.missingKnown == expectedKnown &&
+              view.meta.missingBefore == expectedMissing);
+        source.ops->release(source.context);
+        CHECK(source.ops->acquire(source.context, &view, 1000, &error) == NG_OK);
+        CHECK(view.meta.flags == 0 && view.meta.missingBefore == 0 && !view.meta.missingKnown);
+        source.ops->release(source.context);
+        CHECK(source.ops->acquire(source.context, &view, 1000, &error) == NG_END);
+        CHECK(source.ops->stop(source.context, &error) == NG_OK);
+    }
+    source.ops->stats(source.context, &stats);
+    CHECK(stats.droppedSamples == 17 * dropCount && stats.ingress.overflowEvents == dropCount);
+    NgFrontendDestroy(&source);
+}
+
 static void Recording(void)
 {
     char prefix[64];
@@ -318,6 +500,9 @@ int main(void)
     WorkerTest(NG_FORMAT_CI8, 2);
     WorkerTest(NG_FORMAT_CI16, 2);
     WorkerTest(NG_FORMAT_CI8, 3);
+    for (TNgGapCase scenario = NG_TEST_SOFTWARE_DROP; scenario < NG_TEST_GAP_CASES; ++scenario) {
+        CommonGapTest(scenario);
+    }
     Recording();
     NgConfigDefaults(&config);
     NgConfigSige(&config);

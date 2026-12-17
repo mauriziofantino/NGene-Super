@@ -124,7 +124,11 @@ Epochs, absolute pair indices, hardware timestamps and explicit gap metadata pas
 through conversion unchanged. A common-ring software drop advances the source
 indices and marks the next accepted block with the known missing-pair count. If a
 device gap has unknown duration, adding a known software drop must not turn it
-into an exact duration. Mandatory live overflow either stops or drops newest
+into an exact duration. When a rejected block already carries a source gap, the
+common worker retains that gap and the rejected pairs until the next publication.
+It combines exact counts within one epoch and reports an unknown duration if any
+contribution is unknown or crosses an epoch boundary. The software drop counter
+includes only the rejected pairs. See the [regression results](validation/EVO_SDR_RX_2026-12-17.md#5-correzione-s0). Mandatory live overflow either stops or drops newest
 according to the saved policy. Unread/leased slots are never overwritten.
 
 A file producer can wait for ring capacity without losing RF time; it uses

@@ -18,6 +18,7 @@ they do not establish the current feature set or platform acceptance status.
 - [Diagnostic worker contracts](ANALYSIS.md).
 - [Gain calibration, SIMD DC removal and verification](CALIBRATION_DC.md).
 - [Frontend stream decisions, SiGe USB and alternatives](FRONTEND_STREAM_DECISIONS.md).
+- [SDR RX/TX feasibility and implementation plan for Sol](PIANO_SDR_RX_TX_SOL.md) and [Windows transport checks](validation/EVO_SDR_RX_2026-12-17.md).
 - [Native I/Q formats and performance](NATIVE_IQ_PERFORMANCE.md).
 - [Configuration engineering notes](CONFIGURATION.md).
 - [Web GUI and control API notes](WEBGUI.md).
