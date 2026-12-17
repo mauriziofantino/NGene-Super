@@ -191,8 +191,8 @@ continuing a coherent stream.
 The fixed nominal profile follows Classic's native-IQ configuration:
 
 - 16,367,600 transport component bytes/s; 8,183,800 complex pairs/s.
-- GPS L1 signal reference 1,575,420,000 Hz, residual complex IF +38,400 Hz.
-- Corresponding hardware-baseband RF reference 1,575,381,600 Hz.
+- GPS L1 signal reference 1,575,420,000 Hz, residual complex IF +38,500 Hz.
+- Corresponding hardware-baseband RF reference 1,575,381,500 Hz.
 - No gain, RF amplifier or tuneable filter controls.
 - USB configuration 1, interface 2, alternate setting 0, IN endpoint 0x86.
 - Cypress vendor request 0x01, wValue 1 to start and 0 to stop.

@@ -569,7 +569,8 @@ const sourceDefaults = {
   bladerf: {'frontend.sample_rate_hz':'16000000', 'bladerf.gain_db':'30',
     'bladerf.format':'SC16_Q11'},
   pluto: {'frontend.sample_rate_hz':'4092000'},
-  sige: {'frontend.sample_rate_hz':'8183800', 'frontend.center_frequency_hz':'1575381500'}
+  sige: {'frontend.sample_rate_hz':'8183800', 'frontend.center_frequency_hz':'1575381500',
+    'hackrf.bandwidth_hz':'0'}
 };
 function restoreSourceDefaults(source) {
   if (!draftEditable() || !Object.hasOwn(sourceDefaults, source)) return;

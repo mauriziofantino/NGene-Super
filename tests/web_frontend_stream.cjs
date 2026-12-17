@@ -20,6 +20,10 @@ async function until(fn,label){for(let n=0;n<200;n++){const v=await fn();if(v)re
   await page.goto(base);await until(async()=>await page.locator('#connection').textContent()==='Connected','connected');
   await page.locator('#quickRxSettings').click();
     await page.locator('#showRxSettings').click();
+  await page.locator('#hackrfPreset').click();
+  await page.locator('[name="frontend.type"]').selectOption('sige');
+  assert.equal(await page.locator('[name="hackrf.bandwidth_hz"]').inputValue(),'0');
+  await page.locator('#hackrfPreset').click();
   await page.locator('#sigePreset').click();
   assert.equal(await page.locator('[name^="conditioning."]').count(),0,'Retired DC controls');
   assert.equal(await page.locator('[name="frontend.stream_format"]').count(),0,'Native precision is automatic');
@@ -30,7 +34,7 @@ async function until(fn,label){for(let n=0;n<200;n++){const v=await fn();if(v)re
   assert(await page.locator('#calibrateGains').isDisabled());assert(await page.locator('#sigeInfo').isVisible());
   await page.screenshot({path:path.join(root,'sige-settings.png'),fullPage:true});
   await page.locator('#apply').click();await until(async()=>/type=sige/.test((await get('config')).ini),'saved SiGe');
-  const saved=await get('config');assert(!/\[conditioning\]|dc_iir|dc_shift/.test(saved.ini));
+  const saved=await get('config');assert.match(saved.ini,/bandwidth_hz=0\b/);assert(!/\[conditioning\]|dc_iir|dc_shift/.test(saved.ini));
   await post('config',{revision:saved.revision,ini:saved.ini.replace('sample_rate_hz=8183800','sample_rate_hz=8183801')},400);
   const current=await get('config');
   const profile=await post('config',{revision:current.revision,ini:`[frontend]\ntype=file\nsample_rate_hz=100000\ncenter_frequency_hz=1575420000\nsignal_frequency_hz=1575420000\nstream_format=auto\n[replay]\nformat=SC16_Q11\npath=${input}\nrealtime=true\nloop=true\n[receiver]\nmode=capture\nrun_seconds=0\n[buffer]\nwindow_samples=1000\ningress_blocks=128\nring_blocks=16\noverflow_policy=stop\n[recording]\nenabled=false\n[analysis]\nspectrum_enabled=true\nhistogram_enabled=true\nfft_size=256\naverages=1\nupdate_hz=20\nhistogram_pairs=1024\nhistogram_bins=32\n`});
