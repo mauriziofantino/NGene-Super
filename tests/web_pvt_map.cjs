@@ -310,6 +310,59 @@ async function until(page,predicate){for(let k=0;k<100;k++){if(await page.evalua
   assert.equal(await page.locator('.pvt-map-frame > canvas').getAttribute('data-points'),'4');
   await page.evaluate(()=>window.testMap.update(null,'2',false));
   await delay(100);assert.equal(await page.locator('canvas').getAttribute('data-latitude'),null,'new run clears stale position');
+  await style.selectOption('track');
+  const target = page.locator('.pvt-map-frame > canvas');
+  const status = page.locator('[data-map-status]');
+  await until(page,()=>document.querySelector('canvas').classList.contains('pvt-target'));
+  assert.equal(await style.locator('option').count(),5);
+  assert.equal(await page.locator('[data-map-follow]').isVisible(),false);
+  const targetTiles = tiles;
+  await page.evaluate(()=>{
+    const fix={...window.testFix,latitude_deg:45,longitude_deg:8};
+    window.testMap.update({...fix,latitude_deg:46,motion_inconsistent:true},'2',true);
+    window.testMap.update(fix,'2',true);
+    // WGS 84 at 45 degrees: about 78847 m/degree east, 111132 m/degree north.
+    for(const [sample,x,y] of [[101,-0.04,0.03],[102,-0.07,-0.02],[103,0.01,-0.06],[104,0.05,0.05]])
+      window.testMap.update({...fix,sample,latitude_deg:45+y/111132,longitude_deg:8+x/78847},'2',true);
+  });
+  await until(page,()=>document.querySelector('canvas').dataset.points==='5');
+  assert.match(await status.textContent(),/X 0\.05 m · Y 0\.05 m/);
+  const zoomIn=page.locator('[data-map-in]');
+  await zoomIn.click();
+  await target.focus();
+  await page.keyboard.press('=');
+  await target.dispatchEvent('wheel',{deltaY:-1});
+  for(let i=0;i<3;i++) await zoomIn.click();
+  assert(await zoomIn.isDisabled(),'Reached 5 cm per ring with button, keyboard and wheel');
+  for(const width of [1100,390]){
+    await page.setViewportSize({width,height:850});
+    await page.locator('main section').screenshot({path:path.resolve('build/pvt-target-'+width+'.png')});
+    const marker=await target.evaluate(canvas=>{
+      const {width:w,height:h}=canvas;
+      const pixels=canvas.getContext('2d').getImageData(0,0,w,h).data;
+      let count=0,x=0,y=0;
+      for(let i=0;i<pixels.length;i+=4){
+        if(pixels[i]!==8||pixels[i+1]!==120||pixels[i+2]!==218)continue;
+        count++;x+=(i/4)%w+0.5;y+=Math.floor(i/4/w)+0.5;
+      }
+      const ring=Math.min(w/2-(w<400?37:54),h/2-44)/3.4;
+      return [(x/count-w/2)/ring,(h/2-y/count)/ring];
+    });
+    assert(marker.every(value=>Math.abs(value-1)<0.02),'5 cm east and north is one tick right and up');
+  }
+  await page.evaluate(()=>{
+    for(let i=0;i<601;i++)window.testMap.update({...window.testFix,sample:200+i,
+      latitude_deg:45-0.1/111132,longitude_deg:8-0.05/78847},'2',true);
+  });
+  await until(page,()=>document.querySelector('canvas').dataset.points==='600');
+  assert.match(await status.textContent(),/X -0\.05 m · Y -0\.10 m/,'Origin survives history eviction');
+  assert.equal(tiles,targetTiles);
+  await page.evaluate(()=>window.testMap.update(window.testFix,'3',true));
+  await until(page,()=>document.querySelector('canvas').dataset.points==='1');
+  assert.match(await status.textContent(),/X 0\.00 m · Y 0\.00 m/,'New receiver run resets target');
+  await style.selectOption('osm');
+  assert(await zoomIn.isEnabled());
+  assert(await page.locator('[data-map-follow]').isVisible());
   await fetch(base+'/api/v1/shutdown',{method:'POST',headers:{'Content-Type':'application/json','X-NGene-Token':bootstrap.token},body:'{}'});
   console.log('PASS: PVT map styles, live trace, loss, run reset and keyboard/pointer controls' +
     (process.env.NGENE_TEST_OPENFREEMAP_LIVE ? ' (live OpenFreeMap).' : ' (mocked tiles).'));

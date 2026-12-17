@@ -224,6 +224,28 @@ Edge. `tests/web_pvt_map.cjs` verified the reset after switching off and
 restarting GNSS on the same streaming run. Native Linux and macOS checks
 are pending.
 
+## Receiver position and track
+
+Choose **Track only** in the PVT map selector for an offline target. X increases
+eastwards and Y northwards. Both axes use the same metre scale. The centre
+is the first fix included in this browser's track for the current receiver run.
+It stays fixed when changing maps or when the oldest of 600 points expires.
+Restarting GNSS resets the origin. The target replaces map panning and following
+in this view. The zoom buttons, wheel and keyboard (+/−) change the ring spacing
+from 5 m initially down to 0.05 m or up to 10 000 m. Zoom out if the fix
+leaves the target.
+
+The browser converts WGS 84 positions to Earth-centred coordinates and projects
+their differences onto the east and north axes at the origin. This measures
+local displacement. The display scale gives no estimate of positioning accuracy.
+
+Windows x64 validation on 2026-12-17 used the Release web service, Edge and
+`node tests/web_pvt_map.cjs` with synthetic fixes and mocked tiles. At 1100 and
+390 px, a 0.05 m east and north displacement moved the marker by one grid
+interval on each axis at maximum zoom. The test also checks negative offsets,
+history rollover, receiver restart and switching back to maps. Native Linux
+and macOS checks are pending.
+
 ## Optional browser test
 
 On a development machine with Node >=18, Playwright, and Chromium installed:

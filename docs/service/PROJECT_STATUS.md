@@ -241,8 +241,9 @@ Conventional time validation and fallback remain independent. Pilot peak
 checks at B1C handover corrected the historical C32 and C12 discrepancies.
 Channel colors show actual Doppler or code restrictions, independently of visibility order.
 The PVT API separates current epochs from the last qualified fix and reports
-measured FGO epochs. The PVT map offers offline tracks, raster OpenStreetMap
-and OpenFreeMap vector styles including 3D buildings. The auxiliary
+measured FGO epochs. The PVT map offers an offline [metric target](WEBGUI.md#receiver-position-and-track)
+under Track only, raster OpenStreetMap and OpenFreeMap vector styles including
+3D buildings. The auxiliary
 EGNOS channel publishes the same tracking state as the main slots.
 [Windows live and replay checks](validation/REGRESSION_2026-12-14.md) document
 the observed RF timing losses and remaining deadline excursions.
