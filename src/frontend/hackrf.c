@@ -17,6 +17,11 @@
         }                                                                                          \
     } while (0)
 
+/* One HackRF One bulk buffer, measured in bytes. Compare aligned USB packets
+ * against the previous buffer cycle, including across vendor callback splits. */
+#define NG_HACKRF_HISTORY_BYTES 32768u
+#define NG_HACKRF_PACKET_BYTES 512u
+
 /** @brief Native USB/device state and preallocated copied callback ingress. */
 typedef struct {
     /** Native device handle or copied device identity; owned for this instance lifetime. */
@@ -25,6 +30,14 @@ typedef struct {
     TNgIngress ingress;
     /** Copied validated startup settings. */
     TNgConfig config;
+    /** Callback-owned CI8 bytes one device buffer behind the current position. */
+    unsigned char history[NG_HACKRF_HISTORY_BYTES];
+    /** A fragment of the current packet differed from its previous occurrence. */
+    int packetChanged;
+    /** One-based start index in pairs, published before the atomic failure flag. */
+    uint64_t repeatedPair;
+    /** The device has been armed to stop on the first receive overrun. */
+    int overrunArmed;
     /** Nonzero after transport start and before a successful stop. */
     int started;
     /** One-run guard: a stopped ring must never be restarted. */
@@ -36,6 +49,37 @@ typedef struct {
     /** Copied device serial retained after enumeration resources are released. */
     char serial[128];
 } TNgHackrfSource;
+
+/** Reject an exact repeated 512-byte packet at the observed 16,384-pair lag.
+ * USB callbacks may begin inside a packet. Keep the comparison result until
+ * the complete packet has arrived. Never retain the vendor buffer pointer.
+ * This detects the measured replay signature, not arbitrary missing RF time.
+ */
+static int RepeatedPacket(TNgHackrfSource *source, const unsigned char *data, size_t length)
+{
+    size_t position = (size_t)(source->ingress.received % (NG_HACKRF_HISTORY_BYTES / 2)) * 2;
+    size_t offset = 0;
+    while (offset < length) {
+        size_t remaining = NG_HACKRF_PACKET_BYTES - position % NG_HACKRF_PACKET_BYTES;
+        size_t count = length - offset < remaining ? length - offset : remaining;
+        unsigned char *previous = source->history + position;
+        if (!source->packetChanged && memcmp(previous, data + offset, count) != 0) {
+            source->packetChanged = 1;
+        }
+        memcpy(previous, data + offset, count);
+        offset += count;
+        position = (position + count) % NG_HACKRF_HISTORY_BYTES;
+        if (count == remaining) {
+            uint64_t end = source->ingress.received + offset / 2;
+            if (!source->packetChanged && end > NG_HACKRF_HISTORY_BYTES / 2) {
+                source->repeatedPair = end - NG_HACKRF_PACKET_BYTES / 2 + 1;
+                return 1;
+            }
+            source->packetChanged = 0;
+        }
+    }
+    return 0;
+}
 
 /**
  * @brief Copy vendor-owned IQ bytes into bounded ingress chunks.
@@ -66,6 +110,11 @@ static int OnSamples(hackrf_transfer *transfer)
     view.format = NG_FORMAT_CI8;
     view.meta.firstSample = source->ingress.received;
     view.meta.count = (size_t)transfer->valid_length / 2u;
+    if (view.meta.firstSample > UINT64_MAX - view.meta.count ||
+        RepeatedPacket(source, transfer->buffer, (size_t)transfer->valid_length)) {
+        NgIngressTransportError(&source->ingress);
+        return -1;
+    }
     if (!view.meta.firstSample) {
         /* A callback observes a filled USB buffer. Its arrival cannot serve
          * as UTC of the first ADC sample. Publish the measured interval once. */
@@ -108,6 +157,13 @@ static int Start(void *context, TNgError *error)
                           hackrf_error_name((enum hackrf_error)code));
         }
     }
+    /* The M0 stops at its first shortfall. No USB polling on the data path. */
+    code = hackrf_set_rx_overrun_limit(s->device, 1);
+    if (code != HACKRF_SUCCESS && code != HACKRF_ERROR_USB_API_VERSION) {
+        return NgFail(error, "Cannot arm HackRF RX overrun protection: %s",
+                      hackrf_error_name((enum hackrf_error)code));
+    }
+    s->overrunArmed = code == HACKRF_SUCCESS;
     s->requestSeconds = NgMonotonicSeconds();
     code = hackrf_start_rx(s->device, OnSamples, s);
     if (code != HACKRF_SUCCESS) {
@@ -128,6 +184,12 @@ static int CallbackFailure(TNgHackrfSource *s, int failure, TNgError *error)
                       "(queue high-water %zu/%zu blocks)",
                       (double)stats.receivedSamples / (double)s->config.sampleRateHz,
                       stats.ingress.highWaterBlocks, stats.ingress.capacityBlocks);
+    }
+    if (s->repeatedPair) {
+        return NgFail(error,
+                      "HackRF RX stopped: repeated IQ packet at pair %" PRIu64
+                      " (lag 16384 pairs). RF continuity lost, transfer rejected",
+                      s->repeatedPair - 1);
     }
     return NgFail(error, "HackRF callback stopped: invalid transfer/index");
 }
@@ -163,6 +225,17 @@ static int Acquire(void *context, TNgIqView *view, unsigned timeoutMs, TNgError 
     failure = NgAtomicGet(&s->ingress.failure);
     if (result != NG_OK && failure != 0) {
         return CallbackFailure(s, failure, error);
+    }
+    if (result == NG_TIMEOUT && s->overrunArmed) {
+        hackrf_m0_state state = {0};
+        if (hackrf_get_m0_state(s->device, &state) == HACKRF_SUCCESS &&
+            (state.num_shortfalls || state.error)) {
+            NgIngressTransportError(&s->ingress);
+            return NgFail(error,
+                          "HackRF RX stopped: firmware shortfalls=%u, M0 error=%u. "
+                          "RF continuity lost",
+                          (unsigned)state.num_shortfalls, (unsigned)state.error);
+        }
     }
     if (result == NG_TIMEOUT && hackrf_is_streaming(s->device) != HACKRF_TRUE) {
         NgIngressTransportError(&s->ingress);
@@ -247,6 +320,9 @@ static void Destroy(void *context)
         (void)hackrf_stop_rx(s->device);
     }
     if (s->device != NULL) {
+        if (s->overrunArmed) {
+            (void)hackrf_set_rx_overrun_limit(s->device, 0);
+        }
         (void)hackrf_close(s->device);
     }
     if (s->libraryInitialized != 0) {

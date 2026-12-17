@@ -1,7 +1,7 @@
 # Project status and implementation principles
 
-Last reviewed: 2026-12-14
-Repository baseline: `cd705db` and the current live continuity review
+Last reviewed: 2026-12-17
+Repository baseline: `1577314` and the current live continuity review
 
 This is the concise, current project handoff for contributors. The roadmap contains
 the accepted direction; subsystem documents contain detailed contracts and evidence.
@@ -13,6 +13,15 @@ map onto the current code. Its actions are integrated into the existing B and F
 increments in [the incremental plan](PIANO_INCREMENTALE_EVO.md).
 
 ## Current state
+
+The [17 December HackRF continuity review](validation/EVO_PLL_HACKRF_2026-12-17.md)
+found repeated I/Q packets followed by common GPS code displacements and a
+false carrier recovery. A separate capture shows a real common frequency step.
+The bundled Windows HackRF library now queues 16 USB reads. The adapter rejects
+the observed repeat pattern and arms firmware overrun protection where available.
+SiGe queues 512 reads. The default live stop policy rejects discontinuities
+before publication. The SiGe change awaits physical qualification. Unreported
+losses on devices without sample timestamps remain possible.
 
 The digital GNSS generator is at design review. The proposed first demo feeds GPS L1 C/A I/Q to a Cold receiver through local digital loopback. Generator throughput and end-to-end accuracy have yet to be measured. [Feasibility and scope](GENERATORE_GNSS.md) · [Acceptance plan](GENERATORE_GNSS_VALIDAZIONE.md).
 

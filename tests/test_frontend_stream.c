@@ -173,6 +173,7 @@ static void Stats(void *c, TNgFrontendStats *v)
     Fake *s = c;
     memset(v, 0, sizeof(*v));
     v->receivedSamples = s->n * 17;
+    v->ingress.overflowEvents = 7;
 }
 
 static void Destroy(void *c)
@@ -193,6 +194,9 @@ static void WorkerTest(TNgSampleFormat target, int overflow)
     int rc;
     NgConfigDefaults(&config);
     config.windowSamples = 17;
+    if (overflow == 3) {
+        config.frontend = NG_FRONTEND_HACKRF;
+    }
     config.ingressBlocks = 2;
     config.streamFormat = target;
     fake.limit = overflow == 1 ? 100 : 8;
@@ -222,6 +226,16 @@ static void WorkerTest(TNgSampleFormat target, int overflow)
         }
         ++n;
         source.ops->release(source.context);
+    }
+    if (overflow == 3) {
+        TNgFrontendStats stats;
+        CHECK(rc == NG_ERROR && n == 3);
+        CHECK(strstr(error.message, "RF continuity lost at pair 51") != NULL);
+        source.ops->stats(source.context, &stats);
+        CHECK(stats.ingress.overflowEvents == 7);
+        CHECK(source.ops->stop(source.context, &error) == NG_ERROR && fake.stopped);
+        NgFrontendDestroy(&source);
+        return;
     }
     CHECK(rc == (overflow == 1 ? NG_ERROR : NG_END));
     if (overflow != 1) {
@@ -303,6 +317,7 @@ int main(void)
     WorkerTest(NG_FORMAT_CI8, 1);
     WorkerTest(NG_FORMAT_CI8, 2);
     WorkerTest(NG_FORMAT_CI16, 2);
+    WorkerTest(NG_FORMAT_CI8, 3);
     Recording();
     NgConfigDefaults(&config);
     NgConfigSige(&config);

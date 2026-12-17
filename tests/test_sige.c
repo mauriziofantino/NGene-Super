@@ -17,8 +17,10 @@
 static int object, initialized, claimed, allocations, enable, failStart, corrupt, disconnect;
 static int bootloader, firmwareLoaded, cpuReset;
 static unsigned firmwareBytes;
-static struct libusb_transfer *queue[4096], *allocated[128];
-static unsigned readIndex, writeIndex, cancelled[128];
+
+enum { EXPECTED_READS = 512 };
+static struct libusb_transfer *queue[4096], *allocated[EXPECTED_READS];
+static unsigned readIndex, writeIndex, cancelled[EXPECTED_READS];
 static uint64_t byteIndex;
 #if defined(_WIN32) && LIBUSB_API_VERSION >= 0x0100010C
 libusb_device *LIBUSB_CALL libusb_get_device(libusb_device_handle *d)
@@ -58,7 +60,7 @@ int LIBUSB_CALL libusb_endpoint_set_raw_io(libusb_device_handle *d, unsigned cha
 static unsigned Index(struct libusb_transfer *t)
 {
     unsigned k;
-    for (k = 0; k < 128; k++) {
+    for (k = 0; k < EXPECTED_READS; k++) {
         if (allocated[k] == t) {
             return k;
         }
@@ -192,9 +194,9 @@ struct libusb_transfer *LIBUSB_CALL libusb_alloc_transfer(int packets)
     CHECK(packets == 0);
     t = calloc(1, sizeof(*t));
     CHECK(t);
-    for (k = 0; k < 128 && allocated[k]; k++) {
+    for (k = 0; k < EXPECTED_READS && allocated[k]; k++) {
     }
-    CHECK(k < 128);
+    CHECK(k < EXPECTED_READS);
     allocated[k] = t;
     allocations++;
     return t;
@@ -247,6 +249,9 @@ int LIBUSB_CALL libusb_control_transfer(libusb_device_handle *d, uint8_t type, u
     }
     CHECK(type == 0x40 && request == 1 && index == 0 && length == 0 && timeout == 1000);
     CHECK(value <= 1);
+    if (value) {
+        CHECK(writeIndex == EXPECTED_READS);
+    }
     enable = value;
     if (value && failStart) {
         return LIBUSB_ERROR_IO;
@@ -319,7 +324,7 @@ static void Run(int mode)
         if (mode == 2 || mode == 3) {
             CHECK(source.ops->acquire(source.context, &view, 100, &error) == NG_ERROR);
         } else {
-            for (k = 0; k < 40; k++) {
+            for (k = 0; k < 6000; k++) {
                 size_t j;
                 CHECK(source.ops->acquire(source.context, &view, 100, &error) == NG_OK);
                 CHECK(view.meta.firstSample == total && view.meta.count <= 13);

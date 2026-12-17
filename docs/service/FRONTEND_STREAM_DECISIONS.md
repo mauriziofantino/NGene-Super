@@ -27,7 +27,7 @@ layout and sample-loss reports. The common worker performs one conversion direct
 into an unused ring slot, then releases the native lease. This prevents DSP or
 recording from keeping a vendor/ingress pointer alive. Available queue milliseconds
 are an upper bound based on full slots; partial native blocks can exhaust slots
-sooner. SiGe's queued USB payload is 1 MiB, about 64 ms at the nominal byte rate. There is no conversion
+sooner. SiGe's queued USB payload is 4 MiB, about 256 ms at the nominal byte rate. There is no conversion
 allocation during reception. Existing vendor RX threads remain separate; SiGe
 uses queued asynchronous USB reads serviced by its common-source worker.
 
@@ -82,6 +82,43 @@ profiles remain future work from the DSP study, not operational changes in this 
 Wider intermediates and accumulators remain necessary even with CI8 storage.
 
 ## Continuity, overflow and shutdown
+
+The [17 December continuity tests](validation/EVO_PLL_HACKRF_2026-12-17.md)
+cover the following changes. The live input worker requests the tracking
+scheduling class. The default `stop` policy rejects a reported gap, index
+jump or epoch change after the first native block, before common publication.
+This preserves SiGe initial marker alignment and file replay. The explicit
+`drop_newest` policy retains its gap contract. The ingress overflow counter
+sums refused pushes on the native and common rings. Occupancy describes the
+common ring.
+
+On Windows the bundled pinned libhackrf queues 16 transfers of 262144 bytes.
+Use `-DNGENE_HACKRF_EXTENDED_QUEUE=OFF` for the upstream depth. The patch
+applies to a generated copy. Installed SDKs and custom source builds keep their
+own depth. The vendor constant controls the whole library, including the TX
+queue. EVO uses RX only.
+
+Linux keeps the provider's original queue by default. A system libhackrf
+that exports `hackrf_set_rx_overrun_limit` and `hackrf_get_m0_state` can
+be used directly when rebuilding EVO. To test the extended queue locally,
+select the pinned source provider in a fresh build directory. This builds
+the shared library together with the receiver and leaves the system SDK
+unchanged. Native Linux verification remains pending.
+
+```sh
+cmake --preset linux-multisdr -B build/linux-q16 -DNGENE_HACKRF_PROVIDER=SOURCE \
+  -DNGENE_HACKRF_SOURCE_DIR= -DNGENE_HACKRF_EXTENDED_QUEUE=ON
+cmake --build build/linux-q16 --target ngene
+```
+
+HackRF USB API 0x0106 and later allow a volatile RX overrun limit. EVO arms
+it at one byte, checks M0 status on receive timeout and requests the default
+zero limit at teardown. Older firmware has only host-side checks. Independently
+of software overflow policy, the adapter stops before submitting a transfer
+that completes a 512-byte aligned exact match to the packet 32768 bytes
+earlier. Partial comparisons survive callback splits. This conservative test
+can reject a perfectly repetitive digital input. Arbitrary losses with
+different data and no vendor report can escape detection.
 
 Epochs, absolute pair indices, hardware timestamps and explicit gap metadata pass
 through conversion unchanged. A common-ring software drop advances the source
@@ -159,7 +196,7 @@ The fixed nominal profile follows Classic's native-IQ configuration:
 - No gain, RF amplifier or tuneable filter controls.
 - USB configuration 1, interface 2, alternate setting 0, IN endpoint 0x86.
 - Cypress vendor request 0x01, wValue 1 to start and 0 to stop.
-- 128 queued reads of 8192 bytes, matching Classic's established geometry.
+- 512 queued reads of 8192 bytes. The 17 December change increases queue depth from 128.
 
 The SiGe preset and source selector both apply this profile. Hardware rate/RF/IF,
 filter and native stream precision are locked in the UI. The server independently

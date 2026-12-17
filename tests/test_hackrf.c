@@ -14,10 +14,36 @@
         }                                                                                          \
     } while (0)
 #include "frontend/hackrf_adapter.h"
+static int alive = 0;
+static unsigned overrunLimit;
+static int overrunResult;
+static unsigned shortfalls;
+
+/** Model the RAM-only receive limit and its restoration on close. */
+int ADDCALL hackrf_set_rx_overrun_limit(hackrf_device *device, uint32_t value)
+{
+    (void)device;
+    CHECK(!alive);
+    if (overrunResult == HACKRF_SUCCESS) {
+        overrunLimit = value;
+    }
+    return overrunResult;
+}
+
+/** Report an injected firmware RX timeout while the host still has USB reads queued. */
+int ADDCALL hackrf_get_m0_state(hackrf_device *device, hackrf_m0_state *state)
+{
+    (void)device;
+    CHECK(overrunLimit == 1);
+    memset(state, 0, sizeof(*state));
+    state->num_shortfalls = shortfalls;
+    state->error = shortfalls ? 1u : 0u;
+    return HACKRF_SUCCESS;
+}
+
 static int initialPairs = 6;
 static int oddTransfer = 0;
 static int failRate = 0;
-static int alive = 0;
 static int initialized = 0;
 static hackrf_sample_block_cb_fn receiveCallback;
 static void *receiveContext;
@@ -398,6 +424,72 @@ static void DestroySource(TNgFrontend *f, TNgError *e)
     CHECK(initialized == 0);
 }
 
+/** Reject repeated packets before publication, including split vendor callbacks. */
+static void CheckContinuity(void)
+{
+    TNgConfig config;
+    TNgFrontend frontend;
+    TNgError error = {{0}};
+    TNgIqView view;
+    TNgFrontendStats stats;
+    uint8_t bytes[32768 + 512];
+    hackrf_transfer transfer = {0};
+    NgConfigDefaults(&config);
+    config.frontend = NG_FRONTEND_HACKRF;
+    config.windowSamples = 16384;
+    config.ingressBlocks = 4;
+    initialPairs = 0;
+    for (size_t byteIndex = 0; byteIndex < 32768; ++byteIndex) {
+        bytes[byteIndex] = (uint8_t)(byteIndex * 17 + byteIndex / 256);
+    }
+    memcpy(bytes + 32768, bytes, 512);
+    for (unsigned split = 0; split < 2; ++split) {
+        CHECK(NgHackrfOpen(&config, &frontend, &error) == NG_OK);
+        CHECK(frontend.ops->start(frontend.context, &error) == NG_OK && overrunLimit == 1);
+        transfer.rx_ctx = receiveContext;
+        transfer.buffer = bytes;
+        transfer.buffer_length = (int)sizeof(bytes);
+        transfer.valid_length = (int)sizeof(bytes);
+        if (split) {
+            transfer.valid_length = 32768 + 42;
+            CHECK(receiveCallback(&transfer) == 0);
+            transfer.buffer += transfer.valid_length;
+            transfer.valid_length = 512 - 42;
+        }
+        CHECK(receiveCallback(&transfer) != 0);
+        CHECK(frontend.ops->acquire(frontend.context, &view, 0, &error) == NG_ERROR);
+        CHECK(strstr(error.message, "repeated IQ packet at pair 16384") != NULL);
+        frontend.ops->stats(frontend.context, &stats);
+        CHECK(stats.transportErrors == 1 && stats.receivedSamples == (split ? 16405u : 0u));
+        DestroySource(&frontend, &error);
+        CHECK(overrunLimit == 0);
+    }
+    /* Even the last differing byte must prevent a false duplicate report. */
+    bytes[sizeof(bytes) - 1] ^= 1;
+    CHECK(NgHackrfOpen(&config, &frontend, &error) == NG_OK);
+    CHECK(frontend.ops->start(frontend.context, &error) == NG_OK);
+    transfer.rx_ctx = receiveContext;
+    transfer.buffer = bytes;
+    transfer.valid_length = (int)sizeof(bytes);
+    CHECK(receiveCallback(&transfer) == 0);
+    for (unsigned blockIndex = 0; blockIndex < 2; ++blockIndex) {
+        CHECK(frontend.ops->acquire(frontend.context, &view, 0, &error) == NG_OK);
+        frontend.ops->release(frontend.context);
+    }
+    shortfalls = 1;
+    CHECK(frontend.ops->acquire(frontend.context, &view, 0, &error) == NG_ERROR);
+    CHECK(strstr(error.message, "firmware shortfalls=1") != NULL);
+    DestroySource(&frontend, &error);
+    shortfalls = 0;
+    overrunResult = HACKRF_ERROR_LIBUSB;
+    CHECK(NgHackrfOpen(&config, &frontend, &error) == NG_OK);
+    CHECK(frontend.ops->start(frontend.context, &error) == NG_ERROR && !alive);
+    CHECK(strstr(error.message, "overrun protection") != NULL);
+    DestroySource(&frontend, &error);
+    overrunResult = HACKRF_SUCCESS;
+    initialPairs = 6;
+}
+
 /**
  * @brief Run the C contract test executable.
  *
@@ -414,6 +506,7 @@ int main(void)
     TNgError e = {{0}};
     TNgIqView v;
     TNgFrontendStats stats;
+    CheckContinuity();
     NgConfigDefaults(&c);
     c.frontend = NG_FRONTEND_HACKRF;
     c.windowSamples = 4;

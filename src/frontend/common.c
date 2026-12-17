@@ -2,6 +2,7 @@
  * escapes its lease. The receiver reads a separate aligned SPSC common ring. */
 #include "ngene/frontend.h"
 #include "platform/platform.h"
+#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,6 +16,7 @@ typedef struct {
     TNgFrontendStats stats;
     TNgError failure;
     TNgOverflowPolicy policy;
+    int live; /**< Hardware reader with a finite USB scheduling margin. */
     uint64_t dropped, pending;
     int ready, started, hasRun, startupFailed, running, finished, failed;
 } Common;
@@ -31,11 +33,22 @@ static void Publish(Common *s)
     NgMutexUnlock(&s->mutex);
 }
 
+/** Drain live devices at the same scheduling priority as tracking. With the
+ * stop policy, reject any interruption before publishing a new interval.
+ * Replay keeps its recorded boundaries. Initial marker alignment can precede
+ * the first complete pair, so continuity checks start after the first lease.
+ */
 static void Worker(void *context)
 {
     Common *s = context;
     TNgError error = {{0}};
     int rc, stopFailed = 0;
+    uint64_t expected = 0;
+    uint64_t epoch = 0;
+    int haveInput = 0;
+    if (s->live) {
+        NgThreadSchedulingPriority(1);
+    }
     rc = s->native.ops->start(s->native.context, &error);
     NgMutexLock(&s->mutex);
     s->ready = 1;
@@ -61,6 +74,20 @@ static void Worker(void *context)
         if (rc != NG_OK) {
             break;
         }
+        if (s->live && s->policy == NG_OVERFLOW_STOP && haveInput &&
+            ((view.meta.flags & NG_BLOCK_GAP) || view.meta.firstSample != expected ||
+             view.meta.epoch != epoch)) {
+            rc = NgFail(&error,
+                        "%s RX stopped: RF continuity lost at pair %" PRIu64 " (next pair %" PRIu64
+                        ", flags 0x%x)",
+                        s->native.info.sourceName ? s->native.info.sourceName : "SDR", expected,
+                        view.meta.firstSample, (unsigned)view.meta.flags);
+            s->native.ops->release(s->native.context);
+            break;
+        }
+        expected = view.meta.firstSample + view.meta.count;
+        epoch = view.meta.epoch;
+        haveInput = 1;
         if (s->pending) {
             int unknown = (view.meta.flags & NG_BLOCK_GAP) != 0 && !view.meta.missingKnown;
             view.meta.flags |= NG_BLOCK_GAP;
@@ -201,7 +228,13 @@ static void Stats(void *context, TNgFrontendStats *stats)
     *stats = s->stats;
     finished = s->finished;
     NgMutexUnlock(&s->mutex);
+    /* Queue occupancy describes the common ring. Preserve refused pushes at
+     * both stages, even when only the native USB ingress filled up. */
+    uint64_t nativeOverflows = stats->ingress.overflowEvents;
     NgRingSnapshot(s->ring, s->native.info.sampleRateHz, &stats->ingress);
+    stats->ingress.overflowEvents = UINT64_MAX - stats->ingress.overflowEvents < nativeOverflows
+                                        ? UINT64_MAX
+                                        : stats->ingress.overflowEvents + nativeOverflows;
     stats->ingressAvailable = 1;
     stats->queuedSamples += stats->ingress.pendingSamples;
     if (finished) {
@@ -240,6 +273,7 @@ int NgFrontendCommon(const TNgConfig *config, TNgFrontend *frontend, TNgError *e
         return NgFail(error, "Cannot initialize common condition");
     }
     s->native = *frontend;
+    s->live = config->frontend != NG_FRONTEND_FILE;
     s->policy = config->overflowPolicy;
     target = config->streamFormat                         ? config->streamFormat
              : NgSampleBytes(frontend->info.format) == 4u ? NG_FORMAT_CI16

@@ -1,5 +1,5 @@
 /** SiGe GN3Sv2/SE4110L native marker firmware, matching Classic ID 1.
- * Classic-compatible outstanding USB reads absorb scheduling bursts; callbacks only publish
+ * Queued native USB reads absorb scheduling bursts; callbacks only publish
  * completion. Decode and ring conversion execute on the common source worker. */
 #include "frontend/sige.h"
 #ifdef _WIN32
@@ -12,7 +12,8 @@
 #include <string.h>
 
 enum {
-    TRANSFERS = 128,
+    /* Keep 8192-byte completions. 4 MiB gives about 256 ms of queued reads. */
+    TRANSFERS = 512,
     BYTES = 8192,
     VID = 0x16c0,
     PID = 0x072f,
