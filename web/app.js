@@ -2472,7 +2472,7 @@ function renderCalibration(result) {
     const gains = values['frontend.type'] === 'hackrf' ?
       ` · testing LNA ${result.current_lna_gain_db} dB, VGA ${result.current_vga_gain_db} dB, RF amp ${result.current_rf_amp ? 'on' : 'off'}` :
       values['frontend.type'] === 'rtlsdr' ? ` · testing RF ${result.current_rtl_gain_tenths_db / 10} dB${result.e4000_if_gain_available ? ', IF '+result.current_rtl_if_gain_db+' dB' : ''}` : '';
-    $('calibrationStatus').textContent = `${result.cancel_requested ? 'Cancelling; releasing the SDR' : 'Calibrating'}${result.device_model ? ' · '+result.device_model : ''} · ${result.tested / 3} settings completed · ${Math.floor(result.elapsed_seconds)} s${gains}`;
+    $('calibrationStatus').textContent = `${result.cancel_requested ? 'Cancelling; releasing the SDR' : 'Calibrating'}${result.device_model ? ' · '+result.device_model : ''} · ${result.tested / 3} settings measured · ${result.skipped_continuity ?? 0} skipped for I/Q continuity · ${Math.floor(result.elapsed_seconds)} s${gains}`;
     $('cancelCalibration').dataset.jobId = result.job_id;
     controls();
     return;
@@ -2486,7 +2486,7 @@ function renderCalibration(result) {
     $('calibrationStatus').textContent = message;
     notice(message, result.state === 'failed');
   } else if (!result.accepted) {
-    const message = `No setting passed all three windows. Gains were kept. Rejected settings (reasons can overlap): weak ${result.rejected_weak}, overload ${result.rejected_overload}, non-Gaussian ${result.rejected_distribution}, I/Q imbalance ${result.rejected_imbalance}. Best measured: ${calibrationDetails(result)}.`;
+    const message = `No setting passed all three windows. Gains were kept. I/Q continuity skips ${result.skipped_continuity ?? 0}. Rejected settings (reasons can overlap): weak ${result.rejected_weak}, overload ${result.rejected_overload}, non-Gaussian ${result.rejected_distribution}, I/Q imbalance ${result.rejected_imbalance}. Best measured: ${calibrationDetails(result)}.`;
     $('calibrationStatus').textContent = message;
     notice('Gain calibration finished without an accepted setting. See the measurement details.', true);
   } else if (calibrationJobId === result.job_id && calibrationRequest) {
@@ -2499,7 +2499,7 @@ function renderCalibration(result) {
       if (source === 'bladerf') values['bladerf.gain_db'] = String(result.blade_gain_db);
       deviceCaps = source === 'hackrf' ? null : {...result, source, serial:values['frontend.serial'] || '', tuning:values['frontend.center_frequency_hz'], precision:values['bladerf.format']};
       buildForm(); dirtyState(true);
-      $('calibrationStatus').textContent = `Suggested ADC loading from ${result.tested / 3} settings. ${calibrationDetails(result)}. GNSS sensitivity is not measured. Review before Apply & save.`;
+      $('calibrationStatus').textContent = `Suggested ADC loading from ${result.tested / 3} settings. I/Q continuity skips ${result.skipped_continuity ?? 0}. ${calibrationDetails(result)}. GNSS sensitivity is not measured. Review before Apply & save.`;
       notice('Gain calibration completed. Review and save the suggested gains.');
     }
   } else {

@@ -263,6 +263,7 @@ static cJSON *CalibrationJson(TNgWebServer *server)
     Number(reply, "dc_fraction", quality->dcFraction);
     Number(reply, "iq_imbalance", quality->iqImbalance);
     Number(reply, "rejection_reasons", quality->rejectionReasons);
+    Number(reply, "skipped_continuity", result->skippedContinuity);
     Number(reply, "rejected_weak", result->rejectedWeak);
     Number(reply, "rejected_overload", result->rejectedOverload);
     Number(reply, "rejected_distribution", result->rejectedDistribution);

@@ -29,6 +29,7 @@ typedef struct {
     TNgGainQuality quality;        /**< Aggregated measurements of the winning candidate. */
     unsigned tested;               /**< Number of gain settings evaluated. */
     int accepted;                  /**< Nonzero once a candidate passes the selection criteria. */
+    unsigned skippedContinuity;    /**< Settings without a clean capture after retries. */
     unsigned rejectedWeak;         /**< Candidates with insufficient RMS. */
     unsigned rejectedOverload;     /**< Candidates with excessive RMS or clipping. */
     unsigned rejectedDistribution; /**< Candidates with excessive distribution error. */

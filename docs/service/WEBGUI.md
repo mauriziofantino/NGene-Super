@@ -230,7 +230,11 @@ Choose **Track only** in the PVT map selector for an offline target. X increases
 eastwards and Y northwards. Both axes use the same metre scale. The centre
 is the first fix included in this browser's track for the current receiver run.
 It stays fixed when changing maps or when the oldest of 600 points expires.
-Restarting GNSS resets the origin. The target replaces map panning and following
+**Center on current fix** sets a new origin from the current accepted fix and
+keeps the existing track and zoom. Restarting GNSS resets the origin.
+**Clear track** clears the shared browser trail in every map style and keeps
+the position marker and target origin. New fixes start a fresh trail.
+On basemaps, **Follow receiver** moves the map centre as new fixes arrive. The target replaces map panning and following
 in this view. The zoom buttons, wheel and keyboard (+/−) change the ring spacing
 from 5 m initially down to 0.05 m or up to 10 000 m. Zoom out if the fix
 leaves the target.

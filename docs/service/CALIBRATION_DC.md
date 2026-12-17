@@ -502,3 +502,12 @@ unchanged. `web_histogram_axis.cjs` checks the example numerically. All 21 nativ
 contracts passed (`scrolling-gain-priority-20261107.xml`). The updated executable
 is in `build/msvc-x64-multisdr/Release/`; the user's older Review process was left
 untouched.
+
+## HackRF capture continuity during calibration
+
+Each gain setting needs three clean observation windows. An exact repeated I/Q
+packet aborts the current capture. Calibration closes and reopens the device
+for up to two retries at the same gains. If the signature persists, the
+setting is counted as a continuity skip and the sweep continues. Recommendations
+use only settings measured on clean captures. If no setting can be measured,
+calibration fails. Other device errors propagate immediately.

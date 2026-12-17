@@ -456,7 +456,28 @@ static int Try(const TNgConfig *candidate, TNgGainCalibration *result, TNgGainSw
     if (callbacks && callbacks->progress) {
         callbacks->progress(callbacks->context, candidate, result);
     }
-    rc = Measure(candidate, measurements, callbacks, retained, error);
+    /* Restart the entire observation after the known HackRF packet replay.
+     * Measure closes the failed stream before the next attempt opens it. */
+    static const char repeatedPacket[] = "HackRF RX stopped: repeated IQ packet at pair ";
+    for (unsigned attempt = 0;; ++attempt) {
+        rc = Measure(candidate, measurements, callbacks, retained, error);
+        if (rc != NG_ERROR || candidate->frontend != NG_FRONTEND_HACKRF ||
+            strncmp(error->message, repeatedPacket, sizeof(repeatedPacket) - 1) != 0 ||
+            attempt == 2) {
+            break;
+        }
+        NgSleepMs(20u * (attempt + 1u));
+        if (Cancelled(callbacks)) {
+            return NG_END;
+        }
+        error->message[0] = '\0';
+    }
+    if (rc == NG_ERROR && candidate->frontend == NG_FRONTEND_HACKRF &&
+        strncmp(error->message, repeatedPacket, sizeof(repeatedPacket) - 1) == 0) {
+        ++result->skippedContinuity;
+        error->message[0] = '\0';
+        return NG_OK;
+    }
     if (rc != NG_OK) {
         return rc;
     }
@@ -618,7 +639,9 @@ int NgGainCalibrateControlled(const TNgConfig *config, TNgGainCalibration *resul
         }
     }
     if (!result->tested) {
-        return NG_ERROR;
+        return NgFail(error,
+                      "No clean gain measurements (%u settings skipped after repeated I/Q packets)",
+                      result->skippedContinuity);
     }
     return NG_OK;
 }

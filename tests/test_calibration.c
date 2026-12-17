@@ -31,6 +31,7 @@ static int CheckedCenterBlock(const TNgIqView *view, int32_t *output, int dc[2],
 #undef NgIqCenterBlock
 static TNgAtomicInt captureReady, cancelRequested;
 static int slowCapture;
+static unsigned repeatedPacketFailures;
 
 static int Start(void *ctx, TNgError *error)
 {
@@ -49,6 +50,10 @@ static int Acquire(void *ctx, TNgIqView *view, unsigned timeout, TNgError *error
     (void)timeout;
     (void)error;
     CHECK(active);
+    if (repeatedPacketFailures != 0) {
+        --repeatedPacketFailures;
+        return NgFail(error, "HackRF RX stopped: repeated IQ packet at pair 68096");
+    }
     memcpy(fixtureSamples, noiseSamples, sizeof(fixtureSamples));
     if (fixturePolicy == NG_GAIN_POLICY_RTL_E4000) {
         for (k = 0; k < 32768; k++) {
@@ -345,11 +350,17 @@ int main(void)
     SplitSelection();
     PhysicalGains();
     config.frontend = NG_FRONTEND_HACKRF;
+    repeatedPacketFailures = 1;
     CHECK(NgGainCalibrate(&config, &result, &error) == NG_OK);
     CHECK(result.accepted && result.selected.vgaGainDb == 0);
-    CHECK(opens == 384 &&
+    CHECK(opens == 385 &&
           result.tested == 1152); /* An overload must not prune higher VGA settings. */
     CHECK(result.rejectedOverload == 372);
+    before = opens;
+    repeatedPacketFailures = 3;
+    CHECK(NgGainCalibrate(&config, &result, &error) == NG_OK);
+    CHECK(!active && opens - before == 386 && result.tested == 1149);
+    CHECK(result.skippedContinuity == 1 && error.message[0] == 0);
     uniformSignal = 1;
     selectionSignal = 1;
     CHECK(NgGainCalibrate(&config, &result, &error) == NG_OK && result.accepted);

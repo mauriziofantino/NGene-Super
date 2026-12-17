@@ -131,6 +131,14 @@ function drawMarker(ctx, x, y, color) {
 export function createPvtMap(root, onWaypoint) {
   root.innerHTML='<div class="pvt-map-controls"><button type="button" data-map-in aria-label="Zoom map in">+</button><button type="button" data-map-out aria-label="Zoom map out">−</button><button type="button" data-map-follow aria-pressed="true">Follow receiver</button><label data-map-selector>Map <select aria-label="Map style"><option value="osm">OpenStreetMap</option><option value="liberty">OpenFreeMap Liberty</option><option value="positron">OpenFreeMap Positron</option><option value="buildings">OpenFreeMap 3D buildings</option><option value="track">Track only</option></select></label><span data-map-status>No position solution available</span></div><div class="pvt-map-frame"><canvas tabindex="0" aria-label="Receiver position map. Arrow keys pan, plus and minus zoom."></canvas><div class="pvt-map-vector" data-map-vector></div><a class="pvt-map-attribution" data-map-osm href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a><div class="pvt-map-attribution" data-map-ofm hidden><a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> &middot; <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> &middot; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></div></div><p class="muted">Basemap · drag to pan, scroll to zoom. The track contains receiver solutions. Map tiles require internet access.</p>';
   const canvas=root.querySelector('canvas'),ctx=canvas.getContext('2d'),label=root.querySelector('[data-map-status]');
+  if (!onWaypoint) {
+    const selectorLabel = root.querySelector('[data-map-selector]');
+    selectorLabel.insertAdjacentHTML('beforebegin',
+      '<button type="button" data-map-recenter hidden disabled>Center on current fix</button>' +
+      '<button type="button" data-map-clear disabled>Clear track</button>');
+  }
+  const recenterButton = root.querySelector('[data-map-recenter]');
+  const clearButton = root.querySelector('[data-map-clear]');
   const followButton=root.querySelector('[data-map-follow]'),tiles=new Map();
   const maxZoom=19;
   const selector=root.querySelector('[data-map-selector]'), provider=selector.querySelector('select');
@@ -155,6 +163,7 @@ export function createPvtMap(root, onWaypoint) {
     if (onWaypoint) return;
     const target = mapType === 'track';
     followButton.hidden = target;
+    recenterButton.hidden = !target;
     zoomIn.disabled = target && targetLevel === 0;
     zoomOut.disabled = target && targetLevel === targetSteps.length - 1;
     canvas.classList.toggle('pvt-target', target);
@@ -235,7 +244,23 @@ export function createPvtMap(root, onWaypoint) {
     }
     return tiles.get(key);
   }
+  if (!onWaypoint) {
+    clearButton.onclick = () => {
+      history = [];
+      schedule();
+    };
+    recenterButton.onclick = () => {
+      if (current && position) {
+        setOrigin(position);
+        schedule();
+      }
+    };
+  }
   function draw() {
+    if (!onWaypoint) {
+      clearButton.disabled = history.length === 0;
+      recenterButton.disabled = !current || !position;
+    }
     const marker=preview||position;
     const wantsVector=mapType!=='osm' && mapType!=='track';
     if (wantsVector && center && marker && !vectorSession) startVector();
