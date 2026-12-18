@@ -494,6 +494,8 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
     BOOL_KEY("hackrf.antenna_power", antennaPower)
     BOOL_KEY("rtlsdr.auto_gain", rtlAutoGain)
     BOOL_KEY("rtlsdr.bias_tee", rtlBiasTee)
+    UINT_KEY("rtlsdr.transfer_bytes", rtlTransferBytes)
+    UINT_KEY("rtlsdr.transfer_count", rtlTransferCount)
     BOOL_KEY("bladerf.bias_tee", bladeBiasTee)
     UINT_KEY("frontend.bandwidth_hz", bandwidthHz)
     if (strcmp(key, "rtlsdr.gain_tenths_db") == 0 || strcmp(key, "rtlsdr.ppm") == 0 ||
@@ -882,6 +884,13 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
         (config->rtlIfGainDb != -1 && (config->rtlIfGainDb < 3 || config->rtlIfGainDb > 56))) {
         return NgFail(error, "Invalid native frontend controls or replay format");
     }
+    if (config->rtlTransferBytes > NG_RTL_TRANSFER_DEFAULT_BYTES ||
+        config->rtlTransferBytes % NG_RTL_TRANSFER_ALIGNMENT_BYTES != 0 ||
+        config->rtlTransferCount > NG_RTL_TRANSFER_MAX_COUNT) {
+        return NgFail(
+            error,
+            "RTL-SDR transfer size must be 0 or a multiple of 512 up to 262144 bytes; transfer count must be 0..128");
+    }
     if (config->frontend == NG_FRONTEND_RTLSDR &&
         (config->sampleRateHz <= 225000u || config->sampleRateHz > 3200000u ||
          (config->sampleRateHz > 300000u && config->sampleRateHz <= 900000u))) {
@@ -907,6 +916,12 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
                  (config->ingressBlocks + config->ringBlocks + config->recordingQueueBlocks + 2u);
         if (config->frontend == NG_FRONTEND_SIGE) {
             bytes += 128u * 8192u;
+        } else if (config->frontend == NG_FRONTEND_RTLSDR) {
+            unsigned requestBytes =
+                config->rtlTransferBytes ? config->rtlTransferBytes : NG_RTL_TRANSFER_DEFAULT_BYTES;
+            unsigned requestCount =
+                config->rtlTransferCount ? config->rtlTransferCount : NG_RTL_TRANSFER_DEFAULT_COUNT;
+            bytes += (uint64_t)requestBytes * requestCount;
         }
     }
     if (bytes > UINT64_C(536870912)) {
@@ -1014,6 +1029,8 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
             "\n[rtlsdr]\nauto_gain=%s\ngain_tenths_db=%d\nif_gain_db=%d\nppm=%d\nbias_tee=%s\n",
             config->rtlAutoGain ? "true" : "false", config->rtlGainTenthsDb, config->rtlIfGainDb,
             config->rtlPpm, config->rtlBiasTee ? "true" : "false");
+    fprintf(output, "transfer_bytes=%u\ntransfer_count=%u\n", config->rtlTransferBytes,
+            config->rtlTransferCount);
     fprintf(output, "\n[bladerf]\ngain_db=%d\nbias_tee=%s\nformat=%s\n", config->bladeGainDb,
             config->bladeBiasTee ? "true" : "false", NgSampleFormatName(config->bladeFormat));
     fprintf(output,

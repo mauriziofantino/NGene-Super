@@ -16,7 +16,13 @@ for their canonical key. When a setting is specific to a signal or stage,
 label it there and validate values against that signal's processing contract.
 
 
-C11 for NGene; Windows/Linux/macOS; Intel/AMD and ARM targets; frontends through native libraries. HackRF first, then bladeRF, Pluto, and RTL-SDR. No SoapySDR and no C++ engine.
+EVO uses C11 on Windows, Linux and macOS for Intel/AMD and ARM. The
+[SDR migration](PIANO_SDR_RX_TX_SOL.md) consolidates HackRF, bladeRF, Pluto
+and RTL-SDR behind one native EVO library with a single libusb per package.
+Vendor host SDKs serve as references during the migration. HackRF One and
+RTL2832U/R820T have opt-in direct RX candidates. Adopting either candidate
+depends on the physical and platform qualification in the SDR plan.
+SoapySDR and a C++ engine remain outside the scope.
 
 The engine is the sole logical consumer of the GNSS ring: all channels receive the same stream portion. Conditioning is separate and can be disabled. FFTs, correlations, and other DSP building blocks are internal libraries, with appropriate SIMD/NEON backends and no FFTW. FAST XOR may retain controlled approximations; PRECISE will use SIMD products. Historical CPU utilization figures are not mandatory thresholds.
 

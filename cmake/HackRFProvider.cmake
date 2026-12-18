@@ -1,5 +1,7 @@
+include(UsbProvider)
+
 # Resolve an installed SDK first, or build only the upstream C library (not hackrf-tools).
-function(ngene_resolve_hackrf)
+function(ngene_resolve_hackrf consumer)
     set(NGENE_HACKRF_PROVIDER AUTO CACHE STRING "HackRF provider: AUTO, SYSTEM or SOURCE")
     set_property(CACHE NGENE_HACKRF_PROVIDER PROPERTY STRINGS AUTO SYSTEM SOURCE)
     if(NOT NGENE_HACKRF_PROVIDER MATCHES "^(AUTO|SYSTEM|SOURCE)$")
@@ -17,7 +19,7 @@ function(ngene_resolve_hackrf)
                 set(consumer_directory "${CMAKE_CURRENT_BINARY_DIR}/generated/hackrf-import")
                 ngene_hackrf_consumer_header("${NGENE_HACKRF_SDK_HEADER_DIR}/hackrf.h"
                     "${consumer_directory}/hackrf.h")
-                target_include_directories(ngene_core SYSTEM BEFORE PRIVATE "${consumer_directory}")
+                target_include_directories("${consumer}" SYSTEM BEFORE PRIVATE "${consumer_directory}")
             endif()
             message(STATUS "NGene HackRF provider: installed library")
             return()
@@ -56,8 +58,7 @@ function(ngene_resolve_hackrf)
     else()
         message(FATAL_ERROR "NGENE_HACKRF_SOURCE_DIR must be the HackRF repository or host/libhackrf directory")
     endif()
-    find_path(NGENE_USB_INCLUDE_DIR libusb.h PATH_SUFFIXES libusb-1.0 REQUIRED)
-    find_library(NGENE_USB_LIBRARY NAMES usb-1.0 libusb-1.0 REQUIRED)
+    ngene_usb_target()
     # Deeper native USB queue for the pinned build. Keep caller-supplied
     # trees and SDKs intact. The vendor allocates its transfer arrays and reports
     # queue depth using this single definition. Transfer size and ABI stay fixed.
@@ -78,7 +79,7 @@ function(ngene_resolve_hackrf)
     endif()
     add_library(ngene_hackrf_native SHARED "${native_source}")
     ngene_external_target(ngene_hackrf_native)
-    target_include_directories(ngene_hackrf_native SYSTEM PRIVATE "${libsource}" "${NGENE_USB_INCLUDE_DIR}")
+    target_include_directories(ngene_hackrf_native SYSTEM PRIVATE "${libsource}")
     if(WIN32)
         # Upstream 2026.01.3 forces dllexport in its public header. Its DLL must see that
         # header, but callers need dllimport. Generate a consumer copy preserving the ABI
@@ -89,20 +90,6 @@ function(ngene_resolve_hackrf)
         target_include_directories(ngene_hackrf_native SYSTEM INTERFACE "${consumer_directory}")
     else()
         target_include_directories(ngene_hackrf_native SYSTEM INTERFACE "${libsource}")
-    endif()
-    # libusb ships no CMake package in vcpkg. Preserve configuration-specific import libraries.
-    add_library(ngene_libusb UNKNOWN IMPORTED)
-    set_target_properties(ngene_libusb PROPERTIES IMPORTED_LOCATION "${NGENE_USB_LIBRARY}"
-        INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${NGENE_USB_INCLUDE_DIR}"
-        INTERFACE_INCLUDE_DIRECTORIES "${NGENE_USB_INCLUDE_DIR}")
-    if(WIN32 AND VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
-        find_library(NGENE_USB_LIBRARY_DEBUG NAMES usb-1.0 libusb-1.0
-            PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib" NO_DEFAULT_PATH REQUIRED)
-        set_target_properties(ngene_libusb PROPERTIES
-            IMPORTED_CONFIGURATIONS "Debug;Release"
-            IMPORTED_LOCATION_DEBUG "${NGENE_USB_LIBRARY_DEBUG}"
-            IMPORTED_LOCATION_RELEASE "${NGENE_USB_LIBRARY}"
-            MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release MAP_IMPORTED_CONFIG_MINSIZEREL Release)
     endif()
     target_link_libraries(ngene_hackrf_native PRIVATE ngene_libusb)
     if(WIN32)

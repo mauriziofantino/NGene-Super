@@ -316,6 +316,24 @@ int NgReceiverRunScheduled(const TNgConfig *config, TNgFrontend *frontend,
         epoch = conditioned.meta.epoch;
         expected = conditioned.meta.firstSample + conditioned.meta.count;
         haveEpoch = 1;
+        if (!gap && pending.meta.count == 0 && conditioned.meta.count == config->windowSamples) {
+            /* The central ring copies this complete window while the source lease is held. */
+            TNgIqView window = conditioned;
+            window.meta.flags &= NG_BLOCK_HARDWARE_TIME;
+            if (window.meta.flags == 0) {
+                window.meta.hardwareTimestamp = 0;
+            }
+            window.meta.missingBefore = 0;
+            window.meta.missingKnown = 0;
+            result = Dispatch(ring, &window, channels, (config->recordOnly) != 0 ? 0 : channelCount,
+                              dispatch, (config->recordingPreConditioning) != 0 ? NULL : recorder,
+                              stats, hooks, error);
+            frontend->ops->release(frontend->context);
+            if (result != NG_OK) {
+                break;
+            }
+            continue;
+        }
         while (offset < conditioned.meta.count) {
             size_t count = conditioned.meta.count - offset;
             if (pending.meta.count == 0) {

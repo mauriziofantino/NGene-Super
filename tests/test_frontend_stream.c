@@ -174,6 +174,10 @@ static void Stats(void *c, TNgFrontendStats *v)
     memset(v, 0, sizeof(*v));
     v->receivedSamples = s->n * 17;
     v->ingress.overflowEvents = 7;
+    v->ingressAvailable = 1;
+    v->ingress.capacityBlocks = 13;
+    v->ingress.highWaterBlocks = 9;
+    v->droppedSamples = 21;
 }
 
 static void Destroy(void *c)
@@ -232,7 +236,12 @@ static void WorkerTest(TNgSampleFormat target, int overflow)
         CHECK(rc == NG_ERROR && n == 3);
         CHECK(strstr(error.message, "RF continuity lost at pair 51") != NULL);
         source.ops->stats(source.context, &stats);
-        CHECK(stats.ingress.overflowEvents == 7);
+        CHECK(stats.ingress.overflowEvents == 7 && stats.droppedSamples == 21);
+        CHECK(stats.nativeIngressAvailable && stats.commonIngressAvailable);
+        CHECK(stats.nativeIngress.capacityBlocks == 13 && stats.nativeIngress.highWaterBlocks == 9);
+        CHECK(stats.nativeIngress.overflowEvents == 7 && stats.nativeDroppedSamples == 21);
+        CHECK(stats.commonIngress.capacityBlocks == 2 && stats.commonIngress.overflowEvents == 0);
+        CHECK(stats.commonDroppedSamples == 0);
         CHECK(source.ops->stop(source.context, &error) == NG_ERROR && fake.stopped);
         NgFrontendDestroy(&source);
         return;
@@ -425,6 +434,9 @@ static void CommonGapTest(TNgGapCase scenario)
     }
     source.ops->stats(source.context, &stats);
     CHECK(stats.droppedSamples == 17 * dropCount && stats.ingress.overflowEvents == dropCount);
+    CHECK(!stats.nativeIngressAvailable && stats.nativeDroppedSamples == 0);
+    CHECK(stats.commonIngressAvailable && stats.commonIngress.overflowEvents == dropCount);
+    CHECK(stats.commonDroppedSamples == 17 * dropCount && stats.commonIngress.pendingSamples == 0);
     NgFrontendDestroy(&source);
 }
 
@@ -483,6 +495,19 @@ static void Recording(void)
     snprintf(path, sizeof(path), "%s.meta.ini", recorded);
     CHECK(remove(path) == 0);
     snprintf(path, sizeof(path), "%s.meta.ini", prefix);
+    {
+        char line[256];
+        int foundCommon = 0;
+        file = fopen(path, "r");
+        CHECK(file);
+        while (fgets(line, sizeof(line), file)) {
+            CHECK(strstr(line, "source_native_dropped_samples=") == NULL);
+            if (strcmp(line, "source_common_dropped_samples=0\n") == 0) {
+                foundCommon = 1;
+            }
+        }
+        CHECK(fclose(file) == 0 && foundCommon);
+    }
     CHECK(remove(path) == 0);
     snprintf(path, sizeof(path), "%s.index.csv", prefix);
     CHECK(remove(path) == 0);

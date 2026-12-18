@@ -309,6 +309,29 @@ static void Counter(cJSON *object, const char *key, uint64_t value)
     String(object, key, text);
 }
 
+/** @brief Serialize one measured queue, or null when the stage has no measured queue. */
+static void IngressQueue(cJSON *object, const char *key, int available, const TNgRingStats *ring,
+                         uint64_t droppedSamples)
+{
+    if (!available) {
+        cJSON_AddNullToObject(object, key);
+        return;
+    }
+    cJSON *queue = cJSON_AddObjectToObject(object, key);
+    if (!queue) {
+        return;
+    }
+    Counter(queue, "capacity_blocks", ring->capacityBlocks);
+    Counter(queue, "used_blocks", ring->usedBlocks);
+    Counter(queue, "high_water_blocks", ring->highWaterBlocks);
+    Counter(queue, "accepted_samples", ring->acceptedSamples);
+    Counter(queue, "consumed_samples", ring->consumedSamples);
+    Counter(queue, "pending_samples", ring->pendingSamples);
+    Counter(queue, "dropped_samples", droppedSamples);
+    Counter(queue, "overflow_events", ring->overflowEvents);
+    Number(queue, "available_ms", ring->availableMs);
+}
+
 /**
  * @brief Write bounded HTTP response headers.
  *
@@ -1254,7 +1277,12 @@ static cJSON *StatusJson(TNgControl *control, unsigned mask)
     Counter(object, "ingress_overflow_events", status->receiver.frontend.ingress.overflowEvents);
     Number(object, "ingress_occupancy_percent", status->receiver.frontend.ingress.occupancyPercent);
     Number(object, "ingress_available_ms", status->receiver.frontend.ingress.availableMs);
-    Counter(object, "transport_errors", status->receiver.frontend.transportErrors);
+    const TNgFrontendStats *frontend = &status->receiver.frontend;
+    IngressQueue(object, "native_ingress", frontend->nativeIngressAvailable,
+                 &frontend->nativeIngress, frontend->nativeDroppedSamples);
+    IngressQueue(object, "common_ingress", frontend->commonIngressAvailable,
+                 &frontend->commonIngress, frontend->commonDroppedSamples);
+    Counter(object, "transport_errors", frontend->transportErrors);
     String(object, "hardware_loss_state",
            status->receiver.frontend.hardwareLossState == NG_DIAGNOSTIC_VALID   ? "valid"
            : status->receiver.frontend.hardwareLossState == NG_DIAGNOSTIC_ERROR ? "error"
@@ -2336,6 +2364,12 @@ static int Handle(struct mg_connection *connection, void *context)
             String(reply, "os", NGENE_OS);
             String(reply, "architecture", NGENE_ARCH);
             cJSON_AddBoolToObject(reply, "hackrf", NgHackrfAvailable());
+#ifdef NGENE_BUILD_HACKRF_RX_BACKEND
+            String(reply, "hackrf_rx_backend", NGENE_BUILD_HACKRF_RX_BACKEND);
+#endif
+#ifdef NGENE_HACKRF_USB_QUEUE_DEPTH
+            Number(reply, "hackrf_usb_queue_depth", NGENE_HACKRF_USB_QUEUE_DEPTH);
+#endif
             cJSON_AddBoolToObject(reply, "rtlsdr", NgFrontendAvailable(NG_FRONTEND_RTLSDR));
             cJSON_AddBoolToObject(reply, "bladerf", NgFrontendAvailable(NG_FRONTEND_BLADERF));
             cJSON_AddBoolToObject(reply, "pluto", NgFrontendAvailable(NG_FRONTEND_PLUTO));

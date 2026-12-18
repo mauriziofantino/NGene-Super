@@ -8,6 +8,7 @@
 #include "platform/platform.h"
 #include "sige_firmware.h"
 #include <libusb.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -48,6 +49,10 @@ typedef struct {
     size_t capacity, offset;
     unsigned current;
     uint64_t produced;
+    uint64_t transportErrors;      /**< USB and marker errors observed by the native reader. */
+    uint64_t firstTransferSamples; /**< Number of pairs in the first delivered native block. */
+    double startSeconds;           /**< Monotonic time before enabling GPIF. */
+    double firstTransferSeconds;   /**< Time from GPIF enable request to first native block. */
     int claimed, started, hasRun;
     char serial[128];
 } Sige;
@@ -94,7 +99,11 @@ static int Stop(void *context, TNgError *error)
             libusb_handle_events_timeout(s->usb, &timeout);
         }
     } while (active);
-    return rc < 0 ? NgFail(error, "SiGe stop command failed: %s", libusb_error_name(rc)) : NG_OK;
+    if (rc < 0) {
+        ++s->transportErrors;
+        return NgFail(error, "SiGe stop command failed: %s", libusb_error_name(rc));
+    }
+    return NG_OK;
 }
 
 static int Start(void *context, TNgError *error)
@@ -109,15 +118,18 @@ static int Start(void *context, TNgError *error)
     for (k = 0; k < TRANSFERS; k++) {
         if ((rc = Submit(&s->slots[k])) != 0) {
             TNgError ignored = {{0}};
+            ++s->transportErrors;
             Stop(s, &ignored);
             return NgFail(error, "SiGe USB submit: %s", libusb_error_name(rc));
         }
     }
     /* Match Classic: queue reads before enabling Cypress GPIF. */
     s->started = 1;
+    s->startSeconds = NgMonotonicSeconds();
     rc = libusb_control_transfer(s->device, 0x40, 1, 1, 0, NULL, 0, 1000);
     if (rc < 0) {
         TNgError ignored = {{0}};
+        ++s->transportErrors;
         Stop(s, &ignored);
         return NgFail(error, "SiGe start command: %s", libusb_error_name(rc));
     }
@@ -143,15 +155,18 @@ static int Acquire(void *context, TNgIqView *view, unsigned timeoutMs, TNgError 
             }
             rc = libusb_handle_events_timeout(s->usb, &wait);
             if (rc && rc != LIBUSB_ERROR_INTERRUPTED) {
+                ++s->transportErrors;
                 return NgFail(error, "SiGe USB events: %s", libusb_error_name(rc));
             }
         }
         if (slot->transfer->status != LIBUSB_TRANSFER_COMPLETED) {
+            ++s->transportErrors;
             return NgFail(error,
                           "SiGe USB transfer failed/disconnected (%d); missing duration unknown",
                           (int)slot->transfer->status);
         }
         if (slot->transfer->actual_length < 0 || slot->transfer->actual_length > BYTES) {
+            ++s->transportErrors;
             return NgFail(error, "SiGe invalid USB length");
         }
         bytes = (size_t)slot->transfer->actual_length - s->offset;
@@ -161,9 +176,8 @@ static int Acquire(void *context, TNgIqView *view, unsigned timeoutMs, TNgError 
         }
         if (NgSigeDecode(&s->decoder, slot->bytes + s->offset, bytes, s->output, s->capacity,
                          &pairs) != NG_OK) {
-            return NgFail(
-                error,
-                "SiGe native I/Q markers lost; reception stopped without fabricating samples");
+            ++s->transportErrors;
+            return NgFail(error, "SiGe native I/Q markers lost near pair %" PRIu64, s->produced);
         }
         s->offset += bytes;
         if (s->offset == (size_t)slot->transfer->actual_length) {
@@ -171,6 +185,7 @@ static int Acquire(void *context, TNgIqView *view, unsigned timeoutMs, TNgError 
             s->offset = 0;
             s->current = (s->current + 1u) % TRANSFERS;
             if (rc) {
+                ++s->transportErrors;
                 return NgFail(error, "SiGe USB resubmit: %s", libusb_error_name(rc));
             }
         }
@@ -190,6 +205,10 @@ static int Acquire(void *context, TNgIqView *view, unsigned timeoutMs, TNgError 
         view->meta.flags = NG_BLOCK_GAP;
         s->decoder.gap = 0;
     }
+    if (s->produced == 0) {
+        s->firstTransferSamples = pairs;
+        s->firstTransferSeconds = NgMonotonicSeconds() - s->startSeconds;
+    }
     s->produced += pairs;
     return NG_OK;
 }
@@ -204,6 +223,9 @@ static void Stats(void *context, TNgFrontendStats *stats)
     Sige *s = context;
     memset(stats, 0, sizeof(*stats));
     stats->receivedSamples = s->produced;
+    stats->transportErrors = s->transportErrors;
+    stats->firstTransferSamples = s->firstTransferSamples;
+    stats->firstTransferSeconds = s->firstTransferSeconds;
     stats->hardwareLossState = NG_DIAGNOSTIC_UNSUPPORTED;
 }
 

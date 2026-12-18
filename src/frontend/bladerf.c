@@ -166,6 +166,13 @@ static void Receive(void *context)
             break;
         }
         if (result == BLADERF_ERR_TIMEOUT && metadata.actual_count == 0) {
+            /* No timestamp anchors this result. Carry an overrun forward to the
+             * next populated interval, where a timestamp may resolve its duration. */
+            if ((metadata.status & BLADERF_META_STATUS_OVERRUN) != 0 &&
+                source->pendingOverrun == 0) {
+                NgIngressDeviceGap(&source->ingress, 0);
+                source->pendingOverrun = 1;
+            }
             continue;
         }
         /* A timed-out sync call can still return a valid contiguous prefix.

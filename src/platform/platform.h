@@ -13,6 +13,9 @@
 #include <windows.h>
 /** @brief Native mutex storage isolated behind the portable NgMutex API. */
 typedef CRITICAL_SECTION TNgMutex;
+/** @brief Process-lifetime exclusive lock with static initialization. */
+typedef SRWLOCK TNgStaticMutex;
+#define NG_STATIC_MUTEX_INITIALIZER SRWLOCK_INIT
 /** @brief Native condition storage isolated behind the portable notification API. */
 typedef CONDITION_VARIABLE TNgCondition;
 /** @brief Native thread handle retained until NgThreadJoin. */
@@ -27,6 +30,9 @@ typedef struct {
 #include <pthread.h>
 /** @brief Native mutex storage isolated behind the portable NgMutex API. */
 typedef pthread_mutex_t TNgMutex;
+/** @brief Process-lifetime exclusive lock with static initialization. */
+typedef pthread_mutex_t TNgStaticMutex;
+#define NG_STATIC_MUTEX_INITIALIZER PTHREAD_MUTEX_INITIALIZER
 /** @brief Native condition storage isolated behind the portable notification API. */
 typedef pthread_cond_t TNgCondition;
 /** @brief Native thread handle retained until NgThreadJoin. */
@@ -42,6 +48,14 @@ typedef struct {
  * @param context Borrowed owner context, retained until NgThreadJoin.
  */
 typedef void (*TNgThreadFn)(void *context);
+/** @brief Acquire a statically initialized nonrecursive lock.
+ * @param mutex Process-lifetime lock initialized with NG_STATIC_MUTEX_INITIALIZER.
+ */
+void NgStaticMutexLock(TNgStaticMutex *mutex);
+/** @brief Release a static lock on its owning thread.
+ * @param mutex Lock held exclusively by this thread.
+ */
+void NgStaticMutexUnlock(TNgStaticMutex *mutex);
 /** Logical processors available to this process; at least one. */
 unsigned NgLogicalProcessorCount(void);
 /** Advisory current-thread scheduling: negative background, positive foreground, zero normal.

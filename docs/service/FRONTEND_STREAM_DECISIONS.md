@@ -89,8 +89,13 @@ scheduling class. The default `stop` policy rejects a reported gap, index
 jump or epoch change after the first native block, before common publication.
 This preserves SiGe initial marker alignment and file replay. The explicit
 `drop_newest` policy retains its gap contract. The ingress overflow counter
-sums refused pushes on the native and common rings. Occupancy describes the
-common ring.
+sums refused pushes on the native and common rings. The legacy occupancy fields
+describe the common ring. The status API also exposes independent
+`native_ingress` and `common_ingress` objects with queue occupancy, peak,
+software drops and refused pushes. An unavailable queue is represented by
+`null`. The two stages are sampled independently during streaming. Session
+metadata retains the cumulative software drops and refused pushes for each
+available queue.
 
 On Windows the bundled pinned libhackrf queues 16 transfers of 262144 bytes.
 Use `-DNGENE_HACKRF_EXTENDED_QUEUE=OFF` for the upstream depth. The patch
@@ -118,7 +123,10 @@ of software overflow policy, the adapter stops before submitting a transfer
 that completes a 512-byte aligned exact match to the packet 32768 bytes
 earlier. Partial comparisons survive callback splits. This conservative test
 can reject a perfectly repetitive digital input. Arbitrary losses with
-different data and no vendor report can escape detection.
+different data and no vendor report can escape detection. For comparisons inside
+a single callback, the detector borrows both spans of the vendor buffer until
+the callback returns. It saves at most 32 KiB of history for comparisons across
+callbacks. The sample queue still owns its copy before returning to the SDK.
 
 Epochs, absolute pair indices, hardware timestamps and explicit gap metadata pass
 through conversion unchanged. A common-ring software drop advances the source

@@ -1,5 +1,6 @@
 /** @file hackrf.c @brief Native libhackrf adapter. No RF transmission or firmware writes. */
 #include "frontend/hackrf_adapter.h"
+#include "frontend/hackrf_continuity.h"
 #include "frontend/ingress.h"
 #include "platform/platform.h"
 #include <hackrf.h>
@@ -17,11 +18,6 @@
         }                                                                                          \
     } while (0)
 
-/* One HackRF One bulk buffer, measured in bytes. Compare aligned USB packets
- * against the previous buffer cycle, including across vendor callback splits. */
-#define NG_HACKRF_HISTORY_BYTES 32768u
-#define NG_HACKRF_PACKET_BYTES 512u
-
 /** @brief Native USB/device state and preallocated copied callback ingress. */
 typedef struct {
     /** Native device handle or copied device identity; owned for this instance lifetime. */
@@ -30,12 +26,8 @@ typedef struct {
     TNgIngress ingress;
     /** Copied validated startup settings. */
     TNgConfig config;
-    /** Callback-owned CI8 bytes one device buffer behind the current position. */
-    unsigned char history[NG_HACKRF_HISTORY_BYTES];
-    /** A fragment of the current packet differed from its previous occurrence. */
-    int packetChanged;
-    /** One-based start index in pairs, published before the atomic failure flag. */
-    uint64_t repeatedPair;
+    /** Repeat detector updated only by the callback until the atomic failure publication. */
+    TNgHackrfContinuity continuity;
     /** The device has been armed to stop on the first receive overrun. */
     int overrunArmed;
     /** Nonzero after transport start and before a successful stop. */
@@ -44,41 +36,54 @@ typedef struct {
     int hasRun;
     /** Monotonic host timestamp captured before starting asynchronous RX. */
     double requestSeconds;
-    /** Nonzero when this instance owes a matching hackrf_exit call. */
-    int libraryInitialized;
+    /** Nonzero while this instance holds a reference to the SDK context. */
+    int libraryHeld;
     /** Copied device serial retained after enumeration resources are released. */
     char serial[128];
 } TNgHackrfSource;
 
-/** Reject an exact repeated 512-byte packet at the observed 16,384-pair lag.
- * USB callbacks may begin inside a packet. Keep the comparison result until
- * the complete packet has arrived. Never retain the vendor buffer pointer.
- * This detects the measured replay signature, not arbitrary missing RF time.
- */
-static int RepeatedPacket(TNgHackrfSource *source, const unsigned char *data, size_t length)
+/** Serializes calls that update the SDK's global USB context and open device count. */
+static TNgStaticMutex libraryMutex = NG_STATIC_MUTEX_INITIALIZER;
+/** Number of device sessions and enumerations holding the SDK context. */
+static size_t libraryUsers;
+
+/** @brief Retain the SDK context under libraryMutex. */
+static int RetainLibrary(TNgError *error)
 {
-    size_t position = (size_t)(source->ingress.received % (NG_HACKRF_HISTORY_BYTES / 2)) * 2;
-    size_t offset = 0;
-    while (offset < length) {
-        size_t remaining = NG_HACKRF_PACKET_BYTES - position % NG_HACKRF_PACKET_BYTES;
-        size_t count = length - offset < remaining ? length - offset : remaining;
-        unsigned char *previous = source->history + position;
-        if (!source->packetChanged && memcmp(previous, data + offset, count) != 0) {
-            source->packetChanged = 1;
-        }
-        memcpy(previous, data + offset, count);
-        offset += count;
-        position = (position + count) % NG_HACKRF_HISTORY_BYTES;
-        if (count == remaining) {
-            uint64_t end = source->ingress.received + offset / 2;
-            if (!source->packetChanged && end > NG_HACKRF_HISTORY_BYTES / 2) {
-                source->repeatedPair = end - NG_HACKRF_PACKET_BYTES / 2 + 1;
-                return 1;
-            }
-            source->packetChanged = 0;
+    if (libraryUsers == SIZE_MAX) {
+        return NgFail(error, "HackRF library reference count exhausted");
+    }
+    if (libraryUsers == 0) {
+        int result = hackrf_init();
+        if (result != HACKRF_SUCCESS) {
+            return NgFail(error, "hackrf_init: %s", hackrf_error_name((enum hackrf_error)result));
         }
     }
-    return 0;
+    ++libraryUsers;
+    return NG_OK;
+}
+
+/** @brief Release a retained SDK context under libraryMutex after freeing vendor resources. */
+static void ReleaseLibrary(void)
+{
+    if (--libraryUsers == 0) {
+        (void)hackrf_exit();
+    }
+}
+
+/** @brief Close the device and release its SDK reference if present. */
+static void CloseDevice(TNgHackrfSource *source)
+{
+    NgStaticMutexLock(&libraryMutex);
+    if (source->device != NULL) {
+        (void)hackrf_close(source->device);
+        source->device = NULL;
+    }
+    if (source->libraryHeld) {
+        ReleaseLibrary();
+        source->libraryHeld = 0;
+    }
+    NgStaticMutexUnlock(&libraryMutex);
 }
 
 /**
@@ -111,7 +116,8 @@ static int OnSamples(hackrf_transfer *transfer)
     view.meta.firstSample = source->ingress.received;
     view.meta.count = (size_t)transfer->valid_length / 2u;
     if (view.meta.firstSample > UINT64_MAX - view.meta.count ||
-        RepeatedPacket(source, transfer->buffer, (size_t)transfer->valid_length)) {
+        NgHackrfRepeatedPacket(&source->continuity, transfer->buffer,
+                               (size_t)transfer->valid_length, view.meta.firstSample)) {
         NgIngressTransportError(&source->ingress);
         return -1;
     }
@@ -185,11 +191,11 @@ static int CallbackFailure(TNgHackrfSource *s, int failure, TNgError *error)
                       (double)stats.receivedSamples / (double)s->config.sampleRateHz,
                       stats.ingress.highWaterBlocks, stats.ingress.capacityBlocks);
     }
-    if (s->repeatedPair) {
+    if (s->continuity.repeatedPair) {
         return NgFail(error,
                       "HackRF RX stopped: repeated IQ packet at pair %" PRIu64
                       " (lag 16384 pairs). RF continuity lost, transfer rejected",
-                      s->repeatedPair - 1);
+                      s->continuity.repeatedPair - 1);
     }
     return NgFail(error, "HackRF callback stopped: invalid transfer/index");
 }
@@ -323,51 +329,58 @@ static void Destroy(void *context)
         if (s->overrunArmed) {
             (void)hackrf_set_rx_overrun_limit(s->device, 0);
         }
-        (void)hackrf_close(s->device);
     }
-    if (s->libraryInitialized != 0) {
-        (void)hackrf_exit();
-    }
+    CloseDevice(s);
     NgIngressDestroy(&s->ingress);
     free(s);
 }
 
-/** @brief Open the selected device only; caller closes device/library on every outcome. */
-static int OpenDevice(const TNgConfig *config, TNgHackrfSource *s, TNgError *error)
+/** @brief Open one device selected by full serial or a unique legacy suffix. */
+static int OpenDevice(const TNgConfig *config, TNgHackrfSource *source, TNgError *error)
 {
-    hackrf_device_list_t *list = NULL;
-    int code;
-    code = hackrf_init();
-    if (code != HACKRF_SUCCESS) {
-        NgFail(error, "hackrf_init: %s", hackrf_error_name((enum hackrf_error)code));
+    size_t requestedLength = strlen(config->serial);
+    int matchedIndex = -1;
+    unsigned matchCount = 0;
+    int result = NG_ERROR;
+
+    NgStaticMutexLock(&libraryMutex);
+    if (RetainLibrary(error) != NG_OK) {
+        NgStaticMutexUnlock(&libraryMutex);
         return NG_ERROR;
     }
-    s->libraryInitialized = 1;
-    if (config->serial[0] != '\0') {
-        (void)snprintf(s->serial, sizeof(s->serial), "%s", config->serial);
-        code = hackrf_open_by_serial(config->serial, &s->device);
+    source->libraryHeld = 1;
+    hackrf_device_list_t *list = hackrf_device_list();
+    if (list == NULL) {
+        NgFail(error, "Cannot enumerate HackRF devices");
     } else {
-        list = hackrf_device_list();
-        if (list == NULL || list->devicecount != 1) {
-            NgFail(
-                error,
-                "Expected one HackRF; found %d. Use --list-devices and configure frontend.serial",
-                list == NULL ? 0 : list->devicecount);
-            if (list != NULL) {
-                hackrf_device_list_free(list);
+        for (int deviceIndex = 0; deviceIndex < list->devicecount; ++deviceIndex) {
+            const char *serial = list->serial_numbers[deviceIndex];
+            size_t serialLength = serial != NULL ? strlen(serial) : 0;
+            if (requestedLength == 0 ||
+                (serialLength >= requestedLength &&
+                 strcmp(serial + serialLength - requestedLength, config->serial) == 0)) {
+                ++matchCount;
+                matchedIndex = deviceIndex;
             }
-            return NG_ERROR;
         }
-        (void)snprintf(s->serial, sizeof(s->serial), "%s",
-                       list->serial_numbers[0] == NULL ? "unavailable" : list->serial_numbers[0]);
-        code = hackrf_device_list_open(list, 0, &s->device);
+        if (matchCount != 1) {
+            NgFail(error, "Expected one matching HackRF, found %u. Select a unique frontend.serial",
+                   matchCount);
+        } else {
+            const char *serial = list->serial_numbers[matchedIndex];
+            int code = hackrf_device_list_open(list, matchedIndex, &source->device);
+            if (code == HACKRF_SUCCESS) {
+                snprintf(source->serial, sizeof(source->serial), "%s",
+                         serial ? serial : "unavailable");
+                result = NG_OK;
+            } else {
+                NgFail(error, "Cannot open HackRF: %s", hackrf_error_name((enum hackrf_error)code));
+            }
+        }
         hackrf_device_list_free(list);
     }
-    if (code != HACKRF_SUCCESS) {
-        NgFail(error, "Cannot open HackRF: %s", hackrf_error_name((enum hackrf_error)code));
-        return NG_ERROR;
-    }
-    return NG_OK;
+    NgStaticMutexUnlock(&libraryMutex);
+    return result;
 }
 
 /** Immutable native operations table; no per-run mutable state. */
@@ -450,23 +463,29 @@ failed:
 int NgHackrfList(FILE *output, TNgError *error)
 {
     hackrf_device_list_t *list;
-    int i;
-    int code = hackrf_init();
-    if (code != HACKRF_SUCCESS) {
-        return NgFail(error, "hackrf_init: %s", hackrf_error_name((enum hackrf_error)code));
+    NgStaticMutexLock(&libraryMutex);
+    if (RetainLibrary(error) != NG_OK) {
+        NgStaticMutexUnlock(&libraryMutex);
+        return NG_ERROR;
     }
     list = hackrf_device_list();
+    NgStaticMutexUnlock(&libraryMutex);
     if (list == NULL) {
-        (void)hackrf_exit();
+        NgStaticMutexLock(&libraryMutex);
+        ReleaseLibrary();
+        NgStaticMutexUnlock(&libraryMutex);
         return NgFail(error, "Cannot enumerate HackRF devices");
     }
     fprintf(output, "libhackrf %s; devices=%d\n", hackrf_library_version(), list->devicecount);
-    for (i = 0; i < list->devicecount; ++i) {
-        fprintf(output, "%d serial=%s\n", i,
-                list->serial_numbers[i] == NULL ? "unavailable" : list->serial_numbers[i]);
+    for (int deviceIndex = 0; deviceIndex < list->devicecount; ++deviceIndex) {
+        fprintf(output, "%d serial=%s\n", deviceIndex,
+                list->serial_numbers[deviceIndex] == NULL ? "unavailable"
+                                                          : list->serial_numbers[deviceIndex]);
     }
+    NgStaticMutexLock(&libraryMutex);
     hackrf_device_list_free(list);
-    (void)hackrf_exit();
+    ReleaseLibrary();
+    NgStaticMutexUnlock(&libraryMutex);
     return NG_OK;
 }
 
@@ -514,11 +533,6 @@ int NgHackrfCapabilities(const TNgConfig *config, TNgFrontendCaps *caps, TNgErro
     caps->frequencyMaxHz = UINT64_C(6000000000);
     rc = NG_OK;
 done:
-    if (source.device) {
-        (void)hackrf_close(source.device);
-    }
-    if (source.libraryInitialized) {
-        (void)hackrf_exit();
-    }
+    CloseDevice(&source);
     return rc;
 }

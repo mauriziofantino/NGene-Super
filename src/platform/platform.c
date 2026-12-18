@@ -53,6 +53,26 @@ void NgPacingTimerWait(TNgPacingTimer timer, unsigned milliseconds)
     NgSleepMs(milliseconds);
 }
 
+/** @brief Serialize process-lifetime state without requiring dynamic initialization. */
+void NgStaticMutexLock(TNgStaticMutex *mutex)
+{
+#ifdef _WIN32
+    AcquireSRWLockExclusive(mutex);
+#else
+    (void)pthread_mutex_lock(mutex);
+#endif
+}
+
+/** @brief Release the exclusive lock using the corresponding native operation. */
+void NgStaticMutexUnlock(TNgStaticMutex *mutex)
+{
+#ifdef _WIN32
+    ReleaseSRWLockExclusive(mutex);
+#else
+    (void)pthread_mutex_unlock(mutex);
+#endif
+}
+
 /** Query the process CPU allowance without binding workers to particular processors. */
 unsigned NgLogicalProcessorCount(void)
 {

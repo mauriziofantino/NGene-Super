@@ -570,6 +570,12 @@ int NgGainCalibrateControlled(const TNgConfig *config, TNgGainCalibration *resul
         TNgGainSweep sweep = {0};
         int e4000 = result->capabilities.gainPolicy == NG_GAIN_POLICY_RTL_E4000;
         TNgFrontend retained = {0};
+        TNgFrontend *retainedSource = &retained;
+#ifdef NGENE_RTLSDR_DIRECT
+        /* Each direct capture opens, configures and stops its own radio session. */
+        retainedSource = NULL;
+        base.rtlIfGainDb = -1;
+#endif
         size_t count = result->capabilities.tunerGainCount;
         size_t gainIndex;
         if (result->capabilities.gainPolicy < NG_GAIN_POLICY_RTL_R82XX ||
@@ -610,7 +616,7 @@ int NgGainCalibrateControlled(const TNgConfig *config, TNgGainCalibration *resul
                 if (e4000) {
                     candidate.rtlIfGainDb = ifGain;
                 }
-                rc = Try(&candidate, result, e4000 ? &sweep : NULL, callbacks, &retained, error);
+                rc = Try(&candidate, result, e4000 ? &sweep : NULL, callbacks, retainedSource, error);
                 if (rc != NG_OK) {
                     NgFrontendDestroy(&retained);
                     return rc;

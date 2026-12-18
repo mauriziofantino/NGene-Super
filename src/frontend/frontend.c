@@ -77,7 +77,7 @@ int NgFrontendOpenNative(const TNgConfig *config, TNgFrontend *frontend, TNgErro
 
 int NgFrontendCalibrationNext(const TNgConfig *config, TNgFrontend *frontend, TNgError *error)
 {
-#ifdef NGENE_HAVE_RTLSDR
+#if defined(NGENE_HAVE_RTLSDR) && !defined(NGENE_RTLSDR_DIRECT)
     if (config->frontend == NG_FRONTEND_RTLSDR) {
         return NgRtlsdrCalibrationNext(config, frontend, error);
     }
@@ -90,7 +90,7 @@ int NgFrontendCalibrationNext(const TNgConfig *config, TNgFrontend *frontend, TN
 
 int NgFrontendCalibrationPause(TNgFrontend *frontend, TNgError *error)
 {
-#ifdef NGENE_HAVE_RTLSDR
+#if defined(NGENE_HAVE_RTLSDR) && !defined(NGENE_RTLSDR_DIRECT)
     return NgRtlsdrCalibrationPause(frontend, error);
 #else
     (void)frontend;

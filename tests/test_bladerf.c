@@ -266,7 +266,16 @@ int CALL_CONV bladerf_sync_rx(struct bladerf *device, void *samples, unsigned co
     CHECK(metadata->flags == UINT32_C(0x80000000));
     CHECK(count == expected_transfer_samples && count >= 32u && count <= 16384u);
     CHECK(expected_window_samples > 16384u || count % expected_window_samples == 0);
-    if (device->calls >= 2) {
+    unsigned populatedTransfers = device->calls;
+    if (scenario == 11 && populatedTransfers != 0) {
+        if (populatedTransfers == 1) {
+            ++device->calls;
+            metadata->status = BLADERF_META_STATUS_OVERRUN;
+            return BLADERF_ERR_TIMEOUT;
+        }
+        --populatedTransfers;
+    }
+    if (populatedTransfers >= 2) {
         NgSleepMs(1);
         return BLADERF_ERR_TIMEOUT;
     }
@@ -278,7 +287,9 @@ int CALL_CONV bladerf_sync_rx(struct bladerf *device, void *samples, unsigned co
         ++device->calls;
         return BLADERF_ERR_IO;
     }
-    metadata->timestamp = device->calls == 0 ? 1000u : scenario == 8 ? 1032u : 1037u;
+    metadata->timestamp = populatedTransfers == 0           ? 1000u
+                          : scenario == 8 || scenario == 11 ? 1032u
+                                                            : 1037u;
     if (scenario == 4 && device->calls != 0) {
         metadata->timestamp = 1030u;
     }
@@ -288,7 +299,7 @@ int CALL_CONV bladerf_sync_rx(struct bladerf *device, void *samples, unsigned co
     if (scenario == 5) {
         metadata->timestamp = UINT64_MAX - 3u;
     }
-    metadata->status = device->calls == 0 && scenario != 7 && scenario != 10
+    metadata->status = populatedTransfers == 0 && scenario != 7 && scenario != 10 && scenario != 11
                            ? (uint32_t)BLADERF_META_STATUS_OVERRUN
                            : 0u;
     metadata->actual_count = scenario == 2        ? count + 1u
@@ -333,7 +344,7 @@ static void CheckStream(TNgConfig *config, unsigned testCase)
           source.info.format == config->bladeFormat);
     CHECK(source.ops->start(source.context, &error) == NG_OK);
     CHECK(source.ops->start(source.context, &error) == NG_ERROR);
-    valid = scenario == 0 || (scenario >= 6 && scenario <= 8) || scenario == 10;
+    valid = scenario == 0 || (scenario >= 6 && scenario <= 8) || scenario == 10 || scenario == 11;
     if (valid) {
         for (index = 0; index < 10; ++index) {
             size_t sample;
@@ -350,13 +361,16 @@ static void CheckStream(TNgConfig *config, unsigned testCase)
             }
             CHECK((view.meta.flags & NG_BLOCK_HARDWARE_TIME) != 0);
             CHECK(view.meta.hardwareTimestamp == 1000u + view.meta.firstSample);
-            CHECK(view.meta.firstSample == (index < 8                           ? index * 4u
-                                            : (scenario == 8 || scenario == 10) ? index * 4u
-                                                                                : index * 4u + 5u));
+            CHECK(view.meta.firstSample == (index < 8 ? index * 4u
+                                            : (scenario == 8 || scenario == 10 || scenario == 11)
+                                                ? index * 4u
+                                                : index * 4u + 5u));
             if (index == 8) {
                 CHECK((view.meta.flags & NG_BLOCK_GAP) != 0);
-                CHECK(view.meta.missingKnown == (scenario != 8 && scenario != 10));
-                CHECK(view.meta.missingBefore == ((scenario == 8 || scenario == 10) ? 0u : 5u));
+                CHECK(view.meta.missingKnown ==
+                      (scenario != 8 && scenario != 10 && scenario != 11));
+                CHECK(view.meta.missingBefore ==
+                      ((scenario == 8 || scenario == 10 || scenario == 11) ? 0u : 5u));
             } else {
                 CHECK((view.meta.flags & NG_BLOCK_GAP) == 0);
             }
@@ -390,7 +404,8 @@ static void CheckStream(TNgConfig *config, unsigned testCase)
     source.ops->stats(source.context, &stats);
     if (valid) {
         CHECK(stats.receivedSamples == (scenario == 10 ? 39u : 40u) && stats.deviceGapEvents == 1 &&
-              stats.deviceMissingSamples == ((scenario == 8 || scenario == 10) ? 0u : 5u) &&
+              stats.deviceMissingSamples ==
+                  ((scenario == 8 || scenario == 10 || scenario == 11) ? 0u : 5u) &&
               stats.droppedSamples == 0 && stats.transportErrors == 0);
         CHECK(stats.ingress.capacityBlocks == config->ingressBlocks &&
               stats.ingress.blockSamples == config->windowSamples);
@@ -502,7 +517,7 @@ int main(void)
         CHECK(NgBladerfOpen(&config, &source, &error) == NG_ERROR);
         CHECK(configuration_calls == attempts + 2 && opened == closed);
         configuration_result = 0;
-        for (testCase = 0; testCase < 11; ++testCase) {
+        for (testCase = 0; testCase < 12; ++testCase) {
             CheckStream(&config, testCase);
         }
         CheckRequestGeometry(&config, 16000, 16000u);

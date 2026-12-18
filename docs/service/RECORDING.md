@@ -88,3 +88,10 @@ The disk writer writes/finalizes each segment sidecar; RF callbacks perform no f
 Parameters are copied when recording opens. Schema 1 session metadata remains available
 for compatibility and summary. A schema 2 sidecar count applies only to its associated
 raw file. [Import and validation](REPLAY.md).
+
+When measured, the session summary includes `source_native_dropped_samples`,
+`source_native_overflow_events`, `source_common_dropped_samples` and
+`source_common_overflow_events`. Missing fields indicate an unavailable queue.
+The legacy totals still describe the whole input, and the per-queue counters
+describe only software drops or refused pushes. A repeated push while replay is
+waiting for space can increment overflow events without losing samples.

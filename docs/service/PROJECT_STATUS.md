@@ -1,7 +1,7 @@
 # Project status and implementation principles
 
-Last reviewed: 2026-12-17
-Repository baseline: `1577314` and the current live continuity review
+Last reviewed: 2026-12-18
+Repository baseline: `9832b22` and the current SDR migration worktree
 
 This is the concise, current project handoff for contributors. The roadmap contains
 the accepted direction; subsystem documents contain detailed contracts and evidence.
@@ -14,6 +14,27 @@ increments in [the incremental plan](PIANO_INCREMENTALE_EVO.md).
 
 ## Current state
 
+The SDR migration has a dedicated `NGene::Sdr` build target for hardware
+adapters and a shared libusb resolver. Windows staging checks for conflicting
+libusb DLLs, and RX telemetry identifies the native and common queues
+separately. Vendor SDKs still serve the hardware during migration. The
+[SDR plan](PIANO_SDR_RX_TX_SOL.md) defines their eventual removal. HackRF One
+has an opt-in direct libusb RX backend. At 16 Msps on Windows, six
+one-minute runs with 16 pending reads showed zero observed gaps or software
+drops. Direct RX used 17% less median process CPU and 20% less median USB
+dispatcher CPU per million pairs. The ranges overlapped. The preliminary
+short-run CPU penalty did not persist. SDK and direct RX with 4 or 16
+reads tolerated requested receiver stalls up to 80 ms and reported the
+expected common-ring overflow at 350 ms. The SDK remains the default pending
+USB dispatcher stall, long-duration, RF and Linux/macOS qualification. The
+RTL2832U/R820T now also has an opt-in libusb RX backend for the standard
+`rtlsdr` profile and receiver. It exposes the R820T gain list and delivers
+native CU8 through the common frontend. The SDK remains the default and
+provides E4000 controls. Physical R820T reception, the USB geometry comparison,
+and native Linux/macOS qualification are pending.
+[HackRF RX results](validation/EVO_SDR_RX_2026-12-17.md#10-backend-hackrf-one-rx-via-libusb) ·
+[RTL-SDR RX candidate](validation/EVO_SDR_RX_2026-12-17.md#12-s3--rtl-sdr-rx-diretto-nel-ricevitore).
+
 The [17 December HackRF continuity review](validation/EVO_PLL_HACKRF_2026-12-17.md)
 found repeated I/Q packets followed by common GPS code displacements and a
 false carrier recovery. A separate capture shows a real common frequency step.
@@ -22,6 +43,12 @@ the observed repeat pattern and arms firmware overrun protection where available
 SiGe queues 512 reads. The default live stop policy rejects discontinuities
 before publication. The SiGe change awaits physical qualification. Unreported
 losses on devices without sample timestamps remain possible.
+
+The next S3 live check exercises SiGe and direct HackRF with GNSS processing
+active on the remote Linux host. The console can apply the input profile and
+start GNSS in one action. System health exports a timed receiver log, including
+the applied profile and final transport state. Physical results are pending.
+[Linux live procedure](validation/EVO_S3_LIVE_LINUX.md).
 
 The digital GNSS generator is at design review. The proposed first demo feeds GPS L1 C/A I/Q to a Cold receiver through local digital loopback. Generator throughput and end-to-end accuracy have yet to be measured. [Feasibility and scope](GENERATORE_GNSS.md) · [Acceptance plan](GENERATORE_GNSS_VALIDAZIONE.md).
 

@@ -27,7 +27,9 @@ values are errors. ASCII paths are recommended for this version, including on Wi
 | `receiver.idle_timeout_ms` | Error if no samples arrive for this interval; 100..3600000; default 3000 |
 | `frontend.stream_format` | `auto` (preserve source precision), `CI8` (may discard wider ADC precision), or `CI16` (signed Q15) |
 | `frontend.type` | `file`, `hackrf`, `rtlsdr`, `bladerf` or `sige`, depending on compiled adapters |
-| `frontend.serial` | Device selector; may be omitted with one device; multiple devices are not silently selected |
+| `frontend.serial` | Device selector. Omit only with a single device. HackRF also accepts a suffix that matches exactly one device |
+| `rtlsdr.transfer_bytes` | USB request payload in bytes. Use 0 for 262144 bytes or a multiple of 512 up to that size |
+| `rtlsdr.transfer_count` | Number of concurrent USB requests, up to 128. Use 0 for the default (15 in the pinned SDK and direct backend) |
 | `frontend.sample_rate_hz` | Complex pairs/s; default 16000000; HackRF range 2000000..20000000 |
 | `frontend.center_frequency_hz` | SDR hardware tuning frequency; default 1575420000 |
 | `frontend.signal_frequency_hz` | Signal centre; 0 follows hardware for compatibility; digital IF = signal − hardware, strictly within ±Fs/2 |
@@ -44,6 +46,13 @@ values are errors. ASCII paths are recommended for this version, including on Wi
 | `recording.prefix` | Output prefix; existing parent directory and unused prefix required |
 | `recording.queue_blocks` | Writer queue slots; default 128; overflow stops the run |
 | `recording.segment_samples` | Pairs per raw file; 0 disables segmentation |
+
+The RTL-SDR RX backend is selected at build time with
+`NGENE_RTLSDR_RX_BACKEND=SDK|LIBUSB`. The direct variant accepts the same
+`rtlsdr` profile for a reference RTL2832U/R820T. Its available gains and
+device model come from the normal device-limits query. E4000 profiles
+with independent IF gain use the SDK build.
+[Direct RTL-SDR scope and validation](validation/EVO_SDR_RX_2026-12-17.md#12-s3--rtl-sdr-rx-diretto-nel-ricevitore).
 
 Queue capacities must be 2..4096. The allocation plan has a 512 MiB guard. These explicit
 limits prevent accidentally unmanageable configurations and may be revised later. Replay

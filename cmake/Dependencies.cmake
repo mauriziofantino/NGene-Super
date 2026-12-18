@@ -59,7 +59,7 @@ function(ngene_prepare_dependencies)
     endif()
     # Keep caller-selected features while always supplying NGene's required USB packages.
     set(features ${VCPKG_MANIFEST_FEATURES} hackrf)
-    if(NGENE_WITH_RTLSDR)
+    if(NGENE_WITH_RTLSDR AND NOT NGENE_RTLSDR_RX_BACKEND STREQUAL "LIBUSB")
         list(APPEND features rtlsdr)
     endif()
     list(REMOVE_DUPLICATES features)

@@ -27,7 +27,13 @@ static void Publish(Common *s)
     if (s->native.ops->stats) {
         s->native.ops->stats(s->native.context, &stats);
     }
-    stats.droppedSamples += s->dropped;
+    stats.nativeIngress = stats.ingress;
+    stats.nativeIngressAvailable = stats.ingressAvailable;
+    stats.nativeDroppedSamples = stats.droppedSamples;
+    stats.commonDroppedSamples = s->dropped;
+    stats.droppedSamples = UINT64_MAX - stats.nativeDroppedSamples < stats.commonDroppedSamples
+                               ? UINT64_MAX
+                               : stats.nativeDroppedSamples + stats.commonDroppedSamples;
     NgMutexLock(&s->mutex);
     s->stats = stats;
     NgMutexUnlock(&s->mutex);
@@ -251,17 +257,19 @@ static void Stats(void *context, TNgFrontendStats *stats)
     *stats = s->stats;
     finished = s->finished;
     NgMutexUnlock(&s->mutex);
-    /* Queue occupancy describes the common ring. Preserve refused pushes at
-     * both stages, even when only the native USB ingress filled up. */
-    uint64_t nativeOverflows = stats->ingress.overflowEvents;
-    NgRingSnapshot(s->ring, s->native.info.sampleRateHz, &stats->ingress);
-    stats->ingress.overflowEvents = UINT64_MAX - stats->ingress.overflowEvents < nativeOverflows
-                                        ? UINT64_MAX
-                                        : stats->ingress.overflowEvents + nativeOverflows;
+    NgRingSnapshot(s->ring, s->native.info.sampleRateHz, &stats->commonIngress);
+    stats->commonIngressAvailable = 1;
+    /* Preserve legacy occupancy and combined refused pushes. Stage snapshots
+     * are sampled independently while streaming. */
+    stats->ingress = stats->commonIngress;
+    stats->ingress.overflowEvents =
+        UINT64_MAX - stats->ingress.overflowEvents < stats->nativeIngress.overflowEvents
+            ? UINT64_MAX
+            : stats->ingress.overflowEvents + stats->nativeIngress.overflowEvents;
     stats->ingressAvailable = 1;
-    stats->queuedSamples += stats->ingress.pendingSamples;
+    stats->queuedSamples += stats->commonIngress.pendingSamples;
     if (finished) {
-        stats->discardedOnStop += stats->ingress.pendingSamples;
+        stats->discardedOnStop += stats->commonIngress.pendingSamples;
     }
 }
 

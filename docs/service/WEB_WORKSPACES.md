@@ -4,7 +4,7 @@
 
 The three workspace cards and four live stream counters are shared across all views. Each card opens its workspace and shows the module state. The NGene brand returns to Home. The header links to Recording & replay and System health. GNSS Receiver provides direct links to configuration, channels and tracking, navigation data, Galileo OSNMA, and PVT with skyplot. Signal Monitoring provides shortcuts to the RF plots and settings.
 
-RX settings expand in the current workspace, with a full-page option for longer edits. Start streaming opens shared RX and holds it open until Stop streaming or end of input. The route and the state of the processing modules are independent. Spectrum, histogram and Morlet wavelets are selected by default. Apply & start streaming saves an edited profile in the same action. Stop streaming stops RX and its consumers. The workspaces also provide independent Start and Stop controls. The single INI form and draft are shared with GNSS configuration. Source, replay, session limits, buffers, recording and profile tools are available from the shared RX workspace. GNSS tabs cover signals, acquisition, tracking and navigation. The TX configuration area is reserved for Signal Generator and displays its availability.
+RX settings expand in the current workspace, with a full-page option for longer edits. Start streaming opens shared RX and holds it open until Stop streaming or end of input. The route and the state of the processing modules are independent. Spectrum, histogram and Morlet wavelets are selected by default. Apply & start streaming saves an edited profile in the same action. **Apply & start GNSS** saves the same profile and starts shared RX with GNSS processing active. Stop streaming stops RX and its consumers. The workspaces also provide independent Start and Stop controls. The single INI form and draft are shared with GNSS configuration. Source, replay, session limits, buffers, recording and profile tools are available from the shared RX workspace. GNSS tabs cover signals, acquisition, tracking and navigation. The TX configuration area is reserved for Signal Generator and displays its availability.
 
 Signal Monitoring reuses the spectrum/PSD, two waterfalls, two wavelet scalograms, I/Q histograms and amplitude statistics. Choose producers with **Analyses to run**. **Analysis settings** changes the numerical settings. **Display settings**, the plot switches and **Pause plots** control browser presentation. The spectrum and two waterfalls share one PSD calculation. The two scalograms share one wavelet result. Waterfall history and rendering are browser-side and advance while the RF views request snapshots. Histogram statistics and wavelet transforms are independent of PSD. The panel above the scalograms applies FFT length and arithmetic, time and frequency grid, cadence and wavelet shape settings to both views. Live plots open by default when their lanes are running. The snapshot capture controls open on demand. Apply uses the same live analysis configuration and profile persistence as Zoom FFT and can switch families while Monitoring is running. Stopping Monitoring hides the RF plots and the last frozen snapshot, discards browser plot history, and retains the controls and display selections for the next activation.
 
@@ -24,6 +24,15 @@ the script's `Launch:` line. The executable's `--version` must report
 appear as FX2 boot `1781:0b39` or native I/Q `16c0:072f`. Opening the boot
 device loads the embedded firmware and waits for the runtime USB device. USB
 access is needed for both identities.
+
+### Live receiver log
+
+System health can collect the existing WebSocket status frames in the browser.
+**Start live log** records up to one sample per second plus lifecycle changes.
+**Download JSON** saves the session, applied profile revisions, RX counters,
+tracking and PVT state. Keep the tab visible until the test ends. The report
+remains available after stop or an RX error while the page stays loaded.
+[SiGe and HackRF procedure](validation/EVO_S3_LIVE_LINUX.md).
 
 ## Common sample path and lifecycle
 

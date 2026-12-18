@@ -22,6 +22,8 @@ struct rtlsdr_dev {
 
 /** @brief Inject an odd byte count; never exposed outside this fixture. */
 static int malformed;
+static int returnEarly; /**< Fixture dispatcher exits without explicit cancellation. */
+static int returnCode;  /**< Native return value when returnEarly is set. */
 static int ifCalls, ifGains[6], failIfStage, deviceOpens, deviceCloses;
 static int asyncCalls;
 static enum rtlsdr_tuner fixtureTuner = RTLSDR_TUNER_R820T;
@@ -200,16 +202,22 @@ int rtlsdr_read_async(rtlsdr_dev_t *device, rtlsdr_read_async_cb_t callback, voi
     unsigned char bytes[22];
     unsigned index;
     ++asyncCalls;
-    (void)length;
+    if (buffers == 0) {
+        CHECK(length == NG_RTL_TRANSFER_DEFAULT_BYTES);
+    } else if (buffers != NG_CAL_RTL_BUFFERS || length != 2u * NG_CAL_RTL_BUFFER_PAIRS) {
+        CHECK(buffers == 32 && length == 65536);
+    }
     NgSleepMs(5);
+    if (returnEarly) {
+        return returnCode;
+    }
     NgAtomicSet(&device->canceled, 0); /* Deliberately exercise early cancel retry. */
     for (index = 0; index < 11; ++index) {
         bytes[index * 2] = (unsigned char)index;
         bytes[index * 2 + 1] = 255;
     }
     callback(bytes, malformed ? 21u : 22u, context);
-    if (buffers == NG_CAL_RTL_BUFFERS) {
-        CHECK(length == 2u * NG_CAL_RTL_BUFFER_PAIRS);
+    if (buffers == NG_CAL_RTL_BUFFERS && length == 2u * NG_CAL_RTL_BUFFER_PAIRS) {
         while (!NgAtomicGet(&device->canceled)) {
             NgSleepMs(2);
             callback(bytes, 22u, context);
@@ -311,6 +319,22 @@ int main(void)
         NgFrontendDestroy(&source);
         CHECK(deviceCloses == closed + 1 && asyncCalls == workers + 1);
     }
+    {
+        TNgConfig roundTrip;
+        FILE *profile = fopen("ngene_rtl_transfer_test.ini", "w+");
+        CHECK(profile != NULL);
+        config.rtlTransferBytes = 65537;
+        CHECK(NgConfigValidate(&config, &error) == NG_ERROR);
+        config.rtlTransferBytes = 65536;
+        config.rtlTransferCount = NG_RTL_TRANSFER_MAX_COUNT + 1;
+        CHECK(NgConfigValidate(&config, &error) == NG_ERROR);
+        config.rtlTransferCount = 32;
+        CHECK(NgConfigWrite(profile, &config, &error) == NG_OK);
+        rewind(profile);
+        CHECK(NgConfigRead(profile, &roundTrip, &error) == NG_OK);
+        CHECK(roundTrip.rtlTransferBytes == 65536 && roundTrip.rtlTransferCount == 32);
+        CHECK(fclose(profile) == 0 && remove("ngene_rtl_transfer_test.ini") == 0);
+    }
     for (scenario = 0; scenario < 4; ++scenario) {
         malformed = scenario == 2;
         config.ingressBlocks = scenario == 1 ? 2 : 8;
@@ -328,6 +352,7 @@ int main(void)
         } else if (scenario == 2) {
             /* Callback error arrives while the reader is waiting on an empty ring. */
             CHECK(source.ops->acquire(source.context, &view, 1000, &error) == NG_ERROR);
+            CHECK(strstr(error.message, "invalid RX callback (length 21 bytes)") != NULL);
         } else {
             for (index = 0; index < 100; ++index) {
                 source.ops->stats(source.context, &stats);
@@ -340,6 +365,9 @@ int main(void)
         }
         CHECK(source.ops->stop(source.context, &error) == NG_OK);
         source.ops->stats(source.context, &stats);
+        if (scenario == 0 || scenario == 1) {
+            CHECK(stats.firstTransferSamples == 11 && stats.firstTransferSeconds >= 0);
+        }
         if (scenario == 1) {
             CHECK(stats.droppedSamples == 3 && stats.transportErrors == 0 &&
                   stats.ingress.highWaterBlocks == 2);
@@ -348,6 +376,20 @@ int main(void)
             CHECK(stats.droppedSamples == 0 && stats.transportErrors == 1);
         }
         CHECK(stats.hardwareLossState == NG_DIAGNOSTIC_UNSUPPORTED);
+        NgFrontendDestroy(&source);
+    }
+    returnEarly = 1;
+    for (unsigned exitCase = 0; exitCase < 2; ++exitCase) {
+        returnCode = exitCase == 0 ? -4 : 0;
+        CHECK(NgRtlsdrOpen(&config, &source, &error) == NG_OK);
+        CHECK(source.ops->start(source.context, &error) == NG_OK);
+        CHECK(source.ops->acquire(source.context, &view, 1000, &error) == NG_ERROR);
+        CHECK(
+            strstr(error.message, exitCase == 0 ? "rtlsdr_read_async -4" : "rtlsdr_read_async 0"));
+        CHECK(source.ops->stop(source.context, &error) == NG_OK);
+        source.ops->stats(source.context, &stats);
+        CHECK(stats.transportErrors == 1 && stats.droppedSamples == 0 &&
+              stats.receivedSamples == 0);
         NgFrontendDestroy(&source);
     }
     puts(

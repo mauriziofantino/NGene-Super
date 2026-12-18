@@ -151,7 +151,7 @@ void NgRingDestroy(TNgRing *ring)
 static int Push(TNgRing *ring, const TNgIqView *input, int convert, unsigned timeoutMs)
 {
     int result = NG_OK;
-    const double deadline = NgMonotonicSeconds() + (double)timeoutMs * 0.001;
+    const double deadline = timeoutMs != 0 ? NgMonotonicSeconds() + (double)timeoutMs * 0.001 : 0;
     if (ring == NULL || input == NULL || input->samples == NULL || input->meta.count == 0 ||
         input->meta.count > ring->blockSamples || NgSampleBytes(input->format) == 0 ||
         (!convert && (input->format == 0 ? NG_FORMAT_CI8 : input->format) != ring->format) ||
@@ -232,7 +232,7 @@ int NgRingPushConvertedWait(TNgRing *ring, const TNgIqView *input, unsigned time
 int NgRingAcquire(TNgRing *ring, TNgIqView *view, unsigned timeoutMs)
 {
     int result;
-    const double deadline = NgMonotonicSeconds() + (double)timeoutMs * 0.001;
+    const double deadline = timeoutMs != 0 ? NgMonotonicSeconds() + (double)timeoutMs * 0.001 : 0;
     if (ring == NULL || view == NULL) {
         return NG_ERROR;
     }

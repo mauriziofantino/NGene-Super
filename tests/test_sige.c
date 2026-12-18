@@ -300,6 +300,7 @@ static void Run(int mode)
     TNgIqView view;
     TNgError error = {{0}};
     unsigned k, total = 0;
+    size_t firstPairs = 0;
     readIndex = writeIndex = 0;
     byteIndex = 0;
     bootloader = mode == 4;
@@ -329,6 +330,7 @@ static void Run(int mode)
                 CHECK(source.ops->acquire(source.context, &view, 100, &error) == NG_OK);
                 CHECK(view.meta.firstSample == total && view.meta.count <= 13);
                 if (!total) {
+                    firstPairs = view.meta.count;
                     CHECK((view.meta.flags & NG_BLOCK_GAP) && !view.meta.missingKnown);
                 }
                 for (j = 0; j < view.meta.count; j++) {
@@ -341,6 +343,13 @@ static void Run(int mode)
         }
         CHECK(source.ops->stop(source.context, &error) == NG_OK && !enable);
     }
+    TNgFrontendStats stats = {0};
+    source.ops->stats(source.context, &stats);
+    CHECK(stats.transportErrors == (mode >= 1 && mode <= 3 ? 1u : 0u));
+    CHECK(stats.receivedSamples == total);
+    CHECK(stats.firstTransferSamples == firstPairs);
+    CHECK(stats.firstTransferSeconds >= 0);
+    CHECK(stats.hardwareLossState == NG_DIAGNOSTIC_UNSUPPORTED);
     NgFrontendDestroy(&source);
     CHECK(!initialized && !claimed && !allocations && readIndex == writeIndex);
 }

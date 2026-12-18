@@ -470,6 +470,20 @@ int NgRecorderFinish(TNgRecorder *recorder, int successfulRun, const TNgFrontend
                 sourceStats->discardedOnStop) < 0) {
         failed = 1;
     }
+    if (sourceStats != NULL && sourceStats->nativeIngressAvailable &&
+        fprintf(recorder->metadata,
+                "\nsource_native_dropped_samples=%" PRIu64
+                "\nsource_native_overflow_events=%" PRIu64 "\n",
+                sourceStats->nativeDroppedSamples, sourceStats->nativeIngress.overflowEvents) < 0) {
+        failed = 1;
+    }
+    if (sourceStats != NULL && sourceStats->commonIngressAvailable &&
+        fprintf(recorder->metadata,
+                "\nsource_common_dropped_samples=%" PRIu64
+                "\nsource_common_overflow_events=%" PRIu64 "\n",
+                sourceStats->commonDroppedSamples, sourceStats->commonIngress.overflowEvents) < 0) {
+        failed = 1;
+    }
     if (fclose(recorder->metadata) != 0) {
         failed = 1;
     }

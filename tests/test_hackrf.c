@@ -14,6 +14,7 @@
         }                                                                                          \
     } while (0)
 #include "frontend/hackrf_adapter.h"
+#include "frontend/hackrf_continuity.h"
 static int alive = 0;
 static unsigned overrunLimit;
 static int overrunResult;
@@ -48,6 +49,9 @@ static int initialized = 0;
 static hackrf_sample_block_cb_fn receiveCallback;
 static void *receiveContext;
 static int fakeDevice;
+static int secondDevice;            /**< Distinct handle for multi-device ownership tests. */
+static unsigned fixtureDevices = 1; /**< Simulated units returned by enumeration. */
+static unsigned openHandles;        /**< Handles currently owned by the adapter. */
 static int antennaConfigured;
 static int antennaRequests;
 static int expectAntennaPower;
@@ -80,6 +84,7 @@ int ADDCALL hackrf_board_rev_read(hackrf_device *device, uint8_t *value)
  */
 int ADDCALL hackrf_init(void)
 {
+    CHECK(initialized == 0);
     ++initialized;
     return HACKRF_SUCCESS;
 }
@@ -92,6 +97,7 @@ int ADDCALL hackrf_init(void)
  */
 int ADDCALL hackrf_exit(void)
 {
+    CHECK(initialized == 1 && openHandles == 0);
     --initialized;
     return HACKRF_SUCCESS;
 }
@@ -128,10 +134,11 @@ const char *ADDCALL hackrf_error_name(enum hackrf_error error)
  */
 hackrf_device_list_t *ADDCALL hackrf_device_list(void)
 {
-    static char *serials[] = {"test-device"};
+    static char *serials[] = {"test-device", "second-device"};
     hackrf_device_list_t *list = calloc(1, sizeof(*list));
     CHECK(list != NULL);
-    list->devicecount = 1;
+    CHECK(initialized == 1);
+    list->devicecount = (int)fixtureDevices;
     list->serial_numbers = serials;
     return list;
 }
@@ -158,9 +165,9 @@ void ADDCALL hackrf_device_list_free(hackrf_device_list_t *list)
  */
 int ADDCALL hackrf_device_list_open(hackrf_device_list_t *list, int index, hackrf_device **device)
 {
-    (void)list;
-    CHECK(index == 0);
-    *device = (hackrf_device *)&fakeDevice;
+    CHECK(initialized == 1 && index >= 0 && index < list->devicecount);
+    *device = (hackrf_device *)(index == 0 ? &fakeDevice : &secondDevice);
+    ++openHandles;
     return HACKRF_SUCCESS;
 }
 
@@ -188,7 +195,8 @@ int ADDCALL hackrf_open_by_serial(const char *serial, hackrf_device **device)
  */
 int ADDCALL hackrf_close(hackrf_device *device)
 {
-    (void)device;
+    CHECK(initialized == 1 && openHandles != 0 && device != NULL);
+    --openHandles;
     return HACKRF_SUCCESS;
 }
 
@@ -424,6 +432,59 @@ static void DestroySource(TNgFrontend *f, TNgError *e)
     CHECK(initialized == 0);
 }
 
+/** @brief Compare every callback alignment with an offline whole-packet reference. */
+static void CheckDetectorPartitions(void)
+{
+    enum { STREAM_BYTES = 3 * NG_HACKRF_HISTORY_BYTES + 2 * NG_HACKRF_PACKET_BYTES };
+
+    static unsigned char payload[STREAM_BYTES];
+    const size_t targets[] = {0, NG_HACKRF_HISTORY_BYTES,
+                              2 * NG_HACKRF_HISTORY_BYTES + NG_HACKRF_PACKET_BYTES};
+    for (size_t scenario = 0; scenario < sizeof(targets) / sizeof(targets[0]); ++scenario) {
+        for (size_t offset = 0; offset < STREAM_BYTES; offset += NG_HACKRF_PACKET_BYTES) {
+            unsigned packetIndex = (unsigned)(offset / NG_HACKRF_PACKET_BYTES);
+            memset(payload + offset, (int)packetIndex, NG_HACKRF_PACKET_BYTES);
+        }
+        size_t duplicate = targets[scenario];
+        if (duplicate != 0) {
+            memcpy(payload + duplicate, payload + duplicate - NG_HACKRF_HISTORY_BYTES,
+                   NG_HACKRF_PACKET_BYTES);
+        }
+        uint64_t expected = 0;
+        for (size_t offset = NG_HACKRF_HISTORY_BYTES; offset < STREAM_BYTES;
+             offset += NG_HACKRF_PACKET_BYTES) {
+            if (memcmp(payload + offset, payload + offset - NG_HACKRF_HISTORY_BYTES,
+                       NG_HACKRF_PACKET_BYTES) == 0) {
+                expected = offset / 2u + 1u;
+                break;
+            }
+        }
+        CHECK(expected == (duplicate ? duplicate / 2u + 1u : 0u));
+        for (size_t alignment = 0; alignment < NG_HACKRF_PACKET_BYTES; alignment += 2) {
+            TNgHackrfContinuity continuity = {0};
+            const size_t partitions[] = {alignment, NG_HACKRF_HISTORY_BYTES + 514u,
+                                         NG_HACKRF_HISTORY_BYTES - 512u, STREAM_BYTES};
+            size_t offset = 0;
+            for (size_t part = 0; part < sizeof(partitions) / sizeof(partitions[0]); ++part) {
+                size_t length = partitions[part] < STREAM_BYTES - offset ? partitions[part]
+                                                                         : STREAM_BYTES - offset;
+                if (length == 0) {
+                    continue;
+                }
+                int detected =
+                    NgHackrfRepeatedPacket(&continuity, payload + offset, length, offset / 2u);
+                offset += length;
+                if (detected) {
+                    CHECK(expected != 0 && offset >= duplicate + NG_HACKRF_PACKET_BYTES);
+                    break;
+                }
+                CHECK(expected == 0 || offset < duplicate + NG_HACKRF_PACKET_BYTES);
+            }
+            CHECK(continuity.repeatedPair == expected);
+        }
+    }
+}
+
 /** Reject repeated packets before publication, including split vendor callbacks. */
 static void CheckContinuity(void)
 {
@@ -506,6 +567,7 @@ int main(void)
     TNgError e = {{0}};
     TNgIqView v;
     TNgFrontendStats stats;
+    CheckDetectorPartitions();
     CheckContinuity();
     NgConfigDefaults(&c);
     c.frontend = NG_FRONTEND_HACKRF;
@@ -517,6 +579,29 @@ int main(void)
     CHECK(antennaRequests == 0);
     CHECK(f.ops->acquire(f.context, &v, 0, &e) == NG_OK);
     CHECK(v.meta.count == 4 && v.samples[3].i == 3 && v.samples[3].q == -3);
+    {
+        TNgConfig secondConfig = c;
+        TNgFrontend secondSource = {0};
+        FILE *devices = fopen("ngene_hackrf_devices.txt", "w");
+        CHECK(devices != NULL);
+        fixtureDevices = 2;
+        CHECK(NgHackrfList(devices, &e) == NG_OK && initialized == 1 && openHandles == 1);
+        CHECK(fclose(devices) == 0 && remove("ngene_hackrf_devices.txt") == 0);
+        CHECK(NgHackrfOpen(&secondConfig, &secondSource, &e) == NG_ERROR);
+        strcpy(secondConfig.serial, "device");
+        CHECK(NgHackrfOpen(&secondConfig, &secondSource, &e) == NG_ERROR);
+        CHECK(strstr(e.message, "found 2") != NULL);
+        strcpy(secondConfig.serial, "second-device");
+        failRate = 1;
+        CHECK(NgHackrfOpen(&secondConfig, &secondSource, &e) == NG_ERROR);
+        failRate = 0;
+        CHECK(alive && initialized == 1 && openHandles == 1);
+        CHECK(NgHackrfOpen(&secondConfig, &secondSource, &e) == NG_OK);
+        CHECK(openHandles == 2 && !strcmp(secondSource.info.deviceIdentifier, "second-device"));
+        NgFrontendDestroy(&secondSource);
+        CHECK(alive && initialized == 1 && openHandles == 1 && v.samples[3].i == 3);
+        fixtureDevices = 1;
+    }
     {
         TNgConfig replayConfig = c; /* Independent file-source configuration. */
         TNgFrontend replay;         /* File descriptor owns a separate window and cursor. */

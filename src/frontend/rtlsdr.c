@@ -19,6 +19,10 @@ typedef struct {
     TNgAtomicInt stopping;
     /** Worker completion flag, published after native dispatcher exits. */
     TNgAtomicInt done;
+    /** Optional transport error written by the dispatcher before publishing ingress.failure. */
+    TNgError transportError;
+    /** Host time before starting USB dispatch, used only for the first live transfer. */
+    double requestSeconds;
     /** Nonzero after thread creation and before join. */
     int started;
     /** Prevents a second run from reusing closed ingress. */
@@ -93,6 +97,7 @@ static void OnSamples(unsigned char *data, uint32_t length, void *context)
         goto done;
     }
     if (data == NULL || length == 0 || (length & 1u) != 0) {
+        NgFail(&source->transportError, "RTL-SDR invalid RX callback (length %u bytes)", length);
         NgIngressTransportError(&source->ingress);
         goto done;
     }
@@ -100,6 +105,13 @@ static void OnSamples(unsigned char *data, uint32_t length, void *context)
     view.format = NG_FORMAT_CU8;
     view.meta.firstSample = source->ingress.received;
     view.meta.count = (size_t)length / 2u;
+    if (!source->calibration && view.meta.firstSample == 0) {
+        double secondsSinceStart = NgMonotonicSeconds() - source->requestSeconds;
+        NgMutexLock(&source->ingress.mutex);
+        source->ingress.published.firstTransferSamples = view.meta.count;
+        source->ingress.published.firstTransferSeconds = secondsSinceStart;
+        NgMutexUnlock(&source->ingress.mutex);
+    }
     (void)NgIngressSubmit(&source->ingress, &view);
 done:
     if (source->calibration) {
@@ -115,12 +127,20 @@ static void Receive(void *context)
     TNgRtlsdrSource *source = context;
     int result = 0;
     if (NgAtomicGet(&source->stopping) == 0) {
-        result = rtlsdr_read_async(source->device, OnSamples, source,
-                                   source->calibration ? NG_CAL_RTL_BUFFERS : 0u,
-                                   source->calibration ? 2u * NG_CAL_RTL_BUFFER_PAIRS : 262144u);
+        unsigned transferCount = source->ingress.config.rtlTransferCount;
+        unsigned transferBytes = source->ingress.config.rtlTransferBytes;
+        if (source->calibration) {
+            transferCount = NG_CAL_RTL_BUFFERS;
+            transferBytes = 2u * NG_CAL_RTL_BUFFER_PAIRS;
+        } else if (transferBytes == 0) {
+            transferBytes = NG_RTL_TRANSFER_DEFAULT_BYTES;
+        }
+        source->requestSeconds = NgMonotonicSeconds();
+        result = rtlsdr_read_async(source->device, OnSamples, source, transferCount, transferBytes);
     }
     if (NgAtomicGet(&source->stopping) == 0 && NgAtomicGet(&source->ingress.failure) == 0) {
-        (void)result;
+        NgFail(&source->transportError,
+               "RTL-SDR dispatcher ended before stop (rtlsdr_read_async %d)", result);
         NgIngressTransportError(&source->ingress);
     }
     NgRingClose(source->ingress.ring);
@@ -149,6 +169,18 @@ static int Start(void *context, TNgError *error)
     return NG_OK;
 }
 
+/** @brief Return the reason after acquiring the producer's atomic failure flag. */
+static int ReceiveFailure(const TNgRtlsdrSource *source, int failure, TNgError *error)
+{
+    if (failure == 2) {
+        return NgFail(error, "RTL-SDR stopped: software ingress overflow");
+    }
+    if (source->transportError.message[0] != '\0') {
+        return NgFail(error, "%s", source->transportError.message);
+    }
+    return NgFail(error, "RTL-SDR stopped: invalid ingress transfer");
+}
+
 /** @brief Acquire one immutable CU8 ingress lease.
  * @param context Started source.
  * @param view Receives borrowed native view until Release.
@@ -162,15 +194,13 @@ static int Acquire(void *context, TNgIqView *view, unsigned timeoutMs, TNgError 
     int result;
     int failure = NgAtomicGet(&source->ingress.failure);
     if (failure != 0) {
-        return NgFail(error, "RTL-SDR stopped: %s",
-                      failure == 2 ? "software ingress overflow" : "transport/invalid transfer");
+        return ReceiveFailure(source, failure, error);
     }
     result = NgRingAcquire(source->ingress.ring, view, timeoutMs);
     /* Error-triggered close during a wait must not become successful EOF. */
     failure = NgAtomicGet(&source->ingress.failure);
     if (result != NG_OK && failure != 0) {
-        return NgFail(error, "RTL-SDR stopped: %s",
-                      failure == 2 ? "software ingress overflow" : "transport/invalid transfer");
+        return ReceiveFailure(source, failure, error);
     }
     return result;
 }

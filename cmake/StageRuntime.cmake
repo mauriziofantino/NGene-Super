@@ -13,6 +13,25 @@ get_filename_component(destination "${executable}" DIRECTORY)
 # Executables/tests share a configuration directory. Serialize staging so parallel
 # links cannot inspect a DLL while another post-build process is still copying it.
 file(LOCK "${destination}/.ngene-runtime.lock" GUARD PROCESS TIMEOUT 300)
+if(check_usb)
+    # A DLL already beside the executable can hide a different SDK copy from PE resolution.
+    set(usb_directories "${destination}" ${search})
+    list(REMOVE_DUPLICATES usb_directories)
+    set(usb_reference "")
+    foreach(directory IN LISTS usb_directories)
+        set(candidate "${directory}/libusb-1.0.dll")
+        if(NOT EXISTS "${candidate}")
+            continue()
+        endif()
+        file(SHA256 "${candidate}" candidate_hash)
+        if(usb_reference STREQUAL "")
+            set(usb_reference "${candidate}")
+            set(usb_hash "${candidate_hash}")
+        elseif(NOT candidate_hash STREQUAL usb_hash)
+            message(FATAL_ERROR "Conflicting libusb-1.0.dll builds: ${usb_reference} and ${candidate}. Align the SDR SDKs with one libusb and stage into a clean output directory.")
+        endif()
+    endforeach()
+endif()
 # Put the selected toolset CRT next to the binary before dependency discovery. Otherwise
 # Windows may resolve an older CRT in System32 and the portable package would omit it.
 foreach(dll IN LISTS crt)
