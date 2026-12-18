@@ -1,6 +1,6 @@
 /** @file test_sdr.c @brief Native-format ingress ownership, loss accounting and pipeline
  * regressions. */
-#include "frontend/ingress.h"
+#include "common/frontend/ingress.h"
 #include "ngene/receiver.h"
 #include "ngene/capture.h"
 #include "ngene/analysis.h"

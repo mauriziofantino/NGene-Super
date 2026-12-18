@@ -1,7 +1,7 @@
 /** @file synthesis.c @brief Measure code, carrier and summation in memory. */
 #include "ngene/dsp/gps_ca.h"
 #include "ngene/dsp/nco.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <stdio.h>
 #include <string.h>
 

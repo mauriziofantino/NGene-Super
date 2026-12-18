@@ -6,6 +6,6 @@ file(WRITE "${OUTPUT}"
     "#include \"ngene/dsp/fft.h\"\n"
     "static int NgPsdAbKernel(const TNgFftPlan *, size_t, const int16_t *, int16_t *, TNgError *);\n"
     "#define NgFftExecuteRounded NgPsdAbKernel\n"
-    "#include \"${CMAKE_CURRENT_LIST_DIR}/../../../src/analysis/analysis.c\"\n"
+    "#include \"${CMAKE_CURRENT_LIST_DIR}/../../../src/monitoring/analysis.c\"\n"
     "#undef NgFftExecuteRounded\n"
     "#include \"${CMAKE_CURRENT_LIST_DIR}/psd_rounding_ab.inc\"\n")

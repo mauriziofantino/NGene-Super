@@ -51,9 +51,10 @@ Per aprire la console da un altro computer, dal computer del browser usare
 1. Aprire **System health → Start live log** prima della prima sessione.
    Lasciare la scheda visibile. Il log riusa la telemetria già ricevuta dal
    browser, con una riga al secondo e righe aggiuntive per le transizioni.
-2. In **RX settings → Load INI**, caricare
+2. Usare **Load INI** nell’intestazione di EVO per caricare
    [sige-live-linux.ini](../../../development/profiling/SDR/sige-live-linux.ini)
-   e controllare il tipo di sorgente. Il rate, la sintonia e l'IF SiGe sono
+   e controllare il tipo di sorgente nella scheda **RX front end** di
+   **EVO configuration**. Il rate, la sintonia e l'IF SiGe sono
    fissi. Se necessario, indicare il seriale. **Apply & start GNSS** avvia
    acquisizione e tracking sullo stream. Verificare che **GNSS Receiver**
    risulti **Active**. Lasciare terminare i 120 secondi.

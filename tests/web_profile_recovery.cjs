@@ -48,7 +48,10 @@ async function until(read, label) {
     });
     await page.goto(base);
     await until(async () => await page.locator('#connection').textContent() === 'Connected', 'browser connected');
-    await page.locator('#quickRxSettings').click();
+    assert(await page.locator('#journeyView').isVisible());
+    await page.locator('#showEvoConfiguration').click();
+    assert(await page.locator('#sourceView').isVisible());
+    assert(await page.locator('#gnssNavigation').isHidden());
     await page.locator('[data-settings="rxAdvanced"]').click();
     const timeout = page.locator('[name="receiver.idle_timeout_ms"]');
     await timeout.fill('4321');
@@ -75,11 +78,20 @@ async function until(read, label) {
     const ini = await fs.readFile(await download.path());
     assert.match(ini.toString(), /^idle_timeout_ms=5432$/m);
     assert.match(ini.toString(), /^ring_blocks=32$/m);
+    assert.match(ini.toString(), /^\[frontend\]$/m);
+    assert.match(ini.toString(), /^\[analysis\]$/m);
+    assert.match(ini.toString(), /^\[receiver\]$/m);
+    assert.match(download.suggestedFilename(), /^ngene-evo-.*\.ini$/);
     await timeout.fill('6432');
+    await page.locator('header a[data-view=journey]').click();
     const pickerReady = page.waitForEvent('filechooser');
     await page.locator('#loadIni').click();
     await (await pickerReady).setFiles({name:download.suggestedFilename(), mimeType:'text/plain', buffer:ini});
-    await until(async () => await timeout.inputValue() === '5432', 'reload saved INI while suspended');
+    await until(async () => await page.locator('#profileSettings').isVisible(), 'return to EVO profile after import');
+    assert(await page.locator('#gnssNavigation').isHidden());
+    assert(await page.locator('#quickRxPanel').isHidden());
+    await page.locator('[data-settings=rxAdvanced]').click();
+    assert.equal(await timeout.inputValue(), '5432', 'reload saved INI while suspended');
     await page.locator('#reconnect').click();
     await until(async () => await page.locator('#connection').textContent() === 'Suspended', 'unavailable service permits another reconnect');
 

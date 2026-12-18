@@ -42,13 +42,13 @@ def build(args, directory):
         "string.h": "#include <stddef.h>\nvoid *memcpy(void *,const void *,size_t);\n",
     }.items():
         (directory / name).write_text(declarations, encoding="utf-8")
-    fft = args.source_root / "src/dsp/fft/fft.c"
-    kernel = args.source_root / "src/dsp/arm/fft_neon_intrinsics.c"
+    fft = args.source_root / "src/common/dsp/fft/fft.c"
+    kernel = args.source_root / "src/common/dsp/arm/fft_neon_intrinsics.c"
     simd = kernel.exists()
     if not simd:
         if args.arch != "arm64":
             raise RuntimeError("Older ARM32 source has no NEON kernel; use the current source tree")
-        kernel = args.source_root / "src/dsp/arm/fft_neon.S"
+        kernel = args.source_root / "src/common/dsp/arm/fft_neon.S"
     print(f"# arch={args.arch},fft_sha256={hashlib.sha256(fft.read_bytes()).hexdigest()},"
           f"kernel={kernel.name},kernel_sha256={hashlib.sha256(kernel.read_bytes()).hexdigest()}",
           flush=True)

@@ -1,5 +1,5 @@
 /** @file test_rtl2832u_control.c @brief Verify the native RTL2832U control wire contract. */
-#include "frontend/rtl2832u_control.h"
+#include "common/frontend/rtl2832u_control.h"
 #include <stdio.h>
 
 typedef struct {

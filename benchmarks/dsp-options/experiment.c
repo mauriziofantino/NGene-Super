@@ -8,7 +8,7 @@
 #include <string.h>
 #include <time.h>
 #include "ngene/dsp/gps_ca.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif

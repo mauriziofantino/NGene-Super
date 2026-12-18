@@ -27,7 +27,7 @@ static int CheckedCenterBlock(const TNgIqView *view, int32_t *output, int dc[2],
 }
 
 #define NgIqCenterBlock CheckedCenterBlock
-#include "../src/frontend/calibration.c"
+#include "../src/common/frontend/calibration.c"
 #undef NgIqCenterBlock
 static TNgAtomicInt captureReady, cancelRequested;
 static int slowCapture;

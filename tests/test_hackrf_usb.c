@@ -2,8 +2,8 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #endif
-#include "frontend/hackrf_adapter.h"
-#include "platform/platform.h"
+#include "common/frontend/hackrf_adapter.h"
+#include "common/platform/platform.h"
 #include <libusb.h>
 #include <stdlib.h>
 #include <string.h>
@@ -357,7 +357,7 @@ int LIBUSB_CALL libusb_handle_events_timeout(libusb_context *usb, struct timeval
                         transfer->buffer[byteIndex] = TestByte(submitted, byteIndex);
                     }
                 } else {
-                    memset(transfer->buffer, submitted, 4);
+                    memset(transfer->buffer, (unsigned char)submitted, 4);
                 }
             }
             transfer->callback(transfer);

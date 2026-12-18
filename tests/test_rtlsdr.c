@@ -1,7 +1,7 @@
 /** @file test_rtlsdr.c @brief Deterministic native API fixture; no RF hardware validation. */
-#include "frontend/rtlsdr_adapter.h"
-#include "frontend/calibration_frontend.h"
-#include "platform/platform.h"
+#include "common/frontend/rtlsdr_adapter.h"
+#include "common/frontend/calibration_frontend.h"
+#include "common/platform/platform.h"
 #include <rtl-sdr.h>
 #include <stdlib.h>
 #include <string.h>

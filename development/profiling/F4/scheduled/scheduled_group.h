@@ -2,7 +2,7 @@
 #define NGENE_F4_SCHEDULED_GROUP_H
 
 #include "ngene/acquisition.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 
 typedef struct F4GroupWorker F4GroupWorker;
 typedef int (*F4GroupWork)(void *context);

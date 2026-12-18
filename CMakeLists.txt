@@ -35,59 +35,71 @@ find_package(Threads REQUIRED)
 if(APPLE)
     add_compile_definitions(_DARWIN_C_SOURCE)
 endif()
-add_library(ngene_base STATIC src/core/error.c src/core/channel.c src/stream/format.c src/stream/convert.c)
+add_library(ngene_base STATIC src/common/error.c src/receiver/core/channel.c
+    src/common/stream/format.c src/common/stream/convert.c src/common/stream/stream_info.c)
 target_include_directories(ngene_base PUBLIC include PRIVATE src)
 add_library(NGene::Base ALIAS ngene_base)
 
-add_library(ngene_platform STATIC src/platform/platform.c src/platform/files.c src/core/channel_dispatch.c)
+add_library(ngene_platform STATIC src/common/platform/platform.c src/common/platform/files.c)
 target_include_directories(ngene_platform PRIVATE src)
 target_link_libraries(ngene_platform PUBLIC ngene_base Threads::Threads)
 add_library(NGene::Platform ALIAS ngene_platform)
 
-add_library(ngene_dsp STATIC src/dsp/fft/fft.c src/dsp/sample_backend.c
-    src/dsp/statistics/moments.c src/dsp/statistics/dc_block.c src/dsp/power/power.c
-    src/dsp/beidou_b1c.c src/dsp/gps_ca.c src/dsp/gps_l1c.c
-    src/dsp/nco.c src/dsp/search.c src/dsp/tracking_replica.c)
+add_library(ngene_dsp STATIC src/common/dsp/fft/fft.c src/common/dsp/sample_backend.c
+    src/common/dsp/statistics/moments.c src/common/dsp/statistics/dc_block.c src/common/dsp/power/power.c
+    src/common/dsp/beidou_b1c.c src/common/dsp/gps_ca.c src/common/dsp/gps_l1c.c
+    src/common/dsp/nco.c src/common/dsp/search.c src/common/dsp/tracking_replica.c)
 target_include_directories(ngene_dsp PUBLIC include PRIVATE src)
 target_link_libraries(ngene_dsp PUBLIC ngene_base)
 add_library(NGene::Dsp ALIAS ngene_dsp)
 
+add_library(ngene_monitoring STATIC
+    src/monitoring/analysis.c src/monitoring/waterfall.c src/monitoring/zoom_fft.c)
+target_include_directories(ngene_monitoring PUBLIC include PRIVATE src)
+target_link_libraries(ngene_monitoring PUBLIC ngene_platform ngene_dsp)
+add_library(NGene::Monitoring ALIAS ngene_monitoring)
+
 # Tracking algorithms form a separately replaceable library, independent of drivers/control.
-add_library(ngene_navigation STATIC src/navigation/navigation.c src/navigation/broadcast.c
-    src/navigation/beidou_bcnv1.c src/navigation/beidou_observation.c src/navigation/gps_cnav2.c
-    src/navigation/galileo.c src/navigation/viterbi.c src/navigation/pvt.c
-    src/navigation/bdgim.c src/navigation/nequick_e1.c src/navigation/sbas.c src/navigation/sbas_stream.c
-    src/navigation/nequick/ionoCalcModip.c src/navigation/nequick/nequickComputation.c
-    src/navigation/nequick/neqCalcBottomsideNe.c src/navigation/nequick/neqCalcTopsideNe.c
-    src/navigation/nequick/neqCalcEpstParams.c src/navigation/nequick/neqGetRayProperties.c
-    src/navigation/nequick/neqGetNeOnSlantRay.c src/navigation/nequick/neqGetNeOnVertRay.c
-    src/navigation/nequick/neqIntegrate.c src/navigation/nequick/neqUtils.c)
+add_library(ngene_navigation STATIC src/receiver/navigation/navigation.c src/receiver/navigation/broadcast.c
+    src/receiver/navigation/beidou_bcnv1.c src/receiver/navigation/beidou_observation.c src/receiver/navigation/gps_cnav2.c
+    src/receiver/navigation/galileo.c src/receiver/navigation/viterbi.c src/receiver/navigation/pvt.c
+    src/receiver/navigation/bdgim.c src/receiver/navigation/nequick_e1.c src/receiver/navigation/sbas.c src/receiver/navigation/sbas_stream.c
+    src/receiver/navigation/nequick/ionoCalcModip.c src/receiver/navigation/nequick/nequickComputation.c
+    src/receiver/navigation/nequick/neqCalcBottomsideNe.c src/receiver/navigation/nequick/neqCalcTopsideNe.c
+    src/receiver/navigation/nequick/neqCalcEpstParams.c src/receiver/navigation/nequick/neqGetRayProperties.c
+    src/receiver/navigation/nequick/neqGetNeOnSlantRay.c src/receiver/navigation/nequick/neqGetNeOnVertRay.c
+    src/receiver/navigation/nequick/neqIntegrate.c src/receiver/navigation/nequick/neqUtils.c)
 target_include_directories(ngene_navigation PUBLIC include PRIVATE src)
 target_link_libraries(ngene_navigation PUBLIC ngene_base)
 if(NOT WIN32)
     target_link_libraries(ngene_navigation PUBLIC m)
 endif()
 add_library(NGene::Navigation ALIAS ngene_navigation)
-set(NGENE_TRACKING_SOURCE "src/tracking/tracking.c" CACHE STRING "Tracking implementation sources")
+set(NGENE_TRACKING_SOURCE "src/receiver/tracking/tracking.c" CACHE STRING "Tracking implementation sources")
+if(NGENE_TRACKING_SOURCE STREQUAL "src/tracking/tracking.c")
+    set(NGENE_TRACKING_SOURCE "src/receiver/tracking/tracking.c" CACHE STRING "Tracking implementation sources" FORCE)
+endif()
 add_library(ngene_tracking STATIC ${NGENE_TRACKING_SOURCE})
 target_include_directories(ngene_tracking PUBLIC include PRIVATE src)
 target_link_libraries(ngene_tracking PUBLIC ngene_dsp ngene_navigation)
 add_library(NGene::Tracking ALIAS ngene_tracking)
 add_library(ngene_core
-    src/core/receiver.c src/core/stream_info.c src/config/config.c
-    src/stream/ring.c
-    src/frontend/frontend.c src/frontend/common.c src/frontend/file.c src/frontend/calibration.c
-    src/frontend/sige_decode.c
-    src/conditioning/bypass.c src/recording/recording.c src/recording/metadata.c
-    src/tracking/bank.c src/tracking/assistance.c
-    src/tracking/assistance_rinex.c src/tracking/assistance_rtcm.c src/tracking/assistance_sntp.c
-    src/tracking/assistance_providers.c src/tracking/egnos.c src/analysis/analysis.c src/analysis/waterfall.c src/analysis/zoom_fft.c src/acquisition/acquisition.c src/acquisition/gps.c src/acquisition/galileo.c)
+    src/receiver/core/receiver.c src/receiver/core/channel_dispatch.c
+    src/common/config/config.c
+    src/common/stream/ring.c
+    src/common/frontend/frontend.c src/common/frontend/common.c src/common/frontend/file.c src/common/frontend/calibration.c
+    src/common/frontend/sige_decode.c
+    src/common/conditioning/bypass.c src/common/recording/recording.c src/common/recording/metadata.c
+    src/receiver/tracking/bank.c src/receiver/tracking/assistance.c
+    src/receiver/tracking/assistance_rinex.c src/receiver/tracking/assistance_rtcm.c src/receiver/tracking/assistance_sntp.c
+    src/receiver/tracking/assistance_providers.c src/receiver/tracking/egnos.c
+    src/receiver/acquisition/acquisition.c src/receiver/acquisition/gps.c src/receiver/acquisition/galileo.c)
 target_include_directories(ngene_core PUBLIC include "${CMAKE_CURRENT_BINARY_DIR}/generated" PRIVATE src)
 target_link_libraries(ngene_core PUBLIC ngene_platform ngene_dsp)
-target_link_libraries(ngene_core PUBLIC ngene_tracking)
+target_link_libraries(ngene_core PUBLIC ngene_tracking ngene_monitoring)
 
 # Vendor-facing sources and their dependencies are private to the SDR target.
-add_library(ngene_sdr OBJECT src/frontend/ingress.c)
+add_library(ngene_sdr OBJECT src/common/frontend/ingress.c)
 add_library(NGene::Sdr ALIAS ngene_sdr)
 target_include_directories(ngene_sdr PRIVATE src)
 target_link_libraries(ngene_sdr PRIVATE ngene_platform)
@@ -97,7 +109,7 @@ option(NGENE_WITH_PLUTO "Enable USB ADALM-Pluto RX with libiio 0.x" OFF)
 if(NGENE_WITH_PLUTO)
     find_path(NGENE_IIO_INCLUDE_DIR NAMES iio.h REQUIRED)
     find_library(NGENE_IIO_LIBRARY NAMES iio libiio REQUIRED)
-    target_sources(ngene_sdr PRIVATE src/frontend/pluto.c)
+    target_sources(ngene_sdr PRIVATE src/common/frontend/pluto.c)
     target_include_directories(ngene_sdr SYSTEM PRIVATE "${NGENE_IIO_INCLUDE_DIR}")
     target_compile_definitions(ngene_core PRIVATE NGENE_HAVE_PLUTO)
     target_compile_definitions(ngene_sdr PRIVATE NGENE_HAVE_PLUTO)
@@ -106,17 +118,17 @@ endif()
 add_library(NGene::Engine ALIAS ngene_core)
 if(WIN32)
     target_link_libraries(ngene_platform PRIVATE bcrypt)
-    foreach(target ngene_platform ngene_sdr ngene_core)
+    foreach(target ngene_platform ngene_monitoring ngene_sdr ngene_core)
         target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     endforeach()
 else()
-    foreach(target ngene_platform ngene_sdr ngene_core)
+    foreach(target ngene_platform ngene_monitoring ngene_sdr ngene_core)
         target_compile_definitions(${target} PRIVATE _POSIX_C_SOURCE=200809L _XOPEN_SOURCE=700 _FILE_OFFSET_BITS=64)
     endforeach()
     target_link_libraries(ngene_dsp PUBLIC m)
 endif()
 if(NOT MSVC AND NGENE_SANITIZERS)
-    foreach(target ngene_base ngene_platform ngene_dsp ngene_sdr ngene_core)
+    foreach(target ngene_base ngene_platform ngene_dsp ngene_monitoring ngene_sdr ngene_core)
         target_compile_options(${target} PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(${target} PUBLIC -fsanitize=address,undefined)
     endforeach()
@@ -131,7 +143,7 @@ if(NGENE_WITH_HACKRF)
         endif()
         include(UsbProvider)
         ngene_usb_target()
-        target_sources(ngene_sdr PRIVATE src/frontend/hackrf_usb.c)
+        target_sources(ngene_sdr PRIVATE src/common/frontend/hackrf_usb.c)
         target_compile_definitions(ngene_sdr PRIVATE
             NGENE_HACKRF_USB_QUEUE_DEPTH=${NGENE_HACKRF_USB_QUEUE_DEPTH})
         target_link_libraries(ngene_sdr PRIVATE ngene_libusb)
@@ -139,12 +151,12 @@ if(NGENE_WITH_HACKRF)
     elseif(NGENE_HACKRF_RX_BACKEND STREQUAL "SDK")
         include(HackRFProvider)
         ngene_resolve_hackrf(ngene_sdr)
-        target_sources(ngene_sdr PRIVATE src/frontend/hackrf.c)
+        target_sources(ngene_sdr PRIVATE src/common/frontend/hackrf.c)
         target_link_libraries(ngene_sdr PRIVATE HackRF::HackRF)
     else()
         message(FATAL_ERROR "NGENE_HACKRF_RX_BACKEND must be SDK or LIBUSB")
     endif()
-    target_sources(ngene_sdr PRIVATE src/frontend/hackrf_continuity.c)
+    target_sources(ngene_sdr PRIVATE src/common/frontend/hackrf_continuity.c)
     target_compile_definitions(ngene_core PRIVATE NGENE_HAVE_HACKRF=1)
     target_compile_definitions(ngene_sdr PRIVATE NGENE_HAVE_HACKRF=1)
 endif()
@@ -154,13 +166,13 @@ endif()
 if(NGENE_WITH_RTLSDR)
     ngene_usb_target()
     if(NGENE_RTLSDR_RX_BACKEND STREQUAL "LIBUSB")
-        target_sources(ngene_sdr PRIVATE src/frontend/rtlsdr_direct.c src/frontend/rtl_r820t.c
-            src/frontend/rtl2832u_control.c src/frontend/rtl2832u_usb.c src/frontend/rtl2832u_rx.c)
+        target_sources(ngene_sdr PRIVATE src/common/frontend/rtlsdr_direct.c src/common/frontend/rtl_r820t.c
+            src/common/frontend/rtl2832u_control.c src/common/frontend/rtl2832u_usb.c src/common/frontend/rtl2832u_rx.c)
         target_link_libraries(ngene_sdr PRIVATE ngene_libusb)
         target_compile_definitions(ngene_core PRIVATE NGENE_RTLSDR_DIRECT=1)
     else()
         ngene_resolve_rtlsdr()
-        target_sources(ngene_sdr PRIVATE src/frontend/rtlsdr.c)
+        target_sources(ngene_sdr PRIVATE src/common/frontend/rtlsdr.c)
         target_link_libraries(ngene_sdr PRIVATE RTLSDR::RTLSDR)
     endif()
     target_compile_definitions(ngene_core PRIVATE NGENE_HAVE_RTLSDR=1)
@@ -168,7 +180,7 @@ if(NGENE_WITH_RTLSDR)
 endif()
 if(NGENE_WITH_BLADERF)
     ngene_resolve_bladerf()
-    target_sources(ngene_sdr PRIVATE src/frontend/bladerf.c)
+    target_sources(ngene_sdr PRIVATE src/common/frontend/bladerf.c)
     target_compile_definitions(ngene_core PRIVATE NGENE_HAVE_BLADERF=1)
     target_compile_definitions(ngene_sdr PRIVATE NGENE_HAVE_BLADERF=1)
     target_link_libraries(ngene_sdr PRIVATE BladeRF::BladeRF)
@@ -194,7 +206,7 @@ if(NGENE_WITH_SIGE)
     add_executable(ngene_sige_probe EXCLUDE_FROM_ALL development/profiling/sige_usb_probe.c)
     target_include_directories(ngene_sige_probe PRIVATE src)
     target_link_libraries(ngene_sige_probe PRIVATE ngene_core ngene_libusb)
-    target_sources(ngene_core PRIVATE src/frontend/sige.c)
+    target_sources(ngene_core PRIVATE src/common/frontend/sige.c)
     target_compile_definitions(ngene_core PRIVATE NGENE_HAVE_SIGE=1)
     target_link_libraries(ngene_core PRIVATE ngene_libusb)
 endif()
@@ -236,19 +248,19 @@ if(NGENE_EXPERIMENTAL_INT32_AVX2)
     if(NOT NG_TARGET_X64)
         message(FATAL_ERROR "NGENE_EXPERIMENTAL_INT32_AVX2 requires x86-64")
     endif()
-    target_sources(ngene_core PRIVATE src/analysis/zoom_fft_avx2.c)
-    target_compile_definitions(ngene_core PRIVATE NGENE_ZOOM_AVX2=1)
+    target_sources(ngene_monitoring PRIVATE src/monitoring/zoom_fft_avx2.c)
+    target_compile_definitions(ngene_monitoring PRIVATE NGENE_ZOOM_AVX2=1)
     if(MSVC)
-        set_source_files_properties(src/analysis/zoom_fft_avx2.c PROPERTIES COMPILE_OPTIONS /arch:AVX2)
+        set_source_files_properties(src/monitoring/zoom_fft_avx2.c PROPERTIES COMPILE_OPTIONS /arch:AVX2)
     else()
-        set_source_files_properties(src/analysis/zoom_fft_avx2.c PROPERTIES COMPILE_OPTIONS -mavx2)
+        set_source_files_properties(src/monitoring/zoom_fft_avx2.c PROPERTIES COMPILE_OPTIONS -mavx2)
     endif()
-    target_sources(ngene_dsp PRIVATE src/dsp/x86/search_fft_avx2.c)
+    target_sources(ngene_dsp PRIVATE src/common/dsp/x86/search_fft_avx2.c)
     target_compile_definitions(ngene_dsp PRIVATE NGENE_EXPERIMENTAL_INT32_AVX2=1)
     if(MSVC)
-        set_source_files_properties(src/dsp/x86/search_fft_avx2.c PROPERTIES COMPILE_OPTIONS /arch:AVX2)
+        set_source_files_properties(src/common/dsp/x86/search_fft_avx2.c PROPERTIES COMPILE_OPTIONS /arch:AVX2)
     else()
-        set_source_files_properties(src/dsp/x86/search_fft_avx2.c PROPERTIES COMPILE_OPTIONS -mavx2)
+        set_source_files_properties(src/common/dsp/x86/search_fft_avx2.c PROPERTIES COMPILE_OPTIONS -mavx2)
     endif()
 endif()
 if(NGENE_EXPERIMENTAL_INT32_NEON)
@@ -285,7 +297,7 @@ if(fft_backend_relative)
     target_sources(ngene_dsp PRIVATE "${fft_backend_relative}")
     set_property(SOURCE "${fft_backend_relative}" APPEND PROPERTY COMPILE_OPTIONS ${fft_backend_isa_options})
 endif()
-set_property(SOURCE src/dsp/fft/fft.c APPEND PROPERTY COMPILE_OPTIONS ${fft_backend_scalar_isa_options})
+set_property(SOURCE src/common/dsp/fft/fft.c APPEND PROPERTY COMPILE_OPTIONS ${fft_backend_scalar_isa_options})
 if(fft_backend_requires_neon)
     set(neon_required_flags "${CMAKE_REQUIRED_FLAGS}")
     if(fft_backend_isa_options)
@@ -338,7 +350,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ngene-$<CONFIG>.path"
 target_include_directories(ngene PRIVATE src)
 target_link_libraries(ngene PRIVATE ngene_core)
 if(NGENE_WITH_WEB)
-    add_library(ngene_control src/control/control.c)
+    add_library(ngene_control src/service/control/control.c)
     target_include_directories(ngene_control PUBLIC include PRIVATE src)
     target_link_libraries(ngene_control PUBLIC ngene_core)
     if(WIN32)
@@ -359,14 +371,14 @@ if(NGENE_WITH_WEB)
     endif()
     include(EmbedWeb)
     ngene_embed_web("${CMAKE_CURRENT_BINARY_DIR}/generated/web_assets.h")
-    add_library(ngene_osnma_access STATIC src/web/osnma_access.c)
+    add_library(ngene_osnma_access STATIC src/service/web/osnma_access.c)
     target_include_directories(ngene_osnma_access PRIVATE src)
     find_package(CURL 7.85 QUIET COMPONENTS SFTP)
     if(CURL_FOUND)
         target_compile_definitions(ngene_osnma_access PRIVATE NGENE_OSNMA_CURL=1)
         target_link_libraries(ngene_osnma_access PRIVATE CURL::libcurl)
     endif()
-    target_sources(ngene PRIVATE src/web/server.c "${CMAKE_CURRENT_BINARY_DIR}/generated/web_assets.c")
+    target_sources(ngene PRIVATE src/service/web/server.c "${CMAKE_CURRENT_BINARY_DIR}/generated/web_assets.c")
     target_include_directories(ngene PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ngene PRIVATE NGENE_HAVE_WEB=1)
     target_link_libraries(ngene PRIVATE ngene_control ngene_http ngene_osnma_access)
@@ -524,7 +536,7 @@ if(NGENE_BUILD_TESTS)
     add_test(NAME sample_math_native COMMAND ngene_sample_tests)
     add_executable(ngene_analysis_tests tests/test_analysis.c)
     target_include_directories(ngene_analysis_tests PRIVATE src)
-    target_link_libraries(ngene_analysis_tests PRIVATE ngene_core)
+    target_link_libraries(ngene_analysis_tests PRIVATE ngene_monitoring)
     add_test(NAME analysis_worker_contract COMMAND ngene_analysis_tests)
     add_executable(ngene_fft_tests tests/test_fft.c)
     target_include_directories(ngene_fft_tests PRIVATE src)
@@ -538,7 +550,7 @@ if(NGENE_BUILD_TESTS)
     if(NGENE_ARCH STREQUAL "x86" AND NOT NGENE_FFT_REFERENCE)
         # Re-run the full contract with a missing-SSE2 probe and aborting SIMD stubs.
         # The real FFT object in ngene_dsp stays unreferenced by this executable.
-        add_executable(ngene_fft_fallback_tests tests/test_fft.c tests/fft_no_sse2.c src/dsp/fft/fft.c)
+        add_executable(ngene_fft_fallback_tests tests/test_fft.c tests/fft_no_sse2.c src/common/dsp/fft/fft.c)
         target_include_directories(ngene_fft_fallback_tests PRIVATE src)
         target_compile_definitions(ngene_fft_fallback_tests PRIVATE
             NGENE_FFT_SIMD=1 NGENE_FFT_RUNTIME_SSE2=1 NGENE_FFT_BACKEND="test-SSE2-blocked")
@@ -578,7 +590,7 @@ if(NGENE_BUILD_TESTS)
         # Optional browser fixture: real service/guards, deterministic calibration,
         # no SDR I/O. Build explicitly for tests/web_calibration.cjs.
         add_executable(ngene_web_calibration_fixture EXCLUDE_FROM_ALL apps/main.c
-            src/web/server.c "${CMAKE_CURRENT_BINARY_DIR}/generated/web_assets.c"
+            src/service/web/server.c "${CMAKE_CURRENT_BINARY_DIR}/generated/web_assets.c"
             tests/calibration_web_fixture.c)
         target_include_directories(ngene_web_calibration_fixture PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
         target_compile_definitions(ngene_web_calibration_fixture PRIVATE NGENE_HAVE_WEB=1
@@ -591,13 +603,13 @@ if(NGENE_BUILD_TESTS)
         add_test(NAME controller_lifecycle COMMAND ngene_control_tests)
         set_tests_properties(controller_lifecycle PROPERTIES TIMEOUT 30)
     endif()
-    add_executable(ngene_rtl2832u_tests tests/test_rtl2832u_control.c src/frontend/rtl2832u_control.c)
+    add_executable(ngene_rtl2832u_tests tests/test_rtl2832u_control.c src/common/frontend/rtl2832u_control.c)
     target_include_directories(ngene_rtl2832u_tests PRIVATE src)
     add_test(NAME rtl2832u_control_contract COMMAND ngene_rtl2832u_tests)
 
     if(NGENE_WITH_RTLSDR)
         add_executable(ngene_rtl2832u_usb_tests tests/test_rtl2832u_usb.c
-            src/frontend/rtl2832u_usb.c src/frontend/rtl2832u_control.c src/frontend/rtl2832u_rx.c)
+            src/common/frontend/rtl2832u_usb.c src/common/frontend/rtl2832u_control.c src/common/frontend/rtl2832u_rx.c)
         target_link_libraries(ngene_rtl2832u_usb_tests PRIVATE ngene_core)
         target_include_directories(ngene_rtl2832u_usb_tests PRIVATE src)
         target_include_directories(ngene_rtl2832u_usb_tests SYSTEM PRIVATE
@@ -608,7 +620,7 @@ if(NGENE_BUILD_TESTS)
         add_test(NAME rtl2832u_usb_ownership_contract COMMAND ngene_rtl2832u_usb_tests)
     endif()
     if(TARGET RTLSDR::RTLSDR)
-        add_executable(ngene_rtlsdr_tests tests/test_rtlsdr.c src/frontend/rtlsdr.c)
+        add_executable(ngene_rtlsdr_tests tests/test_rtlsdr.c src/common/frontend/rtlsdr.c)
         if(WIN32)
             # The fixture provides these C ABI functions itself, without DLL imports.
             target_compile_definitions(ngene_rtlsdr_tests PRIVATE rtlsdr_STATIC)
@@ -619,7 +631,7 @@ if(NGENE_BUILD_TESTS)
         add_test(NAME native_rtlsdr_adapter_contract COMMAND ngene_rtlsdr_tests)
     endif()
     if(NGENE_WITH_BLADERF)
-        add_executable(ngene_bladerf_tests tests/test_bladerf.c src/frontend/bladerf.c)
+        add_executable(ngene_bladerf_tests tests/test_bladerf.c src/common/frontend/bladerf.c)
         target_include_directories(ngene_bladerf_tests PRIVATE src)
         target_include_directories(ngene_bladerf_tests SYSTEM PRIVATE "$<TARGET_PROPERTY:BladeRF::BladeRF,INTERFACE_INCLUDE_DIRECTORIES>")
         if(WIN32)
@@ -646,7 +658,7 @@ if(NGENE_BUILD_TESTS)
         add_test(NAME native_bladerf_adapter_contract COMMAND ngene_bladerf_tests)
     endif()
     if(NGENE_WITH_SIGE)
-        add_executable(ngene_sige_tests tests/test_sige.c src/frontend/sige.c)
+        add_executable(ngene_sige_tests tests/test_sige.c src/common/frontend/sige.c)
         target_include_directories(ngene_sige_tests PRIVATE src)
         target_include_directories(ngene_sige_tests SYSTEM PRIVATE "${NGENE_USB_INCLUDE_DIR}")
         target_link_libraries(ngene_sige_tests PRIVATE ngene_core)
@@ -660,7 +672,7 @@ if(NGENE_BUILD_TESTS)
             target_compile_definitions(ngene_hackrf_tests PRIVATE
                 NGENE_HACKRF_USB_QUEUE_DEPTH=${NGENE_HACKRF_USB_QUEUE_DEPTH})
         else()
-            add_executable(ngene_hackrf_tests tests/test_hackrf.c tests/fixtures.c src/frontend/hackrf.c)
+            add_executable(ngene_hackrf_tests tests/test_hackrf.c tests/fixtures.c src/common/frontend/hackrf.c)
             target_include_directories(ngene_hackrf_tests SYSTEM PRIVATE "${HACKRF_INCLUDE_DIR}")
         endif()
         target_include_directories(ngene_hackrf_tests PRIVATE src)
@@ -671,7 +683,7 @@ if(NGENE_BUILD_TESTS)
     endif()
 endif()
 # Keep upstream dependencies outside first-party warning policy.
-foreach(target ngene_sbas_tests ngene_beidou_observation_tests ngene_beidou_bcnv1_tests ngene_beidou_b1c_tracking_lab ngene_beidou_b1c_acquisition_lab ngene_beidou_b1c_tests ngene_acquisition_pool_tests ngene_navigation ngene_navigation_tests ngene_galileo_navigation_tests ngene_pvt_tests ngene_channel_slot_tests ngene_tracking ngene_tracking_tests ngene_acquisition_tests ngene_gain_probe ngene_web_calibration_fixture ngene_sige_tests ngene_frontend_stream_tests ngene_calibration_tests ngene_base ngene_platform ngene_dsp ngene_sdr ngene_core ngene_rtlsdr_tests ngene_bladerf_tests ngene_sdr_tests ngene ngene_hackrf_tests ngene_replay_tests ngene_control ngene_tests ngene_sample_tests ngene_analysis_tests ngene_fft_tests ngene_fft_fallback_tests ngene_engine_scheduler_tests ngene_control_tests)
+foreach(target ngene_sbas_tests ngene_beidou_observation_tests ngene_beidou_bcnv1_tests ngene_beidou_b1c_tracking_lab ngene_beidou_b1c_acquisition_lab ngene_beidou_b1c_tests ngene_acquisition_pool_tests ngene_navigation ngene_navigation_tests ngene_galileo_navigation_tests ngene_pvt_tests ngene_channel_slot_tests ngene_tracking ngene_tracking_tests ngene_acquisition_tests ngene_gain_probe ngene_web_calibration_fixture ngene_sige_tests ngene_frontend_stream_tests ngene_calibration_tests ngene_base ngene_platform ngene_dsp ngene_monitoring ngene_sdr ngene_core ngene_rtlsdr_tests ngene_bladerf_tests ngene_sdr_tests ngene ngene_hackrf_tests ngene_replay_tests ngene_control ngene_tests ngene_sample_tests ngene_analysis_tests ngene_fft_tests ngene_fft_fallback_tests ngene_engine_scheduler_tests ngene_control_tests)
     if(TARGET ${target})
         if(MSVC)
             target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -704,7 +716,7 @@ foreach(runtime ngene_web_calibration_fixture ngene_sdr_tests ngene ngene_replay
 endforeach()
 if(NGENE_BUILD_TESTS AND NGENE_WITH_RTLSDR)
     add_executable(ngene_rtl2832u_probe EXCLUDE_FROM_ALL development/profiling/SDR/rtl2832u_probe.c
-        src/frontend/rtl2832u_usb.c src/frontend/rtl2832u_control.c)
+        src/common/frontend/rtl2832u_usb.c src/common/frontend/rtl2832u_control.c)
     target_include_directories(ngene_rtl2832u_probe PRIVATE src)
     target_link_libraries(ngene_rtl2832u_probe PRIVATE ngene_libusb)
     ngene_stage_runtime(ngene_rtl2832u_probe)
@@ -751,7 +763,8 @@ if(NGENE_TRACKING_BENCHMARK)
     add_executable(ngene_tracking_profile benchmarks/tracking/profile.c)
     target_include_directories(ngene_tracking_profile PRIVATE src)
     target_link_libraries(ngene_tracking_profile PRIVATE ngene_tracking ngene_platform)
-    add_executable(ngene_tracking_throughput benchmarks/tracking/throughput.c)
+    add_executable(ngene_tracking_throughput benchmarks/tracking/throughput.c
+        src/receiver/core/channel_dispatch.c)
     target_include_directories(ngene_tracking_throughput PRIVATE src)
     target_link_libraries(ngene_tracking_throughput PRIVATE ngene_tracking ngene_platform)
 endif()
@@ -772,7 +785,7 @@ if(NGENE_WITH_C_STYLE_CHECK)
         development/profiling/*.c development/profiling/*.h
         src/*.c src/*.h
         tests/*.c tests/*.h)
-    list(FILTER ngene_c_style_files EXCLUDE REGEX "/src/navigation/nequick/")
+    list(FILTER ngene_c_style_files EXCLUDE REGEX "/src/receiver/navigation/nequick/")
     add_custom_target(ngene_check_c_style
         COMMAND "${NGENE_CLANG_FORMAT}" --dry-run --Werror ${ngene_c_style_files}
         VERBATIM)

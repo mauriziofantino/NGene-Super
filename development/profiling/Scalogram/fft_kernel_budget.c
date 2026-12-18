@@ -1,7 +1,7 @@
 /** @file fft_kernel_budget.c @brief Offline FFT comparison with prepacked input. */
 #include "ngene/dsp/fft.h"
 #include "ngene/dsp/search.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

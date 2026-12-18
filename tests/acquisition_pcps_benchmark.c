@@ -1,7 +1,7 @@
 /** @file acquisition_pcps_benchmark.c @brief Equal-work Galileo PCPS and strategy measurements. */
 #include "ngene/acquisition.h"
-#include "acquisition/workspace.h"
-#include "platform/platform.h"
+#include "receiver/acquisition/workspace.h"
+#include "common/platform/platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

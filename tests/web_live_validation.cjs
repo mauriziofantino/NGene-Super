@@ -61,13 +61,18 @@ async function until(check, label) {
     await until(async () => (await page.locator('#connection').textContent()) === 'Connected',
       'browser connection');
     const health = () => page.locator('[data-view="health"]').first().click();
-    const settings = () => page.locator('#quickRxSettings').click();
-    const loadIni = file => page.locator('#importIni').setInputFiles(file);
+    const loadIni = async file => {
+      const picker = page.waitForEvent('filechooser');
+      await page.locator('#loadIni').click();
+      await (await picker).setFiles(file);
+      await page.locator('#profileSettings').waitFor({state:'visible'});
+      assert(await page.locator('#gnssNavigation').isHidden());
+      await page.locator('[data-settings=source]').click();
+    };
     const field = name => page.locator(`[name="${name}"]`);
 
     await health();
     await page.locator('#toggleLiveLog').click();
-    await settings();
     for (const source of ['sige', 'hackrf']) {
       const profile = path.resolve(`development/profiling/SDR/${source}-live-linux.ini`);
       await loadIni(profile);
@@ -133,7 +138,6 @@ window_samples=2400
     const invalidReplay = path.join(root, 'unavailable.cs8');
     const invalidProfile = path.join(root, 'missing-input.ini');
     fs.writeFileSync(invalidProfile, fs.readFileSync(replay, 'utf8').replace(input, invalidReplay));
-    await settings();
     await loadIni(invalidProfile);
     await until(async () => await field('replay.path').inputValue() === invalidReplay,
       'missing input draft');

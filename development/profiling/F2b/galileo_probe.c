@@ -1,6 +1,6 @@
 #include "prepare_lab.h"
 #define calloc LabCalloc
-#include "acquisition/galileo.c"
+#include "receiver/acquisition/galileo.c"
 #undef calloc
 #define LAB_NATIVE TNgGalileoSearch
 #define LAB_FREE NgAcquisitionGalileoFree

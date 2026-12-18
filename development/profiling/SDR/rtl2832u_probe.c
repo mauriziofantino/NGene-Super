@@ -2,7 +2,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #endif
-#include "frontend/rtl2832u_usb.h"
+#include "common/frontend/rtl2832u_usb.h"
 #include <stdio.h>
 
 /** @brief Identify one RTL2832U while keeping bulk RX disabled. */

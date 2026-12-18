@@ -44,10 +44,11 @@ SiGe queues 512 reads. The default live stop policy rejects discontinuities
 before publication. The SiGe change awaits physical qualification. Unreported
 losses on devices without sample timestamps remain possible.
 
-The next S3 live check exercises SiGe and direct HackRF with GNSS processing
-active on the remote Linux host. The console can apply the input profile and
-start GNSS in one action. System health exports a timed receiver log, including
-the applied profile and final transport state. Physical results are pending.
+Short S3 live runs on Linux exercised SiGe and direct HackRF with GNSS active.
+The HackRF log reports zero transport errors and repeated losses of lock on
+individual channels. Continuous I/Q analysis and long-duration qualification
+remain open. System health exports the applied profiles, receiver snapshots
+and final transport state.
 [Linux live procedure](validation/EVO_S3_LIVE_LINUX.md).
 
 The digital GNSS generator is at design review. The proposed first demo feeds GPS L1 C/A I/Q to a Cold receiver through local digital loopback. Generator throughput and end-to-end accuracy have yet to be measured. [Feasibility and scope](GENERATORE_GNSS.md) · [Acceptance plan](GENERATORE_GNSS_VALIDAZIONE.md).
@@ -56,13 +57,13 @@ NGene EVO is a portable C11 GNSS receiver foundation with native HackRF, RTL-SDR
 bladeRF RX0, fixed-profile SiGe, and optional USB ADALM-Pluto inputs; file replay; shared-stream recording;
 browser diagnostics; and modular DSP and channel interfaces.
 
-The web Receiver supports editing, exporting and saving the loaded RX and GNSS profile
-while streaming. GNSS settings take effect on the next GNSS module start. Input settings
-apply when streaming starts. After a terminal
-shutdown the same browser tab can export its draft, reconnect and save. Channel diagnostics
-show the acquisition seed for the active tracking assignment. The Zoom FFT
-validation covers synthetic and recorded SiGe I/Q on Windows. Live USB and
-native Linux and macOS verification remain open.
+The EVO header opens shared RX configuration and imports or exports the complete
+INI draft from any workspace. GNSS and RX changes take effect on their next
+respective start. After a terminal shutdown the same browser tab can export its
+draft, reconnect and apply it. Channel diagnostics show the acquisition seed for
+the active tracking assignment. The Zoom FFT validation covers synthetic and
+recorded SiGe I/Q on Windows. Live USB and native Linux and macOS verification
+remain open.
 [Receiver and Zoom FFT validation](validation/EVO_RECEIVER_ZOOMFFT_2026-12-08.md).
 
 GPS L1 C/A acquisition is implemented for PRNs 1–32. It preserves the established
@@ -289,7 +290,7 @@ continuity is not yet established, and RTL hardware-internal loss is unmeasured.
 The user reports that HackRF is connected to the PC and an antenna (17 November
 2026). Live RF performance and navigation accuracy still require a measured run.
 See [the measurements and limits](PERFORMANCE_NAVIGATION_2026-11-15.md) and
-[the saved work state](WORKPLAN_CHANNELS_GALILEO_2026-11-14.md).
+[the tracking contracts and remaining checks](TRACKING.md).
 
 Acquisition now runs under a signal-time CPU budget (`acquisition.cpu_budget`,
 default 1 core). Tracking uses a fused front end and chip-run correlation that keep

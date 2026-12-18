@@ -1,6 +1,6 @@
 /** @file hackrf_rx_probe_win.c @brief Measure the live RX transport and ring on Windows. */
 #include "ngene/receiver.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdlib.h>

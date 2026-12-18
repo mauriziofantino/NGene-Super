@@ -1,6 +1,6 @@
 /** @file test_acquisition_pool.c @brief Parallel native search parity, ownership and admission. */
 #include "ngene/acquisition.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #define CHECK(x)                                                                                   \

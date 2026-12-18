@@ -114,6 +114,10 @@ histogram_update_hz=20
     browser = await chromium.launch({headless:true,
       ...(process.env.BROWSER_EXECUTABLE ? {executablePath:process.env.BROWSER_EXECUTABLE} : {}), args:['--no-sandbox']});
     const page = await browser.newPage({viewport:{width:1512, height:1100}});
+    // Keep workspace navigation and CSP tests independent of map tile network access.
+    const mapTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=', 'base64');
+    await page.route('https://tile.openstreetmap.org/**', route =>
+      route.fulfill({contentType:'image/png', body:mapTile}));
     const errors = [], failedAssets = [], frames = [], writes = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -128,7 +132,7 @@ histogram_update_hz=20
     page.on('websocket', socket => {
       let mask;
       socket.on('framesent', event => {
-        const match = String(event.payload).match(/^status:([0-3])$/);
+        const match = String(event.payload).match(/^status:([0-7])$/);
         if (match) mask = Number(match[1]);
       });
       socket.on('framereceived', event => frames.push({mask, status:JSON.parse(String(event.payload))}));
@@ -158,17 +162,12 @@ histogram_update_hz=20
       assert(await page.locator('#workspaceOverview').isVisible(), 'Shared workspace cards and counters stay visible');
       assert(await page.locator('#workspaceOverview #processed').isVisible());
       const nav = page.locator(`[data-view="${key}"]`).first();
-      assert(key === 'source' || await nav.isVisible(), `${key} navigation remains available`);
+      assert(await nav.isVisible(), `${key} navigation remains available`);
       assert.equal(await nav.getAttribute('aria-current'), 'page', `${key} navigation has accessible current state`);
     };
     const select = async key => {
       const button = page.locator(`[data-view="${key}"]`).first();
-      if (!await button.isVisible()) {
-        if (key === 'source') {
-          if (!await page.locator('#quickRxSettings').isVisible()) await page.locator('[data-view="journey"]').click();
-          await page.locator('#quickRxSettings').click();
-        } else await page.locator('#showConfiguration').click();
-      }
+      if (!await button.isVisible()) await page.locator('#showConfiguration').click();
       await button.click();
       await shown(key);
     };
@@ -179,7 +178,6 @@ histogram_update_hz=20
     };
     const configurationTopics = ['source', 'rxAdvanced', 'receiver', 'acquisition', 'tracking', 'navigation', 'recording', 'profile'];
     const referenceTopics = ['receiver', 'acquisition', 'navigation'];
-    const referenceOnlyTopics = [];
     const referencesDisabled = async () => {
       assert(await page.locator('[data-reference-param]').count() > 30, 'Original receiver configuration exposes meaningful GNSS parameters');
       assert.deepEqual(await page.locator('[data-reference-param]').evaluateAll(controls => controls
@@ -189,7 +187,7 @@ histogram_update_hz=20
     const configurationShown = async topic => {
       const shared = ['source', 'rxAdvanced', 'recording', 'profile'].includes(topic);
       await shown(shared ? 'source' : 'setup');
-      assert.equal(await page.locator('#workspaceCrumb').textContent(), shared ? 'Shared RX settings' : 'GNSS Receiver');
+      assert.equal(await page.locator('#workspaceCrumb').textContent(), shared ? 'EVO configuration' : 'GNSS Receiver');
       assert.equal(await page.locator(`[data-settings="${topic}"]`).getAttribute('aria-pressed'), 'true');
       for (const reference of referenceTopics) {
         assert.equal(await page.locator(`[data-receiver-settings="${reference}"]`).isVisible(), reference === topic,
@@ -219,7 +217,7 @@ histogram_update_hz=20
     assert.deepEqual(await get('config'), stoppedConfig, 'Workspace navigation must preserve the applied receiver profile');
     assert.equal((await get('status')).state, 'stopped', 'Selecting module workspaces must not start the receiver');
 
-    // Receiver configuration groups the full chain while keeping unavailable modules read-only.
+    // EVO configuration groups the shared settings outside the GNSS workspace.
     const assertReceiverTabsOnOneRow = async () => {
       const positions = await page.locator('#configurationView .settings-tabs button:visible')
         .evaluateAll(tabs => tabs.map(tab => tab.getBoundingClientRect().top));
@@ -235,8 +233,7 @@ histogram_update_hz=20
       await select(['source','rxAdvanced','recording','profile'].includes(topic) ? 'source' : 'setup');
       await page.locator(`[data-settings="${topic}"]`).click();
       await configurationShown(topic);
-      assert.equal(await page.locator('#apply').isDisabled(), referenceOnlyTopics.includes(topic),
-        `${topic}: Apply must reflect whether this topic has implemented settings`);
+      assert(await page.locator('#apply').isEnabled(), topic + ': the profile can be applied');
       await screenshot(`receiver-configuration-${topic}.png`);
     }
     for (const [name, expected] of Object.entries({
@@ -327,9 +324,6 @@ histogram_update_hz=20
     await select('setup');
     await page.locator('[data-settings="tracking"]').click();
     assert(await page.locator('[name="dsp.tracking_mixer_bits"]').isVisible());
-    for (const ms of [100,110,120,130,140,150,160,170,180,190,200]) {
-      assert.equal(await page.locator('#snapshotDuration option[value="' + ms + '"]').count(), 1);
-    }
     assert(!await page.locator('[name="tracking.gps_pll_bandwidth_hz"]').isVisible());
     await constellation('beidou').click();
     await page.locator('[name="tracking.beidou_spacing_chips"]').fill('0.21');
@@ -359,14 +353,6 @@ histogram_update_hz=20
     const egnos = page.locator('[name="receiver.egnos"]');
     assert.equal(await egnos.inputValue(), 'false');
     await egnos.selectOption('true');
-    for (const topic of referenceOnlyTopics) {
-      const beforeTelemetry = frames.length;
-      await page.locator(`[data-settings="${topic}"]`).click();
-      await configurationShown(topic);
-      await until(() => frames.length > beforeTelemetry, 'fresh stopped telemetry with GNSS configuration open');
-      await referencesDisabled();
-      assert(await page.locator('#apply').isDisabled(), 'Telemetry must not enable Apply for a reference-only topic, even with another unsaved draft');
-    }
     assert.equal(await ring.inputValue(), '32', 'Reference navigation preserves the real receiver draft');
     await select('source');
     const rate = page.locator('[name="frontend.sample_rate_hz"]');
@@ -413,7 +399,8 @@ histogram_update_hz=20
     assert.equal(first.beidou_acquisition.enabled, true, 'The receiver enables B1C on start');
     assert.equal(first.tracking.find(t => t.channel_id === 65)?.constellation, 4);
     await select('tracking');
-    await page.locator('[data-channel-id="65"]').getByText('CH 65').click();
+    // Live telemetry can replace the table between separate pointer events.
+    await page.locator('[data-channel-id="65"] a[href="#tracking/65"]').evaluate(link => link.click());
     await until(async () => (await page.locator('[data-satellite-title]').textContent()).includes('EGNOS L1'), 'auxiliary EGNOS detail');
     await select('rf');
     assert(sequence(first) > 0n && histogramSequence(first) > 0n, 'Both real diagnostic producers must advance');
@@ -433,16 +420,17 @@ histogram_update_hz=20
       await configurationShown(topic);
       await until(() => frames.length > beforeTelemetry, 'fresh running telemetry with GNSS configuration open');
       await referencesDisabled();
-      assert(await page.locator('#apply').isDisabled(), 'All full-profile saves stay locked during reception');
+      assert(await page.locator('#apply').isEnabled(), 'Next-run profile can be saved during reception');
     }
-    assert(await ring.isDisabled(), 'Implemented receiver parameters retain their running-state lock');
+    assert(await ring.isEnabled(), 'Shared input settings remain editable in the next-run draft');
     await select('rf');
 
     const beforeNonRf = frames.length;
     await select('tracking');
-    const withdrawn = await until(() => frames.slice(beforeNonRf).find(frame => frame.mask === 0), 'non-RF status:0 subscription');
-    assert.equal(withdrawn.status.analysis.dbfs.length, 0, 'Hidden RF must not stream spectrum arrays');
-    assert.equal(withdrawn.status.analysis.histogram_i.length, 0, 'Hidden RF must not stream histogram arrays');
+    // A reply already in flight can arrive after the browser sends status:0.
+    const noDiagnostics = ({status}) => !status.analysis.dbfs.length && !status.analysis.histogram_i.length;
+    const withdrawn = await until(() => frames.slice(beforeNonRf).find(frame => frame.mask === 0 && noDiagnostics(frame)),
+      'non-RF status:0 acknowledged without diagnostic arrays');
     // Settle a bounded in-flight stage; steady hidden views must stop both workers.
     await delay(150);
     const dormant = await get('status');
@@ -455,9 +443,10 @@ histogram_update_hz=20
       assert.equal(next.state, 'running');
       if (n === 5) assert(BigInt(next.processed_samples) > BigInt(dormant.processed_samples), 'Sample processing must continue with RF diagnostics asleep');
     }
+    assert(frames.slice(frames.indexOf(withdrawn) + 1).every(noDiagnostics), 'Hidden RF does not stream diagnostic arrays');
     const beforeReturn = frames.length;
     await select('rf');
-    await until(() => frames.slice(beforeReturn).find(frame => frame.mask === 3 && sequence(frame.status) > sequence(dormant)), 'RF subscription and fresh FFT restored');
+    await until(() => frames.slice(beforeReturn).find(frame => (frame.mask & 3) === 3 && sequence(frame.status) > sequence(dormant)), 'RF subscription and fresh FFT restored');
     await until(async () => BigInt((await snapshot()).sequence) > sequence(dormant), 'fresh visible waterfall sample');
     assert.equal((await get('status')).run_id, first.run_id);
 

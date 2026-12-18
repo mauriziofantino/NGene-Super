@@ -23,9 +23,9 @@ directory.mkdir(parents=True, exist_ok=True)
 (directory/'string.h').write_text('#include <stddef.h>\nvoid *memcpy(void*,const void*,size_t);void *memset(void*,int,size_t);\n')
 shim = directory/'shim.c'
 shim.write_text('''
-#include "''' + (ROOT/'src/dsp/search.c').as_posix() + '''"
-#include "''' + (ROOT/'src/dsp/tracking_replica.c').as_posix() + '''"
-#include "''' + (ROOT/'src/dsp/gps_ca.c').as_posix() + '''"
+#include "''' + (ROOT/'src/common/dsp/search.c').as_posix() + '''"
+#include "''' + (ROOT/'src/common/dsp/tracking_replica.c').as_posix() + '''"
+#include "''' + (ROOT/'src/common/dsp/gps_ca.c').as_posix() + '''"
 int NgFail(TNgError *e,const char *s,...){(void)e;(void)s;return NG_ERROR;}
 __attribute__((noinline)) double cos(double x){return x+1;}
 __attribute__((noinline)) double sin(double x){return x+2;}

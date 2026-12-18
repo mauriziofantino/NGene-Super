@@ -1,5 +1,5 @@
 /* Optional stopped-device audit. Never linked into the operational receiver. */
-#include "../../src/frontend/calibration.c"
+#include "../../src/common/frontend/calibration.c"
 
 /** Measure each physical state once using the production three-window ADC gates. */
 static int Sweep(TNgConfig *config, const TNgFrontendCaps *caps, TNgError *error)

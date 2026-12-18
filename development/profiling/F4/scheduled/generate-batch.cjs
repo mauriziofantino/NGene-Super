@@ -6,8 +6,8 @@ const assert = require('node:assert/strict');
 const destination = path.join(process.argv[2], 'acquisition');
 fs.mkdirSync(destination, {recursive: true});
 for (const signal of ['gps', 'galileo']) {
-  let source = fs.readFileSync('src/acquisition/' + signal + '.c', 'utf8').replace(/\r\n/g, '\n');
-  source = source.replace(/^#include "(noise_policy|galileo_codes)\.h"$/gm, '#include "acquisition/$1.h"');
+  let source = fs.readFileSync('src/receiver/acquisition/' + signal + '.c', 'utf8').replace(/\r\n/g, '\n');
+  source = source.replace(/^#include "(noise_policy|galileo_codes)\.h"$/gm, '#include "receiver/acquisition/$1.h"');
   const search = source.indexOf('static int Search(');
   const original = source.slice(search);
   const frequency = /double frequency = ([^;]+);/.exec(original);

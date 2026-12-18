@@ -2,7 +2,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #endif
-#include "frontend/rtl2832u_rx.h"
+#include "common/frontend/rtl2832u_rx.h"
 #include <stdlib.h>
 #include <string.h>
 

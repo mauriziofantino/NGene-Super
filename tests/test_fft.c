@@ -1,7 +1,7 @@
 /** @file test_fft.c @brief Assembly/reference equivalence and independent DFT checks. */
 #include "ngene/dsp/fft.h"
 #include "ngene/limits.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

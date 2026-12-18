@@ -13,8 +13,8 @@
             exit(1);                                                                               \
         }                                                                                          \
     } while (0)
-#include "frontend/hackrf_adapter.h"
-#include "frontend/hackrf_continuity.h"
+#include "common/frontend/hackrf_adapter.h"
+#include "common/frontend/hackrf_continuity.h"
 static int alive = 0;
 static unsigned overrunLimit;
 static int overrunResult;

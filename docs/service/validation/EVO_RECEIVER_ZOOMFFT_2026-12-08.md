@@ -106,12 +106,12 @@ partenze dei burst e può superare il rate effettivo delle osservazioni.
   profilo. Monitor copia burst completi nella coda dedicata. I buchi,
   cambi di epoca/formato e revisioni invalidano capture incompatibili.
   I worker operano fuori dal thread che distribuisce i blocchi GNSS.
-- `src/analysis/analysis.c` applica a entrambe le modalità una stima fissa
+- `src/monitoring/analysis.c` applica a entrambe le modalità una stima fissa
   del valore medio, per punto di prelievo e formato. Usa il primo burst
   utile per inizializzarla. Una variazione successiva può lasciare DC
   residua. Il nuovo snapshot PSD espone offset I/Q e numero di coppie
   della stima, indipendentemente dalla corsia istogramma.
-- `src/analysis/zoom_fft.c` memorizza i coefficienti mixer-FIR per centro,
+- `src/monitoring/zoom_fft.c` memorizza i coefficienti mixer-FIR per centro,
   rate e decimazione. Separa la fase di ciascun tap dalla fase dell'output
   `mD`. La fase scorre per l'intero burst a prescindere dai confini dei
   blocchi. Riparte a fase arbitraria all'inizio del prossimo burst
@@ -211,7 +211,7 @@ locale di build.
   bloccati dalla policy locale. La ripetizione dei 32 test eseguibili è
   passata, inclusi analisi, FFT, tracking, acquisizione e controller SiGe.
 - Il controllo C segnala quattro violazioni preesistenti nei file
-  `src/web/osnma_access.c` e `src/web/osnma_access.h`. Le righe nuove e
+  `src/service/web/osnma_access.c` e `src/service/web/osnma_access.h`. Le righe nuove e
   modificate non hanno prodotto segnalazioni.
 - Edge headless, test workspace e moduli superati. Il test moduli verifica
   la mappa PRN 7 durante tracking, una bozza Receiver mentre trasmette

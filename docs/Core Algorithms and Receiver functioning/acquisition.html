@@ -27,7 +27,7 @@ svg {width:100%;height:auto;margin:3mm 0} svg text {font-family:'Segoe UI',Arial
 <p>Le espressioni del modello RF sono un modello equivalente della catena fisica. Le formule numerate successive descrivono le operazioni del software; dove la virgola fissa, gli arrotondamenti o il campionamento cambiano l’operatore ideale, il dettaglio è riportato esplicitamente.</p>
 <div class="flow"><div class="block">RF e frontend<br>§2–3</div><div class="arrow">→</div><div class="block">Campioni e repliche<br>§4–7</div><div class="arrow">→</div><div class="block">Ricerca e soglia<br>§8–10</div><div class="arrow">→</div><div class="block">Raffinamento<br>§11–14</div></div>
 <p>Ambito effettivo: PRN GPS 1–32, codice C/A da 1023 chip, correlazioni coerenti di circa 1 ms e somme non coerenti. La tesi è usata per il confronto architetturale e statistico: il codice esaminato non implementa qui l’acquisizione Galileo BOC(1,1).</p>
-<p class="src">Fonti primarie locali: <code>src/acquisition/acquisition.c</code>, <code>src/dsp/acquisition_math.c</code>, frontend e scheduler; tesi <code>docs/references/PhD_Fantino070206.pdf</code>; sorgenti originali in <code>Old NGene Code/</code>. Riferimenti specifici in ogni pagina e confronto finale a p. 18.</p>
+<p class="src">Fonti primarie locali: <code>src/receiver/acquisition/acquisition.c</code>, <code>src/common/dsp/acquisition_math.c</code>, frontend e scheduler; tesi <code>docs/references/PhD_Fantino070206.pdf</code>; sorgenti originali in <code>Old NGene Code/</code>. Riferimenti specifici in ogni pagina e confronto finale a p. 18.</p>
 </section>
 
 <section class="page">
@@ -59,7 +59,7 @@ svg {width:100%;height:auto;margin:3mm 0} svg text {font-family:'Segoe UI',Arial
 <div class="eq">f<sub>IF</sub> = signalFrequencyHz − centerFrequencyHz<br>f<sub>NCO</sub>(b) = f<sub>IF</sub> + f<sub>d,b</sub>. <span class="tag">(3)</span></div>
 <p>RTL-SDR imposta rate, tuning, guadagno, eventuali PPM, bandwidth e bias tee; poi rilegge rate e centro applicati. Se entrambi i centri sono L1, <code>digitalIfHz=0</code>. Il wipe-off software resta necessario per cercare il residuo Doppler.</p>
 <div class="note">Con 1 ppm di errore su L1 il residuo vale circa 1575,42 Hz. La ricerca deve contenere la somma algebrica degli errori e del Doppler del satellite. La calibrazione di ampiezza del frontend non misura questo errore di frequenza.</div>
-<p class="src"><code>src/frontend/rtlsdr.c</code>: chiamate <code>rtlsdr_set_*</code>; <code>src/core/stream_info.c: NgCarrierFromDoppler</code>. Tesi: cap. 6, p. 49 ss. (PDF p. 77 ss.).</p>
+<p class="src"><code>src/common/frontend/rtlsdr.c</code>: chiamate <code>rtlsdr_set_*</code>; <code>src/common/stream/stream_info.c: NgCarrierFromDoppler</code>. Tesi: cap. 6, p. 49 ss. (PDF p. 77 ss.).</p>
 </section>
 
 <section class="page">
@@ -73,7 +73,7 @@ svg {width:100%;height:auto;margin:3mm 0} svg text {font-family:'Segoe UI',Arial
 <h3>Centratura aggiuntiva interna al correlatore</h3>
 <div class="eq">μ<sub>I,m</sub> = (1/L<sub>m</sub>) Σ<sub>n=0…Lₘ−1</sub> I<sub>m</sub>[n], &nbsp; μ<sub>Q,m</sub> analoga<br>x̃<sub>m</sub>[n] = (I<sub>m</sub>[n]−μ<sub>I,m</sub>) + j(Q<sub>m</sub>[n]−μ<sub>Q,m</sub>). <span class="tag">(5)</span></div>
 <p>Coarse, raffinamento e conferma chiamano le varianti <i>centered</i>. La sottrazione avviene sul frame privato anche con conditioner bypass. Non modifica i campioni condivisi. È una proiezione che elimina la componente costante sul frame; entra quindi anche nel modello del rumore correlato.</p>
-<p class="src"><code>src/stream/format.c: NgIqComponent</code>; <code>src/conditioning/dc.c: Process, RemoveDc</code>; <code>src/dsp/acquisition_math.c: ComponentMeans</code>; <code>src/core/receiver.c: NgReceiverRunScheduled, Dispatch</code>.</p>
+<p class="src"><code>src/common/stream/format.c: NgIqComponent</code>; <code>src/common/conditioning/dc.c: Process, RemoveDc</code>; <code>src/common/dsp/acquisition_math.c: ComponentMeans</code>; <code>src/receiver/core/receiver.c: NgReceiverRunScheduled, Dispatch</code>.</p>
 </section>
 
 <section class="page">
@@ -86,7 +86,7 @@ svg {width:100%;height:auto;margin:3mm 0} svg text {font-family:'Segoe UI',Arial
 <p>Il contesto verifica <code>epoch</code>, <code>firstSample==expectedSample</code>, flag <code>NG_BLOCK_GAP</code> e <code>missingBefore</code>. Una discontinuità chiama <code>ClearSearch</code>: frame parziale, potenze, candidato e progressione vengono invalidati. Il receiver adapter può inoltre azzerare la banca dei risultati e riportare M a 1.</p>
 <h3>Skip di allineamento</h3>
 <p>Dopo coarse→raffinamento Doppler e dopo raffinamento codice→conferma, il canale salta privatamente <code>round(codeDelaySamples)</code> campioni. L’intento è iniziare vicino all’origine del codice e limitare i frame che attraversano transizioni dei bit dati; non è una sincronizzazione esplicita del bit da 20 ms. Il ring comune prosegue senza spostamenti.</p>
-<p class="src"><code>src/acquisition/acquisition.c: NgAcquisitionProcess, ProcessFrame, ClearSearch</code>; <code>src/core/acquisition_receiver.c: Process</code>.</p>
+<p class="src"><code>src/receiver/acquisition/acquisition.c: NgAcquisitionProcess, ProcessFrame, ClearSearch</code>; <code>src/receiver/core/acquisition_receiver.c: Process</code>.</p>
 </section>
 
 <section class="page">
@@ -100,7 +100,7 @@ svg {width:100%;height:auto;margin:3mm 0} svg text {font-family:'Segoe UI',Arial
 <div class="eq">B<sub>j</sub> = ⌈j L/N⌉, &nbsp; j=0,…,N<br>v<sub>p</sub>[j] = Σ<sub>n=Bⱼ…Bⱼ₊₁−1</sub> ĉ<sub>p</sub>[n]<br>E<sub>v</sub> = Σ<sub>j=0…N−1</sub> v<sub>p</sub>[j]². <span class="tag">(8)</span></div>
 <p>Non si divide per la lunghezza del gruppo: sono somme, non medie. Ogni gruppo contiene ⌊L/N⌋ oppure ⌈L/N⌉ campioni. Gli stessi confini sono usati per il segnale dopo il wipe-off.</p>
 <table><tr><th>Esempio F<sub>s</sub>=2,4 Msps</th><th>Valore effettivo</th></tr><tr><td>FFT richiesta / scelta</td><td>4096 / 2048</td></tr><tr><td>L / primi confini B<sub>j</sub></td><td>2400 / 0, 2, 3, 4, 5, 6, 8, …</td></tr><tr><td>Passo medio del lag FFT</td><td>1,171875 campioni = 0,4995117 chip</td></tr></table>
-<p class="src"><code>src/dsp/gps_ca.c: NgGpsCaGenerate</code>; <code>src/dsp/acquisition_math.c: NgAcqMathCreate</code>; <code>src/acquisition/acquisition.c: NgAcquisitionPlanCreate</code>. Legacy: <code>utility/sampleCompression.c</code>.</p>
+<p class="src"><code>src/common/dsp/gps_ca.c: NgGpsCaGenerate</code>; <code>src/common/dsp/acquisition_math.c: NgAcqMathCreate</code>; <code>src/receiver/acquisition/acquisition.c: NgAcquisitionPlanCreate</code>. Legacy: <code>utility/sampleCompression.c</code>.</p>
 </section>
 
 <section class="page">
@@ -115,7 +115,7 @@ svg {width:100%;height:auto;margin:3mm 0} svg text {font-family:'Segoe UI',Arial
 <h3>Numero di griglie supplementari</h3>
 <div class="eq small">ρ = 1023/N, &nbsp; δ = codeStepChips<br>S = 1 se δ&gt;ρ, altrimenti max(1,⌈ρ/δ⌉)<br>Δn = ⌊F<sub>s</sub>δ/R<sub>c</sub>+0,5⌋; &nbsp; se Δn=0 si forza S=1. <span class="tag">(11)</span></div>
 <div class="note">“0,25 chip” non garantisce un reticolo uniforme con quel passo: Δn è intero. A 2,4 Msps Δn=1 campione, ossia 0,42625 chip. Le griglie spostano l’origine di compressione, senza interpolazione dei campioni.</div>
-<p class="src"><code>src/dsp/acquisition_math.c: Correlate</code>; <code>src/dsp/nco.c: NgNcoInit, Components, NgNcoRotateF64</code>; <code>src/acquisition/acquisition.c: NgAcquisitionPlanCreate</code>.</p>
+<p class="src"><code>src/common/dsp/acquisition_math.c: Correlate</code>; <code>src/common/dsp/nco.c: NgNcoInit, Components, NgNcoRotateF64</code>; <code>src/receiver/acquisition/acquisition.c: NgAcquisitionPlanCreate</code>.</p>
 </section>
 
 <section class="page">
@@ -128,7 +128,7 @@ svg {width:100%;height:auto;margin:3mm 0} svg text {font-family:'Segoe UI',Arial
 <div class="eq">R[ℓ] = Σ<sub>j=0…N−1</sub> u[j] v*[(j−ℓ) mod N]<br>P[ℓ] ≈ |R[ℓ]/E<sub>v</sub>|². <span class="tag">(13)</span></div>
 <p>La seconda FFT forward restituisce la correlazione con lag invertiti. Il riordino −ℓ mod N recupera il ritardo positivo, senza una IFFT separata. Una coniugazione globale non cambia la potenza. N² compensa le FFT scalate e il prodotto; E<sub>v</sub> normalizza l’ampiezza rispetto alla replica compressa.</p>
 <div class="note">La (13) opera sul segnale <b>compresso</b>. Con gruppi short/long e shift frazionari non è identica alla correlazione full-rate del prompt. Potenze coarse e prompt richiedono ciascuna il proprio fondo.</div>
-<p class="src"><code>src/dsp/acquisition_math.c: Quantize, Correlate</code>; <code>src/dsp/fft/fft.c: ReferenceButterflies, NgFftExecute</code>. Tesi §9.2, fig. 9.2, p. 89 (PDF p. 117).</p>
+<p class="src"><code>src/common/dsp/acquisition_math.c: Quantize, Correlate</code>; <code>src/common/dsp/fft/fft.c: ReferenceButterflies, NgFftExecute</code>. Tesi §9.2, fig. 9.2, p. 89 (PDF p. 117).</p>
 </section>
 
 <section class="page">
@@ -149,7 +149,7 @@ finita la griglia: candidato positivo o NOT_FOUND</pre>
 <svg viewBox="0 0 680 115" role="img" aria-label="Dwell successivi nel tempo"><text x="5" y="18" font-size="12">M=2, S=2: ogni rettangolo consuma due millisecondi nuovi</text><g fill="#e1eff4" stroke="#438b9f"><rect x="10" y="35" width="155" height="40"/><rect x="175" y="35" width="155" height="40"/><rect x="340" y="35" width="155" height="40"/><rect x="505" y="35" width="155" height="40"/></g><g font-size="12"><text x="35" y="60">b=0, s=0</text><text x="200" y="60">b=0, s=1</text><text x="365" y="60">b=1, s=0</text><text x="530" y="60">b=1, s=1</text><text x="10" y="101">t →</text></g></svg>
 <p>La durata coarse è circa (1+D S M) ms. La matrice cresce nel tempo: rumore, bit dati, fase di codice e portante possono cambiare fra righe. Non c’è riallineamento esplicito del code Doppler tra gli M vettori coarse prima della somma.</p>
 <p>D arrotonda il numero di passi; l’estremo positivo non è necessariamente +f<sub>max</sub>. Con ±5000 Hz e 667 Hz si hanno 16 bin da −5000 a +5005 Hz.</p>
-<p class="src"><code>src/acquisition/acquisition.c: GridCount, CoarseFrame</code>. Il warm-up imposta una soglia provvisoria: la decisione usa il fondo locale della pagina seguente.</p>
+<p class="src"><code>src/receiver/acquisition/acquisition.c: GridCount, CoarseFrame</code>. Il warm-up imposta una soglia provvisoria: la decisione usa il fondo locale della pagina seguente.</p>
 </section>
 
 <section class="page">
@@ -177,7 +177,7 @@ finita la griglia: candidato positivo o NOT_FOUND</pre>
 <ol><li>Il coarse completa tutti i bin; non esce al primo superamento della soglia.</li><li>Con esito positivo si inizializza il rate della (17), si azzerano gli accumulatori e si entra in <code>DOPPLER_REFINEMENT</code>.</li><li><code>ProcessFrame</code> aggiorna il riferimento alla fine del frame e programma lo skip arrotondato d(n) per il frame seguente.</li></ol>
 <div class="note">La correzione di rate assume che il residuo di portante stimato sia compatibile con il Doppler di codice. Un errore LO o di clock non deve necessariamente propagarsi al codice con questo identico rapporto: Evo non stima separatamente tali contributi.</div>
 <p>Con f̂<sub>d</sub>=5000 Hz la correzione è circa 3,247 chip/s. Un riferimento vecchio di un secondo richiede una propagazione accurata; il raffinamento Doppler può durare oltre un secondo con i default.</p>
-<p class="src"><code>src/acquisition/acquisition.c: CoarseFrame, CodePhase, UpdateReference, ProcessFrame</code>. Tesi §4.5: Doppler sul PRN; qui il modello usa il valore stimato dal software.</p>
+<p class="src"><code>src/receiver/acquisition/acquisition.c: CoarseFrame, CodePhase, UpdateReference, ProcessFrame</code>. Tesi §4.5: Doppler sul PRN; qui il modello usa il valore stimato dal software.</p>
 </section>
 
 <section class="page">
@@ -188,7 +188,7 @@ finita la griglia: candidato positivo o NOT_FOUND</pre>
 <ol><li>Ipotesi Doppler: ⌊2F<sub>ref</sub>/Δf<sub>ref</sub>+0,5⌋+1.</li><li>Ogni frequenza consuma M<sub>max</sub> nuovi millisecondi, anche se il coarse aveva usato M=1.</li><li>Si seleziona il massimo della potenza prompt. <code>refinementNoise</code> accumula energia d’ingresso/L, ma non viene usato nella scelta.</li><li>Alla fine si aggiorna f̂<sub>d</sub>, quindi f<sub>NCO</sub> e R̂<sub>c</sub>. Durante la scansione il rate di codice resta quello del candidato coarse.</li></ol>
 <div class="note">Il passo di 10 Hz è la spaziatura dei punti interrogati. Con coerenza di 1 ms la risposta ha scala circa 1 kHz; non si ottiene automaticamente precisione di 10 Hz. Inoltre i punti sono misurati su dati diversi.</div>
 <p>La perdita ideale da residuo Δf, per segnale rettangolare con codice allineato, è L<sub>f</sub>=|sin(πΔfT)/(πΔfT)|². Con T=1 ms e Δf=333,5 Hz vale circa 0,684 (−1,65 dB). È un riferimento analitico, non una compensazione implementata.</p>
-<p class="src"><code>src/acquisition/acquisition.c: RefineFrame, StartRefinement</code>; <code>src/dsp/acquisition_math.c: Prompt</code>; <code>src/dsp/gps_ca.c: NgGpsCaNcoInit, NgGpsCaNext</code>.</p>
+<p class="src"><code>src/receiver/acquisition/acquisition.c: RefineFrame, StartRefinement</code>; <code>src/common/dsp/acquisition_math.c: Prompt</code>; <code>src/common/dsp/gps_ca.c: NgGpsCaNcoInit, NgGpsCaNext</code>.</p>
 </section>
 
 <section class="page">
@@ -203,7 +203,7 @@ finita la griglia: candidato positivo o NOT_FOUND</pre>
 <p>Le potenze prompt non sostituiscono la coppia metrica/soglia coarse. Il risultato ripristina <code>coarseMaximum</code>, <code>coarseThreshold</code> e M del coarse finché una prova di conferma pubblica una nuova coppia omogenea.</p>
 <p>Con <code>confirmation=none</code> si entra direttamente in <code>ACQUIRED</code>. Altrimenti si entra in <code>CONFIRMATION</code> e si pianifica lo skip verso l’origine aggiornata.</p>
 <div class="note">A 2,4 Msps, ±1 chip diventa ±2 campioni; un campione vale 0,42625 chip. I cinque punti sono −2, −1, 0, +1, +2 campioni: range effettivo ±0,8525 chip.</div>
-<p class="src"><code>src/acquisition/acquisition.c: NgAcquisitionPlanCreate, RefineFrame, ProcessFrame</code>. Prompt: <code>NgAcqMathPromptCentered</code>.</p>
+<p class="src"><code>src/receiver/acquisition/acquisition.c: NgAcquisitionPlanCreate, RefineFrame, ProcessFrame</code>. Prompt: <code>NgAcqMathPromptCentered</code>.</p>
 </section>
 
 <section class="page">
@@ -215,7 +215,7 @@ finita la griglia: candidato positivo o NOT_FOUND</pre>
 <p>Si riusa M del coarse, non M<sub>max</sub> dei raffinamenti. Ogni trial aggiorna <code>metric</code>, <code>threshold</code>, prove e successi.</p>
 <table><tr><th>Condizione</th><th>Transizione</th></tr><tr><td>hit ≥ successi richiesti</td><td><code>ACQUIRED</code> immediato.</td></tr><tr><td>prove esaurite o restanti insufficienti</td><td><code>NOT_FOUND</code> immediato.</td></tr><tr><td>Altrimenti</td><td>nuovo trial su M frame successivi.</td></tr></table>
 <p>Con 3-su-4 si termina dopo tre prove positive o si anticipa il fallimento dopo due negative. <code>carrierPhaseValid=0</code>: la fase di portante per il tracking non viene stimata dall’acquisitore; resta l’ambiguità della polarità dei dati GPS.</p>
-<p class="src"><code>src/acquisition/acquisition.c: ConfirmationFrame</code>; <code>src/dsp/acquisition_math.c: Prompt, NgAcqMathPromptWithNoise</code>; <code>include/ngene/dsp/acquisition_math.h: NG_ACQ_NOISE_REFERENCES</code>.</p>
+<p class="src"><code>src/receiver/acquisition/acquisition.c: ConfirmationFrame</code>; <code>src/common/dsp/acquisition_math.c: Prompt, NgAcqMathPromptWithNoise</code>; <code>include/ngene/dsp/acquisition_math.h: NG_ACQ_NOISE_REFERENCES</code>.</p>
 </section>
 
 <section class="page">
@@ -228,7 +228,7 @@ finita la griglia: candidato positivo o NOT_FOUND</pre>
 <h3>CAF mostrata dalla GUI</h3>
 <p>Il correlatore valuta N lag per riga, ma il display conserva al massimo 64×64 celle. La riduzione è un <i>max pooling</i>: più lag, griglie e talvolta Doppler confluiscono nella stessa cella. Le coordinate rappresentano i contenitori, non necessariamente il punto esatto del massimo.</p>
 <div class="note">“Complete sweep” significa che i bin coarse sono stati visitati. La normalizzazione grafica al massimo può evidenziare un picco sotto soglia. <code>ACQUIRED</code>, score e conferma sono i dati decisionali. Nascondere la CAF disabilita il pooling, non il correlatore.</div>
-<p class="src"><code>src/core/acquisition_receiver.c: SelectPrn, Process, SetTrackingLoad, NgAcquisitionReceiverExecution</code>; <code>src/acquisition/acquisition.c: ClearCaf, CoarseFrame</code>.</p>
+<p class="src"><code>src/receiver/core/acquisition_receiver.c: SelectPrn, Process, SetTrackingLoad, NgAcquisitionReceiverExecution</code>; <code>src/receiver/acquisition/acquisition.c: ClearCaf, CoarseFrame</code>.</p>
 </section>
 
 <section class="page">
@@ -260,7 +260,7 @@ finita la griglia: candidato positivo o NOT_FOUND</pre>
 <h3>Confronto con il codice NGene incluso</h3>
 <p><code>Old NGene Code/acquisition/coarseAcquisition.c</code> contiene generazione portante, wipe-off del segnale reale, compressione, FFT, prodotto e somme non coerenti. <code>utility/sampleCompression.c</code> usa NCO Q16 short/long. Evo conserva la struttura di ricerca, con memoria privata e ingresso I/Q, ma soglia locale e recupero esplicito dei guadagni non sono una trascrizione invariata del rivelatore originale.</p>
 <h3>Mappa per la revisione</h3>
-<p class="small"><b>Driver:</b> <code>src/frontend/{rtlsdr,hackrf,bladerf}.c</code>, <code>src/core/stream_info.c</code>.<br><b>Stream:</b> <code>src/frontend/ingress.c</code>, <code>src/core/receiver.c</code>, <code>src/conditioning/dc.c</code>, <code>src/stream/format.c</code>.<br><b>Controllore:</b> <code>src/acquisition/acquisition.c</code>.<br><b>Matematica:</b> <code>src/dsp/acquisition_math.c</code>, <code>gps_ca.c</code>, <code>nco.c</code>, <code>fft/fft.c</code>.<br><b>Assegnazione:</b> <code>src/core/acquisition_receiver.c</code>.<br><b>Tesi:</b> Maurizio Fantino, maggio 2006, <i>Study of Architectures and Algorithms for Software Galileo Receivers</i>, Politecnico di Torino, <code>docs/references/PhD_Fantino070206.pdf</code>, 231 pagine. I numeri “PDF” sono ordinali da 1.</p>
+<p class="small"><b>Driver:</b> <code>src/common/frontend/{rtlsdr,hackrf,bladerf}.c</code>, <code>src/common/stream/stream_info.c</code>.<br><b>Stream:</b> <code>src/common/frontend/ingress.c</code>, <code>src/receiver/core/receiver.c</code>, <code>src/common/conditioning/dc.c</code>, <code>src/common/stream/format.c</code>.<br><b>Controllore:</b> <code>src/receiver/acquisition/acquisition.c</code>.<br><b>Matematica:</b> <code>src/common/dsp/acquisition_math.c</code>, <code>gps_ca.c</code>, <code>nco.c</code>, <code>fft/fft.c</code>.<br><b>Assegnazione:</b> <code>src/receiver/core/acquisition_receiver.c</code>.<br><b>Tesi:</b> Maurizio Fantino, maggio 2006, <i>Study of Architectures and Algorithms for Software Galileo Receivers</i>, Politecnico di Torino, <code>docs/references/PhD_Fantino070206.pdf</code>, 231 pagine. I numeri “PDF” sono ordinali da 1.</p>
 <p class="src">Derivato dal sorgente al commit d132585. Formule ideali, dettagli numerici e ipotesi statistiche sono esplicitati separatamente. Nessuna diagnosi live è dedotta dalla sola presenza di una CAF.</p>
 </section>
 </body></html>

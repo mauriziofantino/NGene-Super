@@ -1,5 +1,5 @@
 #include "pcps_batch.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 
 #include <stdio.h>
 #include <string.h>

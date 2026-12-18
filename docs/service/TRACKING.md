@@ -55,11 +55,11 @@ explicit chip-delay geometry rather than retaining its sample-pointer arrangemen
 ## Project boundaries and replacement
 
 `include/ngene/tracking.h` is independent of controller, web server and devices.
-`src/tracking/tracking.c` owns algorithms and private scratch. `NGene::Tracking`
+`src/receiver/tracking/tracking.c` owns algorithms and private scratch. `NGene::Tracking`
 links DSP only. `NGENE_TRACKING_SOURCE` selects alternative source implementations
 of the public API at CMake configuration time. There is no dynamic plugin ABI.
 
-`src/tracking/bank.c` allocates bounded receiver slots per enabled constellation,
+`src/receiver/tracking/bank.c` allocates bounded receiver slots per enabled constellation,
 not a tracking channel for every detected PRN. Default capacities follow Classic's
 sample GNSS_RX.conf: eight GPS slots and eight Galileo slots. Optional EGNOS L1
 uses an auxiliary tracking channel outside the position-channel pool.
@@ -235,7 +235,7 @@ spacing as Galileo by default. Set tracking.beidou_spacing_chips to a positive
 value in Tracking to override it. An enabled EGNOS receiver appears as
 auxiliary channel 65 independently of GNSS slot reservations.
 
-The standalone search diagnostics workspace has been removed. Channel detail retains correlator plots with Galileo delay in slots. Selection-dependent search computation and immutable acquisition maps remain pending. Live HackRF evidence reproduces unqualified Galileo PLL states with lost BOC peak consistency; this update does not establish an RF tracking fix. See WORKPLAN_CHANNELS_GALILEO_2026-11-14.md for the continuing work and evidence.
+The standalone search diagnostics workspace has been removed. Channel detail retains correlator plots with Galileo delay in slots. Selection-dependent search computation and immutable acquisition maps remain pending. Live HackRF evidence reproduces unqualified Galileo PLL states with lost BOC peak consistency; this update does not establish an RF tracking fix. See [project status](PROJECT_STATUS.md) and the [recent live continuity analysis](validation/EVO_PLL_HACKRF_2026-12-17.md).
 
 ## GPS data demodulation, 14 November 2026
 

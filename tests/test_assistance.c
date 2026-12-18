@@ -1,8 +1,8 @@
 /** @file test_assistance.c @brief Cache lifetime, code-phase and observation qualification. */
-#include "tracking/assistance_providers.h"
+#include "receiver/tracking/assistance_providers.h"
 #include "ngene/config.h"
-#include "platform/files.h"
-#include "platform/platform.h"
+#include "common/platform/files.h"
+#include "common/platform/platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

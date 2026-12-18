@@ -3,7 +3,7 @@
 #include <winsock2.h>
 #endif
 #include <libusb.h>
-#include "frontend/sige.h"
+#include "common/frontend/sige.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>

@@ -5,7 +5,7 @@ import {createPvtMap} from './pvt-map.js';
 let satelliteSearchSpace = null;
 const ROUTES = {
   journey: {label: 'Home', id: 'journeyView'},
-  source: {label: 'Shared RX settings', id: 'sourceView'},
+  source: {label: 'EVO configuration', id: 'sourceView'},
   setup: {label: 'GNSS Receiver', id: 'configurationView'},
   rf: {label: 'Signal Monitoring', id: 'observationView'},
   generator: {label: 'Signal Generator', id: 'generatorView'},

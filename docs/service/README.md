@@ -26,7 +26,8 @@ they do not establish the current feature set or platform acceptance status.
 - [Windows build engineering notes](WINDOWS.md) and [VS Code workflow](VSCODE.md).
 - [Source provenance and dependencies](PROVENANCE.md).
 - [Original NGene migration map](LEGACY_MIGRATION.md).
-- [Roadmap](ROADMAP.md).
+- [Roadmap and open work](ROADMAP.md).
+- [Arithmetic qualification plan](PIANO_ARITMETICHE.md) and [SIMD sample pipeline](PIANO_SIMD_CAMPIONI.md).
 
 ## Historical records
 

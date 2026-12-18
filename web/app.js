@@ -234,7 +234,7 @@ function attachFieldFeedback(input, wrapper) {
 }
 function profileSummary() {
   const first = profileErrors.values().next().value;
-  const message = first || profileRequestNotice?.message || (dirty ? 'Unsaved draft. Save an INI copy or apply it on the receiver.' : `Profile r${revision}`);
+  const message = first || profileRequestNotice?.message || (dirty ? 'Unsaved EVO profile. Save an INI copy or apply it to the service.' : `Profile r${revision}`);
   const node = $('configMessage');
   if (node.textContent !== message) node.textContent = message;
   node.classList.toggle('error', Boolean(first || profileRequestNotice?.error));
@@ -368,7 +368,7 @@ const settingsTopics = {
   tracking: ['Tracking', 'Configure worker allocation and multi-correlator geometry.', 'Before start'],
   navigation: ['Navigation & PVT', 'Choose the position estimator and navigation corrections.', 'Before start'],
   recording: ['Capture to disk', 'Choose a name, receiver-side folder and pre/post capture point.', 'Before start'],
-  profile: ['Profile tools', 'Import, export, validate or inspect the complete receiver profile.', 'INI profile']
+  profile: ['Profile tools', 'Validate or edit the complete EVO configuration.', 'INI profile']
 };
 const sharedTopics = new Set(['source', 'rxAdvanced', 'recording', 'profile']);
 function openQuickRx(open) {
@@ -428,9 +428,10 @@ function selectSettings(topic) {
   const host = $(shared ? ($('quickRxPanel').hidden ? 'sourceView' : 'quickRxForm') : 'configurationView');
   const shell = $('configurationShell');
   if (shell.parentNode !== host) host.append(shell);
-  $('configurationTitle').textContent = shared ? 'Shared RX settings' : 'Receiver configuration';
+  $('configurationTitle').textContent = !shared ? 'Receiver configuration'
+    : host.id === 'quickRxForm' ? 'Shared RX settings' : 'EVO configuration';
   $('configurationDescription').textContent = shared
-    ? 'Configure the input shared by Signal Monitoring, GNSS Receiver and recording.'
+    ? 'Manage the shared input, session buffers, recording and EVO profile.'
     : 'Configure GNSS signals and processing before starting the receiver.';
   $('applyAndStart').hidden = !shared;
   $('applyAndStartGnss').hidden = !shared;
@@ -651,7 +652,6 @@ function controls() {
   $('cancelCalibration').textContent = calibrationStopRequested ? 'Stopping…' : 'Stop calibration';
   $('apply').hidden = quitting || !token || !status;
   $('apply').disabled = !canEdit || !canSaveProfile();
-  $('apply').textContent = 'Apply & save on receiver';
   $('applyAndStart').disabled = !ready;
   $('applyAndStartGnss').disabled = !ready;
   updateLiveLogControls();
@@ -659,8 +659,8 @@ function controls() {
   moduleForm?.update($('configForm'), values, canEdit);
   const lock = $('configLockReason');
   const lockReason = profileConflict
-    ? 'The receiver profile changed. Save your draft as INI, then reload to review the current profile.'
-    : quitting ? 'Edit and save an INI here. Restart NGene and select Reconnect to save on the receiver.'
+    ? 'The EVO profile changed. Save your draft as INI, then reload to review the current profile.'
+    : quitting ? 'Edit and save an INI here. Restart NGene and select Reconnect to apply it to the service.'
     : status?.state === 'running' ? 'GNSS settings apply on the next GNSS Receiver start. RX settings apply on the next streaming start.'
     : '';
   if (lock.textContent !== lockReason) lock.textContent = lockReason;
@@ -806,7 +806,7 @@ async function applyConfig(validateOnly = false) {
       selectSettings(selectedSettings);
       syncPlotVisibility();
     }
-    const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `Profile r${revision} saved on the receiver.`;
+    const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `EVO profile r${revision} saved.`;
     profileRequestNotice = {message,error:false}; profileSummary(); notice(message); log(validateOnly ? 'Configuration validated.' : `Configuration r${revision} saved.`);
     return true;
   } catch (error) { profileRequestNotice = {message:error.message,error:true}; profileSummary(); notice(error.message, true); log(error.message, true); }
@@ -2560,10 +2560,44 @@ $('downloadLiveLog').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 $('pausePlot').addEventListener('click', () => { paused = !paused; if(paused)waterfallScroll.pause(performance.now());else waterfallScroll.resume(performance.now());$('pausePlot').textContent = paused ? 'Resume plots' : 'Pause plots'; if (!paused && status)renderAnalysis(status.analysis,status.revision);if(!paused)animateWaterfallScroll();requestStatus(); });
-$('useIni').addEventListener('click', () => { try { values = parseIni($('iniEditor').value); buildForm(); dirtyState(true); } catch (error) { notice(error.message, true); } });
+function useProfileIni(ini) {
+  values = parseIni(ini);
+  buildForm();
+  dirtyState(true);
+}
+$('useIni').addEventListener('click', () => {
+  try { useProfileIni($('iniEditor').value); } catch (error) { notice(error.message, true); }
+});
 $('loadIni').addEventListener('click', () => $('importIni').click());
-$('importIni').addEventListener('change', async event => { try { const file = event.target.files[0]; if (!file) return; if (file.size > 12000) throw new Error('INI file exceeds 12 kB.'); const ini = await file.text(); if (!draftEditable()) return; values = parseIni(ini); buildForm(); dirtyState(true); notice('INI imported into draft. Validate and apply before starting.'); } catch (error) { notice(error.message, true); } finally { event.target.value = ''; } });
-$('exportIni').addEventListener('click', () => { const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'})), link = document.createElement('a'); link.href = url; link.download = 'receiver-' + new Date().toISOString().replaceAll(':', '-') + '.ini'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
+$('importIni').addEventListener('change', async event => {
+  const input = event.target;
+  const file = input.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 12000) throw new Error('INI file exceeds 12 kB.');
+    const ini = await file.text();
+    if (!draftEditable()) return;
+    useProfileIni(ini);
+    openQuickRx(false);
+    openProfileSettings('profile');
+    const message = 'INI loaded into the EVO draft. Apply & save to use this profile.';
+    profileRequestNotice = {message, error:false};
+    profileSummary();
+    notice(message);
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    input.value = '';
+  }
+});
+$('exportIni').addEventListener('click', () => {
+  const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'ngene-evo-' + new Date().toISOString().replaceAll(':', '-') + '.ini';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 for (const [id, source] of Object.entries({
   filePreset:'file', hackrfPreset:'hackrf', rtlPreset:'rtlsdr',
   bladePreset:'bladerf', sigePreset:'sige', plutoPreset:'pluto'

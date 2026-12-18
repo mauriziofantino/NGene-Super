@@ -1,6 +1,6 @@
 /** @file test_sbas.c @brief EGNOS wire fields, FEC phase and correction eligibility. */
 #include "ngene/sbas.h"
-#include "navigation/sbas_stream.h"
+#include "receiver/navigation/sbas_stream.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

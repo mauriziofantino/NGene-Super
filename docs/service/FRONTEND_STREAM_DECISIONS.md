@@ -1,7 +1,7 @@
 # Frontend stream and ring decisions
 
 Date: 2026-10-31. Implemented in Evo; Classic is a protocol/numerical reference,
-not modified by this work. This record complements [the DSP options study](DSP_OPTIONS_PLAN.md).
+not modified by this work. See the [current arithmetic plan](PIANO_ARITMETICHE.md) for numerical qualification.
 It records the chosen boundaries so later acquisition/tracking work can change
 implementation without silently changing sample meaning or continuity.
 

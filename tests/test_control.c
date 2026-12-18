@@ -1,8 +1,8 @@
 /** @file test_control.c @brief Lifecycle, persistence and independent recording contracts. */
 #include "ngene/control.h"
 #include "fixtures.h"
-#include "platform/platform.h"
-#include "platform/files.h"
+#include "common/platform/platform.h"
+#include "common/platform/files.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

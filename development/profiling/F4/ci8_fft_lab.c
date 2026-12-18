@@ -37,7 +37,7 @@ static double Seconds(void)
 #endif
 
 #if defined(CI8_LAB_AVX2) || defined(CI8_LAB_COMPACT_AVX2)
-#include "dsp/x86/avx2_available.h"
+#include "common/dsp/x86/avx2_available.h"
 #endif
 #ifdef CI8_LAB_COMPACT_AVX2
 CI8_LAB_WORKSPACE int use_compact_avx2;

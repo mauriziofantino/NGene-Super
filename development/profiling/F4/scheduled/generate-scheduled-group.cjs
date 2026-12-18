@@ -18,8 +18,8 @@ for (const signal of ['gps', 'galileo']) {
   const rows = gps ? 16 : 116;
   const type = gps ? 'TNgGpsSearch' : 'TNgGalileoSearch';
   const prefix = gps ? 'NgAcquisitionGps' : 'NgAcquisitionGalileo';
-  let text = read('src/acquisition/' + signal + '.c')
-    .replace(/^#include "(noise_policy|galileo_codes)\.h"$/gm, '#include "acquisition/$1.h"');
+  let text = read('src/receiver/acquisition/' + signal + '.c')
+    .replace(/^#include "(noise_policy|galileo_codes)\.h"$/gm, '#include "receiver/acquisition/$1.h"');
   text = replace(text, '} ' + type + ';', '    void *pairWorkspace;\n    F4GroupWorker *pairWorker;\n    double *pairPower;\n} ' + type + ';');
   text = replace(text, '    NgSearchFftDestroy(search->fft);',
     '    F4GroupWorkerDestroy(search->pairWorker);\n    ' + prefix +
@@ -56,7 +56,7 @@ for (const signal of ['gps', 'galileo']) {
     '\n#include "scheduled_group_strategy.inc"\n\n' + body);
 }
 
-let pool = read('src/acquisition/acquisition.c');
+let pool = read('src/receiver/acquisition/acquisition.c');
 pool = replace(pool, '    double cpuMark;', '    int pairMode;\n    unsigned pairStarted, pairCompleted;\n    double pairCpu;\n    double cpuMark;');
 pool = replace(pool, '        job->cpuMark = NgThreadCpuSeconds();',
   '        const char *pair = getenv("NGENE_F4_PCPS_GROUP");\n' +
@@ -137,7 +137,7 @@ pool = replace(pool, drain, '        unsigned pending = a->activeJobs;\n' + drai
   '                pending, NgMonotonicSeconds() - stopStart);');
 write('acquisition.c', '#include "scheduled_group.h"\n' + pool);
 
-let dispatch = read('src/core/channel_dispatch.c');
+let dispatch = read('src/receiver/core/channel_dispatch.c');
 const measure = `static unsigned trackHist[20001], trackCount, trackOverMs;
 static double trackMax;
 static uint64_t trackJobs, trackWorkHash = UINT64_C(14695981039346656037);
@@ -205,7 +205,7 @@ main = replace(main, '    NgTrackingBankDestroy(trackingBanks[0]);\n    NgTracki
 write('main.c', '#include "scheduled_group.h"\n' + main);
 
 
-let bank = read('src/tracking/bank.c');
+let bank = read('src/receiver/tracking/bank.c');
 bank = replace(bank, '    int haveWindow;', '    int f4FixedTracking;\n    int haveWindow;');
 bank = replace(bank, 'static int Frame(TNgChannelPool *pool,', '#include "fixed_tracking.inc"\n\n' +
   'static int Frame(TNgChannelPool *pool,');

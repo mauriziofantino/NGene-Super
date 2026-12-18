@@ -1,7 +1,7 @@
 /** @file test_bladerf.c @brief Native SC16 Q11/SC8 Q7 and timestamp integrity fixture; no RF
  * hardware. */
-#include "frontend/bladerf_adapter.h"
-#include "platform/platform.h"
+#include "common/frontend/bladerf_adapter.h"
+#include "common/platform/platform.h"
 #include <libbladeRF.h>
 #include <stdlib.h>
 #include <string.h>

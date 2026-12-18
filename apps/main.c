@@ -1,5 +1,5 @@
-#include "tracking/bank.h"
-#include "platform/files.h"
+#include "receiver/tracking/bank.h"
+#include "common/platform/files.h"
 /** @file main.c
  * @brief NGene command-line and embedded console entry point.
  */
@@ -8,7 +8,7 @@
 #include "ngene/build.h"
 #include "ngene/dsp/fft.h"
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
-#include "dsp/x86/avx2_available.h"
+#include "common/dsp/x86/avx2_available.h"
 #endif
 #ifdef NGENE_HAVE_WEB
 #include "ngene/web.h"

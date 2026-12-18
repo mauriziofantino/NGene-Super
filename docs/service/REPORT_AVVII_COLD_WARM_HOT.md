@@ -35,4 +35,4 @@ La stima prodotta per filtrare la PCPS nel commit pubblicato era un percorso sep
 
 ## Evidenza
 
-Lo speedup di acquisizione e il tempo al primo fix su RF non sono stati misurati per questa modifica. I punti di ingresso sono il [coarse GPS](../../src/acquisition/gps.c), il [coarse Galileo e BeiDou](../../src/acquisition/galileo.c), la [selezione del percorso PVT](../../src/tracking/bank.c) e la [ricostruzione del tempo di codice](../../src/tracking/assistance.c).
+Lo speedup di acquisizione e il tempo al primo fix su RF non sono stati misurati per questa modifica. I punti di ingresso sono il [coarse GPS](../../src/receiver/acquisition/gps.c), il [coarse Galileo e BeiDou](../../src/receiver/acquisition/galileo.c), la [selezione del percorso PVT](../../src/receiver/tracking/bank.c) e la [ricostruzione del tempo di codice](../../src/receiver/tracking/assistance.c).

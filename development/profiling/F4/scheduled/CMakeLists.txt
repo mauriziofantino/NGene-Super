@@ -9,17 +9,17 @@ get_filename_component(evo "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
 find_program(NODE_EXECUTABLE node REQUIRED)
 set(generator "${CMAKE_CURRENT_SOURCE_DIR}/../generate-ci8-pcps.cjs")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${generator}" "${evo}/src/dsp/search.c")
+    "${generator}" "${evo}/src/common/dsp/search.c")
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/f4")
 execute_process(COMMAND "${NODE_EXECUTABLE}" "${generator}" "${generated}"
     WORKING_DIRECTORY "${evo}" COMMAND_ERROR_IS_FATAL ANY)
 
 add_subdirectory("${evo}" engine EXCLUDE_FROM_ALL)
 get_target_property(dsp_sources ngene_dsp SOURCES)
-if(NOT "src/dsp/search.c" IN_LIST dsp_sources)
+if(NOT "src/common/dsp/search.c" IN_LIST dsp_sources)
     message(FATAL_ERROR "F4 replay could not locate EVO's search kernel")
 endif()
-list(REMOVE_ITEM dsp_sources "src/dsp/search.c")
+list(REMOVE_ITEM dsp_sources "src/common/dsp/search.c")
 list(APPEND dsp_sources "${generated}/dsp/search.c")
 set_property(TARGET ngene_dsp PROPERTY SOURCES "${dsp_sources}")
 add_subdirectory(".." kernels EXCLUDE_FROM_ALL)
@@ -40,7 +40,7 @@ if(WIN32 AND f4_has_avx2)
     set(batch_generator "${CMAKE_CURRENT_SOURCE_DIR}/generate-batch.cjs")
     set(batch_generated "${CMAKE_CURRENT_BINARY_DIR}/batch")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${batch_generator}"
-        "${evo}/src/acquisition/gps.c" "${evo}/src/acquisition/galileo.c")
+        "${evo}/src/receiver/acquisition/gps.c" "${evo}/src/receiver/acquisition/galileo.c")
     execute_process(COMMAND "${NODE_EXECUTABLE}" "${batch_generator}" "${batch_generated}"
         WORKING_DIRECTORY "${evo}" COMMAND_ERROR_IS_FATAL ANY)
     foreach(lab ngene_f4_pcps_phases ngene_f4_pcps_batch)
@@ -65,8 +65,8 @@ if(WIN32 AND f4_has_avx2)
     set(group_generator "${CMAKE_CURRENT_SOURCE_DIR}/generate-scheduled-group.cjs")
     set(group_generated "${CMAKE_CURRENT_BINARY_DIR}/group")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${group_generator}"
-        "${evo}/apps/main.c" "${evo}/src/acquisition/acquisition.c"
-        "${evo}/src/core/channel_dispatch.c" "${evo}/src/tracking/bank.c")
+        "${evo}/apps/main.c" "${evo}/src/receiver/acquisition/acquisition.c"
+        "${evo}/src/receiver/core/channel_dispatch.c" "${evo}/src/receiver/tracking/bank.c")
     execute_process(COMMAND "${NODE_EXECUTABLE}" "${group_generator}" "${group_generated}"
         WORKING_DIRECTORY "${evo}" COMMAND_ERROR_IS_FATAL ANY)
     add_executable(ngene_f4_group_replay scheduled_group.c

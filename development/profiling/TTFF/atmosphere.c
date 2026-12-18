@@ -1,6 +1,6 @@
 /** @file atmosphere.c @brief Re-solve identical local RF epochs outside the receiver. */
 #include "ngene/pvt.h"
-#include "src/platform/platform.h"
+#include "src/common/platform/platform.h"
 #include <stdio.h>
 #include <string.h>
 

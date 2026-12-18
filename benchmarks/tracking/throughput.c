@@ -1,7 +1,7 @@
 /** @file throughput.c @brief Isolated tracking load probe; no RF or receiver instrumentation. */
 #include "ngene/tracking.h"
-#include "platform/platform.h"
-#include "core/channel_dispatch.h"
+#include "common/platform/platform.h"
+#include "receiver/core/channel_dispatch.h"
 #include <stdio.h>
 #include <stdlib.h>
 

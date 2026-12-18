@@ -51,7 +51,7 @@ Classic `asmFolder/prnTable.c:InitPrnTable` explicitly loads
 `otherData/Galileo_E1b_codes.dat`, despite the generic `E1_BC` enum. Its
 `codesFileFormat.txt` specifies 4092 chips, two representations per PRN, and no
 subcarrier in that file. EVO packs the bipolar primary codes losslessly; source
-SHA256 is recorded in `src/acquisition/galileo_codes.h`. The test's separate binary
+SHA256 is recorded in `src/receiver/acquisition/galileo_codes.h`. The test's separate binary
 fixture is the original bipolar record for PRN 7, not a sampled production replica.
 
 Classic's `carrierTable.c`, `refinement.c` and `confirmation.c` combine the primary

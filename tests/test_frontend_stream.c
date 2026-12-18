@@ -2,8 +2,8 @@
 #include "ngene/capture.h"
 #include "ngene/receiver.h"
 #include "ngene/conditioning.h"
-#include "frontend/sige.h"
-#include "platform/platform.h"
+#include "common/frontend/sige.h"
+#include "common/platform/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

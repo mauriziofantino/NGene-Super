@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 const output = process.argv[2];
 assert(output, 'Pass the build directory generated/pcps-profile');
-const source = fs.readFileSync('src/dsp/search.c', 'utf8');
+const source = fs.readFileSync('src/common/dsp/search.c', 'utf8');
 const start = source.indexOf('int NgSearchIntegerCode(');
 const end = source.indexOf('/** Integer transforms', start);
 assert(start >= 0 && end > start);

@@ -1,6 +1,6 @@
 /* Exercise the shared PSD worker with deterministic CI8 Welch bursts. */
 #include "ngene/analysis.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
