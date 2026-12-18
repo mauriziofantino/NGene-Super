@@ -54,10 +54,12 @@ GPS L1 C/A demo against the [acceptance plan](GENERATORE_GNSS_VALIDAZIONE.md).
 
 ### SDR and stream qualification
 
-Continue S3 with a long Linux comparison of SiGe and direct HackRF using the
-[live procedure](validation/EVO_S3_LIVE_LINUX.md). Qualify the R820T candidate
-against the SDK when hardware is available. The [SDR plan](PIANO_SDR_RX_TX_SOL.md)
-tracks the remaining bladeRF, Pluto, digital output, TX and concurrency work.
+Close the remaining [Linux S3 HackRF clock-reference comparison](validation/EVO_HACKRF_COMMON_MODE_LINUX_2026-12-18.md)
+with matched live RX runs. Record the CLKIN source, carry the I/Q and firmware
+continuity measurements through the event and verify sustained TOW and PVT on
+the selected reference. Qualify the R820T candidate against the SDK when hardware is
+available. The [SDR plan](PIANO_SDR_RX_TX_SOL.md) tracks the remaining
+bladeRF, Pluto, digital output, TX and concurrency work.
 
 ### GPS L1C
 

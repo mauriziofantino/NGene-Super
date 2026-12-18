@@ -1,7 +1,7 @@
 # Project status and implementation principles
 
 Last reviewed: 2026-12-18
-Repository baseline: `9832b22` and the current SDR migration worktree
+Validated Linux RX baseline: `864fb54`
 
 This is the concise, current project handoff for contributors. The roadmap contains
 the accepted direction; subsystem documents contain detailed contracts and evidence.
@@ -41,14 +41,20 @@ false carrier recovery. A separate capture shows a real common frequency step.
 The bundled Windows HackRF library now queues 16 USB reads. The adapter rejects
 the observed repeat pattern and arms firmware overrun protection where available.
 SiGe queues 512 reads. The default live stop policy rejects discontinuities
-before publication. The SiGe change awaits physical qualification. Unreported
+before publication. The Linux runs below exercised the new SiGe queue. Unreported
 losses on devices without sample timestamps remain possible.
 
-Short S3 live runs on Linux exercised SiGe and direct HackRF with GNSS active.
-The HackRF log reports zero transport errors and repeated losses of lock on
-individual channels. Continuous I/Q analysis and long-duration qualification
-remain open. System health exports the applied profiles, receiver snapshots
-and final transport state.
+The Linux S3 runs maintained qualified PVT on SiGe through the evaluated
+Cold and Assisted/Kalman Static intervals. HackRF One lost PVT in both modes.
+A diagnostic build reproduced the loss with matching sample fingerprints
+from the USB callback through the tracking dispatch. Raw I/Q showed a common
+carrier excursion and a coherent change in code-delay slope. An offline
+counterfactual preserved lock over that event by removing the measured
+carrier excursion. The physical clock-reference comparison and sustained
+HackRF qualification remain open. System health exports the applied profiles,
+receiver snapshots and final transport state.
+
+[Linux evidence](validation/EVO_HACKRF_COMMON_MODE_LINUX_2026-12-18.md) ·
 [Linux live procedure](validation/EVO_S3_LIVE_LINUX.md).
 
 The digital GNSS generator is at design review. The proposed first demo feeds GPS L1 C/A I/Q to a Cold receiver through local digital loopback. Generator throughput and end-to-end accuracy have yet to be measured. [Feasibility and scope](GENERATORE_GNSS.md) · [Acceptance plan](GENERATORE_GNSS_VALIDAZIONE.md).
