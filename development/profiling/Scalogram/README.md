@@ -338,7 +338,7 @@ Linux and macOS verification remains pending.
 
 Generate the audit translation unit with `generate_rounding_ab.cmake`
 and link as for the diagnostic budget. For the paired benchmark, compile
-the baseline `src/dsp/fft/fft.c` from the revision above as a separate unit,
+the baseline `src/common/dsp/fft/fft.c` from the revision above as a separate unit,
 renaming its six public `NgFft*` definitions with the `NgPreviousFft` prefix.
 Use the same FFT backend flags for both units, add that object when linking,
 and define `NGENE_PSD_AB_PREVIOUS` for the audit unit.

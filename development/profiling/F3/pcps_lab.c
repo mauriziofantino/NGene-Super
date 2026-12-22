@@ -1,6 +1,6 @@
 /** Windows lab. Scenario 4 profiles one lane, scenario 5 times uninstrumented searches. */
 #include "pcps_lab.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <stdio.h>
 #include <string.h>
 

@@ -12,6 +12,6 @@
 [ 85%] Built target ngene_control_tests
 [ 90%] Built target ngene_tests
 [ 92%] Building C object CMakeFiles/ngene.dir/generated/web_assets.c.o
-[ 95%] Building C object CMakeFiles/ngene.dir/src/web/server.c.o
+[ 95%] Building C object CMakeFiles/ngene.dir/src/service/web/server.c.o
 [ 97%] Linking C executable ngene
 [100%] Built target ngene

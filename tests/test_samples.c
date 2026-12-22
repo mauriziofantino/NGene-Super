@@ -4,7 +4,7 @@
 #include "fixtures.h"
 #include "ngene/conditioning.h"
 #include "ngene/frontend.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

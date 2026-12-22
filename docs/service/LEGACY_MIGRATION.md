@@ -16,10 +16,10 @@ The original archive remains separate from the first-increment package and is pr
 
 | NGene basis | Destination/responsibility | Status and required work |
 |---|---|---|
-| receiver/ngene.c, receiver/channelManager.c | src/core/, channel API | First I/Q engine implemented. Progressively recover useful assignment, scheduling, and control logic; adapt offsets to the new common advancement. |
-| frontEnd/circularBuffer.c and its header | src/stream/ | New complex ring implemented. Preserves the shared-stream principle; leases and gaps are explicit. |
-| frontEnd/ | src/frontend/ | Native HackRF implemented. Retired drivers are not included in the new target. Additional native adapters will follow. |
-| asmFolder/arrays.c, asmFolder/fft.c and other textually included kernels | src/dsp/ and include/ngene/dsp/ | Internal FFT already adapted and verified, with reference and SSE2/NEON kernels. Separate mathematical library for transforms, statistics, and power. Mixers, replicas, and correlations still need migration with explicit numerical contracts. |
+| receiver/ngene.c, receiver/channelManager.c | src/receiver/core/, channel API | First I/Q engine implemented. Progressively recover useful assignment, scheduling, and control logic; adapt offsets to the new common advancement. |
+| frontEnd/circularBuffer.c and its header | src/common/stream/ | New complex ring implemented. Preserves the shared-stream principle; leases and gaps are explicit. |
+| frontEnd/ | src/common/frontend/ | Native HackRF implemented. Retired drivers are not included in the new target. Additional native adapters will follow. |
+| asmFolder/arrays.c, asmFolder/fft.c and other textually included kernels | src/common/dsp/ and include/ngene/dsp/ | Internal FFT already adapted and verified, with reference and SSE2/NEON kernels. Separate mathematical library for transforms, statistics, and power. Mixers, replicas, and correlations still need migration with explicit numerical contracts. |
 | acquisition/ | Future acquisition module | Start from the existing coarse search, refinements, confirmation, and noncoherent sums. Separate state, workspace, and sample access. |
 | tracking/ | Future tracking module | Migrate GPS/Galileo, discriminators, loops, and accumulators. Adapt mixers and correlators to I/Q; add the agreed holdover and reacquisition. |
 | utilityGnss/ | Future signal, time, and navigation services | Selectively recover codes, parsing, and message decoding. Separate shared data and per-channel state; check individual file provenance. |
@@ -43,7 +43,7 @@ FAST/PRECISE, integer FFT, acquisition, tracking, and PVT are neither blindly re
 
 ## FFT migration — v0.3.0
 
-`asmFolder/fft.c`, `fft.h`, and the SSE2 macros in `simd.h` were analyzed for the new `src/dsp/fft/fft.c` kernel with separate SSE2/NEON butterflies. Radix-2, bit reversal, complex signed16, and Q14 twiddles are retained; register management, ABI, headroom, and scaling position change. This is not a wrapper around the old source, nor a replacement already verified in acquisition/tracking. See the [detailed analysis](FFT_REVIEW.md) and numerical tests.
+`asmFolder/fft.c`, `fft.h`, and the SSE2 macros in `simd.h` were analyzed for the new `src/common/dsp/fft/fft.c` kernel with separate SSE2/NEON butterflies. Radix-2, bit reversal, complex signed16, and Q14 twiddles are retained; register management, ABI, headroom, and scaling position change. This is not a wrapper around the old source, nor a replacement already verified in acquisition/tracking. See the [detailed analysis](FFT_REVIEW.md) and numerical tests.
 
 ## Galileo E1-B acquisition API — 2026-11-12
 

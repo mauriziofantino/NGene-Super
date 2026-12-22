@@ -2,7 +2,7 @@
 #include "ngene/dsp/search.h"
 #include "ngene/dsp/tracking_replica.h"
 #include "ngene/dsp/gps_ca.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #define PROFILE(label, operation)                                                                  \

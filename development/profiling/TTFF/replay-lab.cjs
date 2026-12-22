@@ -22,17 +22,17 @@ function insert(file,anchor,code) {
   fs.writeFileSync(name,source.replace(anchor,()=>code));
 }
 // The development process runs a single stream at a time.
-insert('src/core/receiver.c','#include <stdlib.h>',String.raw`
+insert('src/receiver/core/receiver.c','#include <stdlib.h>',String.raw`
 #include <stdlib.h>
 #include <stdio.h>
 static unsigned long long histogram[5001];
 static double maxUs, sumUs;
 static unsigned long long overMs, countCalls;
 `);
-insert('src/core/receiver.c','    TNgIqView window;\n    size_t k;',String.raw`    const double begin = NgMonotonicSeconds();
+insert('src/receiver/core/receiver.c','    TNgIqView window;\n    size_t k;',String.raw`    const double begin = NgMonotonicSeconds();
     TNgIqView window;
     size_t k;`);
-insert('src/core/receiver.c','    NgRingRelease(ring);\n    return NG_OK;',String.raw`    NgRingRelease(ring);
+insert('src/receiver/core/receiver.c','    NgRingRelease(ring);\n    return NG_OK;',String.raw`    NgRingRelease(ring);
     const double us = (NgMonotonicSeconds() - begin) * 1e6;
     if (us >= 0) {
         ++histogram[us >= 5000 ? 5000 : (unsigned)us];
@@ -42,7 +42,7 @@ insert('src/core/receiver.c','    NgRingRelease(ring);\n    return NG_OK;',Strin
         ++countCalls;
     }
     return NG_OK;`);
-insert('src/core/receiver.c','    stats->ringHighWater = NgRingHighWater(ring);\n    free(assembly);',String.raw`    stats->ringHighWater = NgRingHighWater(ring);
+insert('src/receiver/core/receiver.c','    stats->ringHighWater = NgRingHighWater(ring);\n    free(assembly);',String.raw`    stats->ringHighWater = NgRingHighWater(ring);
     free(assembly);
     unsigned long long cumulative = 0;
     for (unsigned bin = 0; bin <= 5000; ++bin) {
@@ -54,13 +54,13 @@ insert('src/core/receiver.c','    stats->ringHighWater = NgRingHighWater(ring);\
             break;
         }
     }`);
-insert('src/tracking/bank.c','#include <stdlib.h>','#include <stdlib.h>\n#include <stdio.h>');
+insert('src/receiver/tracking/bank.c','#include <stdlib.h>','#include <stdlib.h>\n#include <stdio.h>');
 const fields=['toe','sqrtA','eccentricity','meanAnomaly0','deltaN','capitalOmega0','i0','omega','capitalOmegaDot','iDot','capitalCuc','capitalCus','capitalCrc','capitalCrs','capitalCic','capitalCis','axisRate','meanMotionRate'];
 const clock=['toc','af[0]','af[1]','af[2]','tGroupDelay','bgd_E1E5a','bgd_E1E5b','beidouDataIsc'];
 const anchor=version==='base'?'pool->config.preferGpsL1c, NgEgnosCorrections(pool->egnos), solution);':
   'job->config.preferGpsL1c, corrections, solution);';
 const compat=version==='base'?'':'\n    const TNgPvtJob *pool = job;';
-insert('src/tracking/bank.c',anchor,anchor+compat+String.raw`
+insert('src/receiver/tracking/bank.c',anchor,anchor+compat+String.raw`
     if (!solution->available) return;
     for (unsigned slot = 0; slot < 64; ++slot) {
         const TNgTrackingSnapshot *ch = channels + slot;
@@ -80,21 +80,21 @@ insert('src/tracking/bank.c',anchor,anchor+compat+String.raw`
     }`);
 if(version==='atmosphere') {
   const dump=anchor+compat;
-  insert('src/tracking/bank.c',dump,dump+String.raw`
+  insert('src/receiver/tracking/bank.c',dump,dump+String.raw`
     const char *path = getenv("NGENE_LAB_EPOCHS");
     FILE *stream = path ? fopen(path, "ab") : NULL;
     if (!stream || fwrite(&pool->epoch,sizeof(pool->epoch),1,stream)!=1 ||
         fwrite(&pool->expected,sizeof(pool->expected),1,stream)!=1 ||
         fwrite(&pool->sampleRate,sizeof(pool->sampleRate),1,stream)!=1 ||
         fwrite(channels,sizeof(*channels),64,stream)!=64 || fclose(stream)) abort();`);
-  insert('src/navigation/pvt.c','#include <float.h>','#include <float.h>\nint ngLabTropo = 1;');
-  insert('src/navigation/pvt.c','tropo = Troposphere(elevation, height);','tropo = ngLabTropo ? Troposphere(elevation, height) : 0;');
+  insert('src/receiver/navigation/pvt.c','#include <float.h>','#include <float.h>\nint ngLabTropo = 1;');
+  insert('src/receiver/navigation/pvt.c','tropo = Troposphere(elevation, height);','tropo = ngLabTropo ? Troposphere(elevation, height) : 0;');
   fs.copyFileSync(path.join(__dirname,'atmosphere.c'),path.join(dir,'atmosphere.c'));
   fs.appendFileSync(path.join(dir,'CMakeLists.txt'),'\nadd_executable(atmosphere atmosphere.c)\ntarget_link_libraries(atmosphere PRIVATE ngene_core)\n');
 }
-if(version==='work'||version==='atmosphere')insert('src/tracking/bank.c','#define NG_BANK_BATCH_MS 1u','#define NG_BANK_BATCH_MS 4u');
+if(version==='work'||version==='atmosphere')insert('src/receiver/tracking/bank.c','#define NG_BANK_BATCH_MS 1u','#define NG_BANK_BATCH_MS 4u');
 if(['work','single','atmosphere'].includes(version)){
-  insert('src/tracking/bank.c',`    job->ready = 1;
+  insert('src/receiver/tracking/bank.c',`    job->ready = 1;
     job->done = 0;
     NgConditionSignal(&job->wake);
     NgMutexUnlock(&job->mutex);`,`    ComputePoolPvt(job);

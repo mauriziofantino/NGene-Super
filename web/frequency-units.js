@@ -1,8 +1,8 @@
 /* Display units only; receiver profiles and APIs retain integer hertz. */
 const units = {
   'frontend.signal_frequency_hz': {scale:1e9, decimals:9, unit:'GHz'},
-  'frontend.center_frequency_hz': {scale:1e6, decimals:6, unit:'MHz'},
-  'frontend.sample_rate_hz': {scale:1e6, decimals:6, unit:'Msps'},
+  'frontend.center_frequency_hz': {scale:1e9, decimals:9, unit:'GHz'},
+  'frontend.sample_rate_hz': {scale:1e6, decimals:6, unit:'MHz'},
   'hackrf.bandwidth_hz': {scale:1e6, decimals:6, unit:'MHz'}
 };
 

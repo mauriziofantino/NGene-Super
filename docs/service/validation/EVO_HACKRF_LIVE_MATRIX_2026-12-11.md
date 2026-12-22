@@ -27,13 +27,13 @@ dei soli file diagnostici sotto `build/`.
    all'epoca di misura, poi valuta geometria, convergenza e residui.
 
 Punti verificati nel codice:
-[adattatore](../../../src/frontend/hackrf.c),
-[ingress](../../../src/frontend/ingress.c),
-[worker comune](../../../src/frontend/common.c),
-[ring](../../../src/stream/ring.c),
-[receiver](../../../src/core/receiver.c),
-[tracking](../../../src/tracking/tracking.c),
-[PVT](../../../src/navigation/pvt.c).
+[adattatore](../../../src/common/frontend/hackrf.c),
+[ingress](../../../src/common/frontend/ingress.c),
+[worker comune](../../../src/common/frontend/common.c),
+[ring](../../../src/common/stream/ring.c),
+[receiver](../../../src/receiver/core/receiver.c),
+[tracking](../../../src/receiver/tracking/tracking.c),
+[PVT](../../../src/receiver/navigation/pvt.c).
 
 La coda nativa e il ring comune hanno ciascuno 128 slot nel profilo
 provato. Il campo web `ingress_overflow_events` riflette il ring comune

@@ -1,7 +1,7 @@
 /* Test executable only: deterministic measurements behind the real HTTP worker.
  * Does not open hardware. Never linked into the delivered ngene application. */
 #include "ngene/calibration.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <string.h>
 
 int NgGainCalibrateControlled(const TNgConfig *config, TNgGainCalibration *result,

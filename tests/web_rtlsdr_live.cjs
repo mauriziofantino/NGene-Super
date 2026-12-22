@@ -27,8 +27,14 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
    assert(Date.now()-started<300000,'Full calibration exceeded five minutes');
   }
   fs.writeFileSync(path.join(dir,'calibration.json'),JSON.stringify({...job,stop_ms:stopMs,wall_seconds:(Date.now()-started)/1000},null,2));
-  const expected=source==='rtlsdr'?756:/2839/.test(caps.gain_policy)?252:/2831/.test(caps.gain_policy)?192:384;
-  assert.equal(job.state,'completed',job.error);assert.equal(job.tested,expected*3);assert.equal((await get('config')).revision,config.revision);
+  const expected = source === 'rtlsdr'
+    ? new Set(caps.tuner_gains_tenths_db).size * (caps.e4000_if_gain_available ? 54 : 1)
+    : /2839/.test(caps.gain_policy) ? 252 : /2831/.test(caps.gain_policy) ? 192 : 384;
+  assert.equal(job.state, 'completed', job.error);
+  assert(job.tested > 0, 'Calibration must measure at least one setting');
+  if (source === 'rtlsdr') assert.equal(job.skipped_continuity, 0);
+  assert.equal(job.tested / 3 + job.skipped_continuity, expected);
+  assert.equal((await get('config')).revision, config.revision);
   if(process.env.NGENE_EXPECT_HIGH_LNA==='1'&&source==='hackrf')assert(job.accepted&&job.lna_gain_db>=32,'An accepted high-LNA setting must outrank low-LNA/high-VGA loading');
   const opened=await post('frontend/capabilities',{ini});assert.equal(opened.device_serial,caps.device_serial,'SDR must be released after completion');
   console.log(JSON.stringify({state:job.state,accepted:job.accepted,settings:job.tested/3,seconds:(Date.now()-started)/1000,rms:job.rms_fraction,lna:job.lna_gain_db,vga:job.vga_gain_db,amp:job.rf_amp,rf:job.rtl_gain_tenths_db,if:job.rtl_if_gain_db,dir}));

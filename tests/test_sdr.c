@@ -1,6 +1,6 @@
 /** @file test_sdr.c @brief Native-format ingress ownership, loss accounting and pipeline
  * regressions. */
-#include "frontend/ingress.h"
+#include "common/frontend/ingress.h"
 #include "ngene/receiver.h"
 #include "ngene/capture.h"
 #include "ngene/analysis.h"
@@ -226,8 +226,9 @@ static void TestConcurrent(TNgSampleFormat format)
 /** @brief Exercise native recording, per-file metadata and exact replay through the existing
  * engine.
  * @param format Native IQ representation; SC16 extreme values must survive byte-for-byte.
+ * @param recordNative Nonzero for the source tap, zero for assembled engine windows.
  */
-static void TestPipeline(TNgSampleFormat format)
+static void TestPipeline(TNgSampleFormat format, int recordNative)
 {
     TNgConfig config, replay;
     TNgFrontend source = {0};
@@ -258,7 +259,7 @@ static void TestPipeline(TNgSampleFormat format)
     config.runSeconds = 0;
     config.windowSamples = 4;
     config.recordingEnabled = 1;
-    config.recordingPreConditioning = 1;
+    config.recordingPreConditioning = recordNative;
     CHECK(NgFrontendOpenNative(&config, &source, &error) == NG_OK);
     CHECK(NgReceiverRun(&config, &source, &bypass, NULL, 0, NULL, NULL, &stats, &error) == NG_OK);
     NgFrontendDestroy(&source);
@@ -460,7 +461,8 @@ int main(int argc, char **argv)
          format = (TNgSampleFormat)(format + 1)) {
         TestIngress(format);
         TestConcurrent(format);
-        TestPipeline(format);
+        TestPipeline(format, 1);
+        TestPipeline(format, 0);
         TestDiagnostics(format);
     }
     puts("PASS native CI8/CU8/SC16 Q11 ingress, 60,000 concurrent blocks, exact recording/replay "

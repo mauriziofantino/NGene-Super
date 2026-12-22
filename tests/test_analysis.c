@@ -1,6 +1,6 @@
 /** @file test_analysis.c @brief DSP worker, power calibration, histograms and runtime changes. */
 #include "ngene/analysis.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

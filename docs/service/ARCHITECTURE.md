@@ -30,35 +30,29 @@ The thread running `NgReceiverRun()` acquires frontend blocks, applies condition
 
 ## Module and library boundaries
 
-| Responsibility | Sources/API | Boundary |
+| Area | Sources | Responsibility |
 |---|---|---|
-| Engine | `src/core/`, `receiver.h`, `channel.h` | Window order, leases, dispatch, transitions, stop, and shutdown |
-| Frontend | `src/frontend/`, `frontend.h` | Sample acquisition and native adapters; no tracking logic |
-| Conditioning | `src/conditioning/`, `conditioning.h` | Shared transformation before the ring, with its own temporal state |
-| Future GNSS algorithms | Acquisition/tracking behind `TNgChannelOps` | Per-channel state and workspace; no independent ring cursor |
-| Mathematics | `src/dsp/`, `include/ngene/dsp/` | Numerical functions and plans; independent of drivers, GUI, and scheduler |
-| Observation/recording | `src/analysis/`, `src/recording/` | Bounded queues/workspaces and independent workers |
-| Control/presentation | `src/control/`, `src/web/`, `web/` | Commands and snapshots; no GNSS processing in HTTP threads |
-| Platform | `src/platform/` | Portable threads, mutexes, conditions, clocks, and filesystem |
+| GNSS receiver | [src/receiver](../../src/receiver/) | Channel engine and dispatcher, acquisition, tracking, navigation, observables and PVT |
+| Signal Monitoring | [src/monitoring](../../src/monitoring/) | Spectrum, Zoom FFT, waterfalls, I/Q statistics and diagnostic workers |
+| Signal Generator | [src/generator](../../src/generator/) | Browser scenario editor and entry point for the planned native generator |
+| Shared libraries | [src/common](../../src/common/) | DSP and CPU kernels, sample formats and rings, frontends, conditioning, recording, configuration and platform services |
+| EVO service | [src/service](../../src/service/) and [web](../../web/) | Shared session lifecycle, REST/WebSocket transport and workspace presentation |
 
-CMake dependencies now make mathematics reusable without linking frontends or controllers:
+The service owns the active input, recording and module lifecycle. Monitoring
+receives borrowed sample windows from the shared input. Its CMake target
+NGene::Monitoring depends on the platform and DSP libraries. Its standalone
+test uses those same libraries and needs no receiver, frontend or controller.
+The current engine target also links the monitor library to validate and
+serialize the shared profile. GNSS tracking and navigation remain separate
+library targets. Public headers continue to live in include/ngene.
 
-```mermaid
-flowchart TD
-    App[CLI or Web] --> Control[ngene_control]
-    App --> Engine[ngene_core / NGene::Engine]
-    Control --> Engine
-    Engine --> Dsp[ngene_dsp / NGene::Dsp]
-    Engine --> Platform[ngene_platform / NGene::Platform]
-    Dsp --> Base[ngene_base / NGene::Base]
-    Platform --> Base
-```
+The EVO configuration holds shared RX, recording, monitor and GNSS settings.
+Load INI and Save INI are available in the global console header.
 
-`ngene_base` contains common errors, avoiding a circular DSP→engine dependency.
-`ngene_dsp` does not depend on threads or device libraries. The FFT test links DSP and
-the test platform directly, without `ngene_core`. Other modules retain C interfaces and
-separate directories, although still grouped in the `ngene_core` target.
-Further library separation will be useful when they have independent consumers.
+Windows x64 verification used MSVC Release with direct HackRF and RTL-SDR RX
+and SiGe enabled. All 39 CTest checks passed across the initial run and
+isolated reruns. Browser replay verified EVO profile import, export and
+reconnection. Native Linux and macOS verification is pending.
 
 ## Concurrency and core selection
 
@@ -107,9 +101,9 @@ distribute an overall worker budget between them.
 
 | Family | Public header | Implementation |
 |---|---|---|
-| Transforms | `ngene/dsp/fft.h` | `src/dsp/fft/` and private kernels in `x86/`, `arm/` |
-| I/Q statistics | `ngene/dsp/statistics.h` | `src/dsp/statistics/moments.c` |
-| Complex power | `ngene/dsp/power.h` | `src/dsp/power/power.c` |
+| Transforms | `ngene/dsp/fft.h` | `src/common/dsp/fft/` and private kernels in `x86/`, `arm/` |
+| I/Q statistics | `ngene/dsp/statistics.h` | `src/common/dsp/statistics/moments.c` |
+| Complex power | `ngene/dsp/power.h` | `src/common/dsp/power/power.c` |
 
 `ngene/dsp/sample_ops.h` remains the compatible umbrella header. Primitive formulas,
 references, and SIMD loops were separated without modification. Correlation, NCO/mixing,
@@ -131,33 +125,6 @@ Every family documents ranges, scaling, alignment, aliasing, remainders, and ove
 its headers. FFT plans are immutable and shareable; each call uses disjoint buffers.
 Precision and parallelism are separate: additional workers change neither the internal
 arithmetic order of an FFT nor its bit-exact contract.
-
-## Proposed structure for upcoming integrations
-
-```text
-src/
-  core/           engine, windows, states, and dispatcher
-  frontend/       transport and file adapters
-  conditioning/   shared stages before the ring
-  stream/         formats, indices, ring, and leases
-  dsp/            mathematics by family and private CPU kernels
-  acquisition/    future: search, refinement, confirmation
-  tracking/       future: correlators, loops, holdover, and reacquisition
-  navigation/     future: decoding and navigation data
-  observables/    future: measurements at common epochs
-  pvt/            future: navigation solution
-  analysis/       asynchronous diagnostics
-  recording/      asynchronous recording and metadata
-  control/        session lifecycle
-  platform/       OS services
-  web/            HTTP/WebSocket adapter
-```
-
-The channel adapter will receive the window from the engine and invoke acquisition or
-tracking according to state. The engine will retain scheduling, time, and transitions;
-GNSS modules will retain algorithms, accumulators, and workspace. Migration starts from the
-original kernels and algorithms documented in [LEGACY_MIGRATION.md](LEGACY_MIGRATION.md),
-with replay tests before connecting observables and PVT.
 
 ## Memory and time
 
@@ -213,13 +180,13 @@ Stop and destroy run outside the callback. The recorder drains its queue and clo
 
 ## Platform and format boundaries
 
-`src/platform/` isolates Win32/POSIX services used by the engine. Device adapters and CPU kernels retain private dependencies. Operational code is C11. Existing DSP APIs already declare natural alignment, remainders, scaling, and accumulations; future families must do the same.
+`src/common/platform/` isolates Win32/POSIX services used by the engine. Device adapters and CPU kernels retain private dependencies. Operational code is C11. Existing DSP APIs already declare natural alignment, remainders, scaling, and accumulations; future families must do the same.
 
 CI8 belongs to the HackRF path; RTL-SDR uses CU8, and bladeRF preserves CI8 or SC16 Q11. Native format is explicit in descriptors and views, with units in complex pairs. Future filters, mixers, and multibit channels will need their own numerical and timing contracts.
 
 ## Control and observation (v0.2.0)
 
-`apps/main.c` selects CLI or Web in the same executable. `src/control/` implements lifecycle without HTTP types; `src/web/` translates REST/WebSocket into C calls; `web/` contains only presentation and commands. CMake embeds Web resources at compile time. `ngene_core`, `ngene_control`, and `ngene_http` are library targets, not separate processes.
+`apps/main.c` selects CLI or Web in the same executable. `src/service/control/` implements lifecycle without HTTP types; `src/service/web/` translates REST/WebSocket into C calls; `web/` contains only presentation and commands. CMake embeds Web resources at compile time. `ngene_core`, `ngene_control`, and `ngene_http` are library targets, not separate processes.
 
 The controller has a manager thread and at most one engine thread. HTTP threads do not run reception loops. The manager serializes start, stop, and recorder opening/closing. `NgReceiverRunEx()` hooks communicate startup, progress, and windows; `NgReceiverRun()` remains the original wrapper. The window callback copies data to the recorder queue and submits pre/post taps to diagnostics. It performs no disk or network I/O. The recorder has a separate lifetime mutex; diagnostics and progress use try-lock. The browser reads snapshots up to 30 Hz without receiving raw I/Q.
 
@@ -229,7 +196,7 @@ Start recording publishes the new recorder between complete windows. Stop record
 
 The destination selected in the GUI belongs to the computer running the NGene process. The persistent-profile directory remains separate. The file list concerns the currently configured destination and survives restart because it reads the filesystem. To return to recordings in another directory, select it while the receiver is stopped. HTTP transfer reads only closed recording files; it is not a live-stream consumer.
 
-`src/analysis/` now implements spectral observation using the internal integer FFT, a dedicated worker, and runtime configuration. The GUI presents results and the waterfall. [ANALYSIS.md](ANALYSIS.md) describes burst and statistics semantics.
+`src/monitoring/` now implements spectral observation using the internal integer FFT, a dedicated worker, and runtime configuration. The GUI presents results and the waterfall. [ANALYSIS.md](ANALYSIS.md) describes burst and statistics semantics.
 
 ## v0.3 update
 

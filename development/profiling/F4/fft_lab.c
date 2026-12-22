@@ -1,7 +1,7 @@
 /* Direct int32 FFT qualification. Keeps setup, disk I/O and timing separate. */
-#include "dsp/search_plan.h"
+#include "common/dsp/search_plan.h"
 #include "ngene/dsp/fft.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

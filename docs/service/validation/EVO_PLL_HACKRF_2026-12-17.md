@@ -81,7 +81,7 @@ evita questo falso recupero, ma non ripristina la sequenza temporale.
 
 ## Discriminatori e caso distinto del 9 dicembre
 
-Per GPS L1 C/A e Galileo E1-B, [Complete](../../../src/tracking/tracking.c)
+Per GPS L1 C/A e Galileo E1-B, [Complete](../../../src/receiver/tracking/tracking.c)
 usa in successione FLL e PLL. Non somma i due errori come in un PLL
 assistito da FLL. Per il prompt complesso z, dot e cross sono parte reale
 e immaginaria di conj(z precedente) × z. Tranne che sul bordo ambiguo,

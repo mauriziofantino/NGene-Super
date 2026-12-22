@@ -22,7 +22,12 @@ checking the current status and code.
 
 ## Engineering principles
 
-- Implement the operational receiver and its background providers in portable C11. The receiver build, installed service and runtime must not require or launch Python.
+- Portable C11 is the implementation language for EVO, including the receiver,
+  its background providers, and all new first-party SDR backends. C++ is reserved
+  for cases where it is strictly necessary. External dependencies may use C++.
+  Keep any necessary C++ integration private behind a C interface, and document
+  the technical reason. The receiver build, installed service and runtime must
+  not require or launch Python.
 
 - Preserve the project's explicit requirements and the established GNSS algorithm.
   Keep algorithmic decisions (search stages, decision criteria, confirmation rules, and

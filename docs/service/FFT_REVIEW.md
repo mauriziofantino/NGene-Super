@@ -65,7 +65,7 @@ These are microbenchmarks of the new kernel, **not a comparison against old NGen
 
 First measure costs on real hardware. Then evaluate fusion/specialization of initial stages, radix-4, batching independent FFTs, AVX2 with dispatch, and block-floating scaling returning an exponent. The latter can recover weak-signal dynamic range but changes the numerical contract; it is not implicitly inserted into the current kernel. FFTs remain internal and integer based, without FFTW.
 
-0.4 update: the butterflies described here remain unchanged. Equivalent Microsoft syntax `src/dsp/arm/fft_neon.asm` is added, selected by CMake ASM_MARMASM for Windows ARM64. Native verification of this assembler still needs execution. The waterfall correction concerns GUI history and diagnostic transport, not the FFT algorithm.
+0.4 update: the butterflies described here remain unchanged. Equivalent Microsoft syntax `src/common/dsp/arm/fft_neon.asm` is added, selected by CMake ASM_MARMASM for Windows ARM64. Native verification of this assembler still needs execution. The waterfall correction concerns GUI history and diagnostic transport, not the FFT algorithm.
 ## Original NGene comparison and SSE2 update — 16 October 2026
 
 The reproducible [benchmark](../../benchmarks/fft/README.md) now measures EVO against the untouched
@@ -133,11 +133,11 @@ the same, and no receiver-wide CPU-utilization reduction is inferred from the FF
 
 ## NEON and 32-bit backends — 17 October 2026
 
-The production ARM FFT now uses `src/dsp/arm/fft_neon_intrinsics.c` on both AArch64 and
+The production ARM FFT now uses `src/common/dsp/arm/fft_neon_intrinsics.c` on both AArch64 and
 ARMv7 with NEON. Intrinsics generate native integer SIMD instructions and let the compiler
 manage the target ABI and its different register sets. The original AArch64 `.S`/`.asm`
 files remain available as frozen benchmark kernels; CMake selects the new implementation.
-32-bit x86 now uses `src/dsp/x86/fft_sse2_32.c`. The existing x86-64 assembly is retained.
+32-bit x86 now uses `src/common/dsp/x86/fft_sse2_32.c`. The existing x86-64 assembly is retained.
 
 All optimized targets use the eight-point initial codelet, contiguous quartet bit-reversal
 gather and independent subtrees of at most 512 points. The NEON loop processes four complex

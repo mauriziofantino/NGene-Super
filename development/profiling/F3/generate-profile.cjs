@@ -24,7 +24,7 @@ function replace(source, anchor, replacement) {
 for (const signal of ['gps', 'galileo']) {
   const file = 'acquisition/' + signal + '.c';
   const source = read(file).replace(/^#include "(noise_policy|galileo_codes)\.h"$/gm,
-    '#include "acquisition/$1.h"');
+    '#include "receiver/acquisition/$1.h"');
   const begin = source.indexOf('static int Coarse(');
   const end = source.indexOf('/** Mix ', begin);
   assert(begin >= 0 && end > begin);
@@ -46,7 +46,7 @@ for (const signal of ['gps', 'galileo']) {
   body = replace(body, '            search->power[k] += i * i + q * q;\n        }',
     '            search->power[k] += i * i + q * q;\n        }\n' +
     '        NgPcpsProfilePart(PCPS_POWER, &mark);');
-  write(file, '#include "pcps_lab.h"\n#include "platform/platform.h"\n' +
+  write(file, '#include "pcps_lab.h"\n#include "common/platform/platform.h"\n' +
     source.slice(0, begin) + body + source.slice(end));
 }
 
@@ -72,6 +72,6 @@ body = replace(body, '    if (mode == NG_SEARCH_FFT_INTEGER_SCALED) {\n        i
 body = body.replace(/^        restore = ldexp/gm,
   '        NgPcpsProfilePart(PCPS_INVERSE, &mark);\n        restore = ldexp');
 body = replace(body, '    return NG_OK;', '    NgPcpsProfilePart(PCPS_POWER, &mark);\n    return NG_OK;');
-write('dsp/search.c', '#include "pcps_lab.h"\n#include "platform/platform.h"\n' +
+write('dsp/search.c', '#include "pcps_lab.h"\n#include "common/platform/platform.h"\n' +
   source.slice(0, begin) + body + source.slice(end));
 write('profile_generated.h', '/* Generated PCPS profiling sources are present. */\n');

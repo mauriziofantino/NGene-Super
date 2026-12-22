@@ -77,7 +77,7 @@ Diagnostic taps use try-lock: if busy, they skip the block and increment `conten
 
 ## SIMD and benchmarks
 
-New primitives in `src/dsp/sample_ops.c`: deinterleaving/sign extension and I/Q moments, complex power with uint64 accumulation, SSE2/NEON intrinsics, and C reference. No mandatory AVX2; `NGENE_SAMPLE_REFERENCE=ON` forces the reference. Histogram, windowing, and IIR keep simple paths; new correlators/mixers are not invented in this increment.
+New primitives in `src/common/dsp/sample_ops.c`: deinterleaving/sign extension and I/Q moments, complex power with uint64 accumulation, SSE2/NEON intrinsics, and C reference. No mandatory AVX2; `NGENE_SAMPLE_REFERENCE=ON` forces the reference. Histogram, windowing, and IIR keep simple paths; new correlators/mixers are not invented in this increment.
 
 Linux x86-64, GCC Release `-O3`, 16000 pairs per call, 10000 repetitions per primitive, 1000 for DC:
 

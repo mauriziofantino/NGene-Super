@@ -6,7 +6,7 @@
 
 ## Actual failure and correction
 
-The supplied Windows 0.6.1 log was read in full. It shows MSBuild 18, Release, HackRF successfully linked, repeated CMP0207 diagnostics during post-link staging, and a fatal first-party C4701/C2220 in `src/web/server.c`. It does not establish Debug/OFF/clean-clone/package acceptance of the new revision.
+The supplied Windows 0.6.1 log was read in full. It shows MSBuild 18, Release, HackRF successfully linked, repeated CMP0207 diagnostics during post-link staging, and a fatal first-party C4701/C2220 in `src/service/web/server.c`. It does not establish Debug/OFF/clean-clone/package acceptance of the new revision.
 
 - `TNgConfig` in the HTTP configuration path is initialized. The prepare-stream failure path explicitly retains `NG_ERROR`; formatting a diagnostic with `NgFail` cannot turn that path into validation/application of an unread config. `/W4 /WX` stays enabled, with no C4701/C4703 suppression.
 - `StageRuntime.cmake` sets its own minimum version and guarded `CMP0207=NEW`, because `cmake -P` does not inherit the project's policy scope. There is no `-Wno-dev` workaround.

@@ -5,7 +5,7 @@ import {createPvtMap} from './pvt-map.js';
 let satelliteSearchSpace = null;
 const ROUTES = {
   journey: {label: 'Home', id: 'journeyView'},
-  source: {label: 'Shared RX settings', id: 'sourceView'},
+  source: {label: 'EVO configuration', id: 'sourceView'},
   setup: {label: 'GNSS Receiver', id: 'configurationView'},
   rf: {label: 'Signal Monitoring', id: 'observationView'},
   generator: {label: 'Signal Generator', id: 'generatorView'},
@@ -511,7 +511,7 @@ export function createReceiverWorkspace({onViewChange = () => {}, onOpenSettings
     const profileState = revision ? `Profile r${revision}${dirty ? ' · unsaved changes' : ''}` : 'Waiting for profile';
     const values = {
       sourceName: source, format, formatDetail: format === UNAVAILABLE ? 'No format available' : `${format} · ${started ? 'receiver run' : 'configured input'}`,
-      sampleRate: frequency(rate, 'Msps (nominal)'), signalFrequency: frequency(signal, 'GHz', 1e9),
+      sampleRate: frequency(rate, 'MHz (nominal)'), signalFrequency: frequency(signal, 'GHz', 1e9),
       processed: live ? counter(live.processed_samples) : '—', windowsDetail: live ? `${counter(live.windows)} common windows` : 'Waiting for receiver telemetry',
       receiverState: state, connection: connected ? 'Connected' : 'Disconnected', connectionDetail: connected ? 'Connected receiver service' : 'Current receiver state unknown',
       recordingState: record, recordingName: live?.recording_name || 'No recording session', profileState, revision: revision || UNAVAILABLE,

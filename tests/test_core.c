@@ -1,7 +1,7 @@
 #include "ngene/receiver.h"
 #include "ngene/capture.h"
 #include "ngene/ring.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,7 +1,7 @@
 /** @file acquisition_lab.c @brief Offline B1C primary pilot acquisition comparison. */
 #include "ngene/dsp/beidou_b1c.h"
-#include "dsp/sample_backend.h"
-#include "platform/platform.h"
+#include "common/dsp/sample_backend.h"
+#include "common/platform/platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -510,4 +510,6 @@ packet aborts the current capture. Calibration closes and reopens the device
 for up to two retries at the same gains. If the signature persists, the
 setting is counted as a continuity skip and the sweep continues. Recommendations
 use only settings measured on clean captures. If no setting can be measured,
-calibration fails. Other device errors propagate immediately.
+calibration fails. HackRF firmware shortfalls invalidate the observation and use
+the same bounded retry and skip policy as repeated packets. Other device errors
+propagate immediately.

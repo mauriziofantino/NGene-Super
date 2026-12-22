@@ -1,7 +1,7 @@
 # Frontend stream and ring decisions
 
 Date: 2026-10-31. Implemented in Evo; Classic is a protocol/numerical reference,
-not modified by this work. This record complements [the DSP options study](DSP_OPTIONS_PLAN.md).
+not modified by this work. See the [current arithmetic plan](PIANO_ARITMETICHE.md) for numerical qualification.
 It records the chosen boundaries so later acquisition/tracking work can change
 implementation without silently changing sample meaning or continuity.
 
@@ -89,8 +89,13 @@ scheduling class. The default `stop` policy rejects a reported gap, index
 jump or epoch change after the first native block, before common publication.
 This preserves SiGe initial marker alignment and file replay. The explicit
 `drop_newest` policy retains its gap contract. The ingress overflow counter
-sums refused pushes on the native and common rings. Occupancy describes the
-common ring.
+sums refused pushes on the native and common rings. The legacy occupancy fields
+describe the common ring. The status API also exposes independent
+`native_ingress` and `common_ingress` objects with queue occupancy, peak,
+software drops and refused pushes. An unavailable queue is represented by
+`null`. The two stages are sampled independently during streaming. Session
+metadata retains the cumulative software drops and refused pushes for each
+available queue.
 
 On Windows the bundled pinned libhackrf queues 16 transfers of 262144 bytes.
 Use `-DNGENE_HACKRF_EXTENDED_QUEUE=OFF` for the upstream depth. The patch
@@ -118,13 +123,20 @@ of software overflow policy, the adapter stops before submitting a transfer
 that completes a 512-byte aligned exact match to the packet 32768 bytes
 earlier. Partial comparisons survive callback splits. This conservative test
 can reject a perfectly repetitive digital input. Arbitrary losses with
-different data and no vendor report can escape detection.
+different data and no vendor report can escape detection. For comparisons inside
+a single callback, the detector borrows both spans of the vendor buffer until
+the callback returns. It saves at most 32 KiB of history for comparisons across
+callbacks. The sample queue still owns its copy before returning to the SDK.
 
 Epochs, absolute pair indices, hardware timestamps and explicit gap metadata pass
 through conversion unchanged. A common-ring software drop advances the source
 indices and marks the next accepted block with the known missing-pair count. If a
 device gap has unknown duration, adding a known software drop must not turn it
-into an exact duration. Mandatory live overflow either stops or drops newest
+into an exact duration. When a rejected block already carries a source gap, the
+common worker retains that gap and the rejected pairs until the next publication.
+It combines exact counts within one epoch and reports an unknown duration if any
+contribution is unknown or crosses an epoch boundary. The software drop counter
+includes only the rejected pairs. See the [regression results](validation/EVO_SDR_RX_2026-12-17.md#5-correzione-s0). Mandatory live overflow either stops or drops newest
 according to the saved policy. Unread/leased slots are never overwritten.
 
 A file producer can wait for ring capacity without losing RF time; it uses

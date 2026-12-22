@@ -19,7 +19,7 @@ From the repository root, build the probe independently of the receiver:
 
 ```sh
 cc -std=c11 -O3 -Iinclude development/profiling/L1C/replay.c \
-   src/dsp/gps_l1c.c src/core/channel.c src/core/error.c -lm -o build/l1c-replay
+   src/common/dsp/gps_l1c.c src/receiver/core/channel.c src/common/error.c -lm -o build/l1c-replay
 ```
 
 For MSVC, compile `replay.c` with `/std:c11 /O2 /MD /Iinclude` and link the
@@ -33,7 +33,7 @@ build/l1c-replay "$CAP/capture-2/hackrf-gnss-l1_000000.cs8" \
   16367600 14 1227570000 -2359 630.7582977264344 build/l1c-g14-second-prompts.csv
 node development/profiling/L1C/inspect-prompts.cjs build/l1c-g14-second-prompts.csv
 cc -std=c11 -O3 -Iinclude -Isrc development/profiling/L1C/decode-prompts.c \
-   src/navigation/gps_cnav2.c src/core/channel.c src/core/error.c -lm \
+   src/receiver/navigation/gps_cnav2.c src/receiver/core/channel.c src/common/error.c -lm \
    -o build/l1c-decode-prompts
 build/l1c-decode-prompts build/l1c-g14-second-prompts.csv 14
 ```

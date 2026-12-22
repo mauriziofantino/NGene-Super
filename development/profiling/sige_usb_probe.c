@@ -1,5 +1,5 @@
 /* Explicit development target; excluded from normal builds. */
-#include "../../src/frontend/sige.c"
+#include "../../src/common/frontend/sige.c"
 
 int main(void)
 {

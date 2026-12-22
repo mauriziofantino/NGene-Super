@@ -22,7 +22,7 @@ typedef struct {
     uint64_t discardedOnStop;
     /** Complex pairs currently awaiting consumption or disk writing. */
     uint64_t queuedSamples;
-    /** Existing ingress-ring counters; all zero and ingressAvailable false for files. */
+    /** Native adapter ring, or common ring with combined overflow events after wrapping. */
     TNgRingStats ingress;
     /** Nonzero if the source has a measured preallocated ingress ring. */
     int ingressAvailable;
@@ -40,6 +40,18 @@ typedef struct {
     uint64_t firstTransferSamples;
     /** Host RX start to first callback in seconds, including transfer fill time. */
     double firstTransferSeconds;
+    /** Native queue snapshot when the underlying adapter exposes one. */
+    TNgRingStats nativeIngress;
+    /** Common queue snapshot without native events. */
+    TNgRingStats commonIngress;
+    /** Nonzero when nativeIngress describes a measured queue. */
+    int nativeIngressAvailable;
+    /** Nonzero when commonIngress describes a measured queue. */
+    int commonIngressAvailable;
+    /** Known software drops before entry to the common worker, in complex pairs. */
+    uint64_t nativeDroppedSamples;
+    /** Known software drops at the common queue, in complex pairs. */
+    uint64_t commonDroppedSamples;
 } TNgFrontendStats;
 
 /** @brief Verified device gain allocation; unknown/no-op devices cannot calibrate. */
@@ -204,8 +216,8 @@ int NgHackrfAvailable(void);
  * @brief Enumerate native HackRF devices to a text stream.
  *
  * @details
- * Does not start sample reception. Initializes and cleans up the vendor library for
- * enumeration; do not run concurrently with an active frontend instance.
+ * Does not start sample reception. Temporarily retains the vendor library
+ * context while enumerating, including when another instance is streaming.
  *
  * @param output Writable output stream retained by caller.
  * @param error Optional error destination.

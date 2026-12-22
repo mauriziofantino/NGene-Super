@@ -7,7 +7,7 @@ get_filename_component(ROOT "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DI
 find_package(Threads REQUIRED)
 option(REFERENCE_ONLY "Disable explicit SIMD for the candidate kernels" OFF)
 option(DSP_OPTIONS_AVX2 "Build the experimental x86 AVX2 dot products" OFF)
-add_executable(dsp_options experiment.c "${ROOT}/src/dsp/gps_ca.c" "${ROOT}/src/core/error.c" "${ROOT}/src/platform/platform.c")
+add_executable(dsp_options experiment.c "${ROOT}/src/common/dsp/gps_ca.c" "${ROOT}/src/common/error.c" "${ROOT}/src/common/platform/platform.c")
 target_include_directories(dsp_options PRIVATE "${ROOT}/include" "${ROOT}/src")
 target_link_libraries(dsp_options PRIVATE Threads::Threads)
 if(DSP_OPTIONS_AVX2)

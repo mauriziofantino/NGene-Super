@@ -1,7 +1,7 @@
 /** Direct Windows Release benchmark of the native acquisition workspaces. */
 #include "prepare_lab.h"
 #include "ngene/dsp/gps_ca.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <inttypes.h>
 #include <math.h>
 #include <psapi.h>

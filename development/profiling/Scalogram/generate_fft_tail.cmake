@@ -2,7 +2,7 @@
 if(NOT DEFINED OUTPUT)
     message(FATAL_ERROR "Pass -DOUTPUT=<generated C file>")
 endif()
-file(READ "${CMAKE_CURRENT_LIST_DIR}/../../../src/dsp/search.c" source)
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../../../src/common/dsp/search.c" source)
 function(extract begin end output)
     string(FIND "${source}" "${begin}" first)
     string(FIND "${source}" "${end}" last)
@@ -16,7 +16,7 @@ endfunction()
 extract("struct TNgSearchFft {" "/** Half-width of the first twiddled" plan)
 extract("static TNgComplex Quarter(" "/** Iterative radix-2^2" quarter)
 extract("    for (half *= 4; half < size; half *= 4)" "/** Recurrent carrier" tail)
-file(WRITE "${OUTPUT}" "/** Offline lab continuation generated from src/dsp/search.c. */\n"
+file(WRITE "${OUTPUT}" "/** Offline lab continuation generated from src/common/dsp/search.c. */\n"
     "#include \"ngene/dsp/search.h\"\n#include \"ngene/dsp/fft.h\"\n"
     "#include \"dsp/sample_backend.h\"\n"
     "#if NG_SSE2\n#define NG_SEARCH_SSE 1\n#elif NG_NEON\n#define NG_SEARCH_NEON 1\n#endif\n"

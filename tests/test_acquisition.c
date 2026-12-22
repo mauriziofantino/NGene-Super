@@ -1,18 +1,18 @@
 /** @file test_acquisition.c @brief End-to-end acquisition with independent sample-time oracle. */
 #include "ngene/acquisition.h"
 #include "ngene/tracking.h"
-#include "tracking/egnos.h"
-#include "dsp/egnos_code.h"
+#include "receiver/tracking/egnos.h"
+#include "common/dsp/egnos_code.h"
 #include "ngene/dsp/gps_ca.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "acquisition/grid.h"
-#include "acquisition/workspace.h"
+#include "receiver/acquisition/grid.h"
+#include "receiver/acquisition/workspace.h"
 #include "ngene/dsp/beidou_b1c.h"
-#include "acquisition/noise_policy.h"
+#include "receiver/acquisition/noise_policy.h"
 #define CHECK(condition)                                                                           \
     do {                                                                                           \
         if (!(condition)) {                                                                        \

@@ -11,7 +11,7 @@ $vecDir = 'build/simd-audit'
 New-Item -ItemType Directory -Force $vecDir | Out-Null
 Push-Location $vecDir
 try {
-    cl /nologo /c /O2 /Ob2 /DNDEBUG /MD /std:c11 /utf-8 /Qvec-report:2 /I../../include /I../../src ../../src/acquisition/gps.c ../../src/acquisition/galileo.c ../../src/tracking/tracking.c ../../src/dsp/search.c ../../src/analysis/analysis.c ../../src/navigation/beidou_bcnv1.c
+    cl /nologo /c /O2 /Ob2 /DNDEBUG /MD /std:c11 /utf-8 /Qvec-report:2 /I../../include /I../../src ../../src/receiver/acquisition/gps.c ../../src/receiver/acquisition/galileo.c ../../src/receiver/tracking/tracking.c ../../src/common/dsp/search.c ../../src/monitoring/analysis.c ../../src/receiver/navigation/beidou_bcnv1.c
 } finally {
     Pop-Location
 }
@@ -19,13 +19,13 @@ try {
 
 | Ciclo | Evidenza x64 | Opportunità |
 |---|---|---|
-| PCPS float, `src/acquisition/gps.c:308,314` e `galileo.c:353,359` | C5002 sul prodotto coniugato e sulla potenza | Bin indipendenti, stessa aritmetica per bin. Primo candidato in acquisizione. |
-| PCPS intera, `src/dsp/search.c:510,536,558,583,594` | C5002 sulla rotazione, sul prodotto e massimo, sulla riscalatura e sull'accumulo di potenza | Separare i formati. Valutare il riuso dei coefficienti arrotondati tra periodi dello stesso Doppler e confrontare ricalcolo del prodotto con scratch a 64 bit. |
-| Replica BOC, `src/acquisition/galileo.c:68` | C5002 su fase, doppio fmod e lettura dei chip | Calcolare fasi indipendenti in parallelo. Qualificare l'indice esatto anche al bordo di chip, mezzo chip e periodo. |
-| Tracking nativo, `src/tracking/tracking.c:881` e `src/dsp/search.c:1103` | C5002 su estrazione dei componenti e prefisso | Dispatch del formato una volta per blocco. Vettorizzare widening e prodotto, accumulare I e Q in due corsie double in ordine temporale. |
-| Tracking GPS L1C, `src/tracking/tracking.c:570,580` | C5002 sia sul ciclo campione sia sul ciclo tap | Tap indipendenti sullo stesso campione. Mantenere un accumulatore per tap e componente, inclusi prompt dati e bordi del codice. |
-| Decoder B-CNAV1, `src/navigation/beidou_bcnv1.c:141` | C5002 sul minimo di Convolve, C5001 su un ciclo adiacente a riga 168 | Vettorizzare somma e minimo interi gestendo la permutazione XOR. Cronometrare il decoder soft completo. |
-| Statistiche RF, `src/analysis/analysis.c:571` | C5002 sul ciclo delle statistiche centrate | Somme, quadrati allargati, min/max, zeri e clipping in parallelo. Gli incrementi dell'istogramma possono collidere sullo stesso bin. |
+| PCPS float, `src/receiver/acquisition/gps.c:308,314` e `galileo.c:353,359` | C5002 sul prodotto coniugato e sulla potenza | Bin indipendenti, stessa aritmetica per bin. Primo candidato in acquisizione. |
+| PCPS intera, `src/common/dsp/search.c:510,536,558,583,594` | C5002 sulla rotazione, sul prodotto e massimo, sulla riscalatura e sull'accumulo di potenza | Separare i formati. Valutare il riuso dei coefficienti arrotondati tra periodi dello stesso Doppler e confrontare ricalcolo del prodotto con scratch a 64 bit. |
+| Replica BOC, `src/receiver/acquisition/galileo.c:68` | C5002 su fase, doppio fmod e lettura dei chip | Calcolare fasi indipendenti in parallelo. Qualificare l'indice esatto anche al bordo di chip, mezzo chip e periodo. |
+| Tracking nativo, `src/receiver/tracking/tracking.c:881` e `src/common/dsp/search.c:1103` | C5002 su estrazione dei componenti e prefisso | Dispatch del formato una volta per blocco. Vettorizzare widening e prodotto, accumulare I e Q in due corsie double in ordine temporale. |
+| Tracking GPS L1C, `src/receiver/tracking/tracking.c:570,580` | C5002 sia sul ciclo campione sia sul ciclo tap | Tap indipendenti sullo stesso campione. Mantenere un accumulatore per tap e componente, inclusi prompt dati e bordi del codice. |
+| Decoder B-CNAV1, `src/receiver/navigation/beidou_bcnv1.c:141` | C5002 sul minimo di Convolve, C5001 su un ciclo adiacente a riga 168 | Vettorizzare somma e minimo interi gestendo la permutazione XOR. Cronometrare il decoder soft completo. |
+| Statistiche RF, `src/monitoring/analysis.c:571` | C5002 sul ciclo delle statistiche centrate | Somme, quadrati allargati, min/max, zeri e clipping in parallelo. Gli incrementi dell'istogramma possono collidere sullo stesso bin. |
 
 ## Percorso completo e rami
 

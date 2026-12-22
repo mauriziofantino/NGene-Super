@@ -1,7 +1,7 @@
 /** @file test_replay.c @brief CI8 replay ranges, leases, EOF and independent-source contracts. */
 #include "ngene/frontend.h"
 #include "ngene/capture.h"
-#include "platform/platform.h"
+#include "common/platform/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

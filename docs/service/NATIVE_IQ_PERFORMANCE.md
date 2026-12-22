@@ -5,7 +5,7 @@
 > adapter and removal of the streaming DC IIR. The native-format description below
 > records the preceding design.
 >
-> October 31 design update: the [DSP options plan](DSP_OPTIONS_PLAN.md) evaluates
+> October 31 design update: the [standalone DSP experiments](../../benchmarks/dsp-options/README.md) evaluates
 > common CI8/CI16 stream profiles, exact byte-XOR correlation and optional square
 > carrier/one-bit approximations using isolated measurements. These are proposed
 > options, not changes to the operational native-format pipeline described below.
@@ -164,9 +164,9 @@ were not measured here.
 
 | Area | Files |
 |---|---|
-| Native precision and profile | `src/frontend/bladerf.c`, `src/frontend/bladerf_adapter.h`, `include/ngene/config.h`, `src/config/config.c`, `config/bladerf.ini` |
+| Native precision and profile | `src/common/frontend/bladerf.c`, `src/common/frontend/bladerf_adapter.h`, `include/ngene/config.h`, `src/common/config/config.c`, `config/bladerf.ini` |
 | SDK and Windows native fixture | `CMakeLists.txt`, `cmake/MultiSdrProvider.cmake` |
-| FFT implementation | `src/dsp/fft/fft.c`, `src/dsp/fft/butterfly.h`, `src/dsp/x86/fft_sse2.S`, `src/dsp/x86/fft_sse2.asm`, `src/dsp/x86/README.md` |
+| FFT implementation | `src/common/dsp/fft/fft.c`, `src/common/dsp/fft/butterfly.h`, `src/common/dsp/x86/fft_sse2.S`, `src/common/dsp/x86/fft_sse2.asm`, `src/common/dsp/x86/README.md` |
 | GUI | `web/app.js`, `web/index.html` |
 | Regressions | `tests/test_bladerf.c`, `tests/test_core.c`, `tests/test_fft.c`, `tests/web_ui.cjs` |
 | Benchmark and evidence | `benchmarks/fft/` |

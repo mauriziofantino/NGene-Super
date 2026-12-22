@@ -1,7 +1,7 @@
 /** @file tracking_lab.c @brief Offline primary-pilot BOC(1,1) tracking DSP contract. */
 #include "ngene/dsp/beidou_b1c.h"
 #include "ngene/dsp/tracking_replica.h"
-#include "dsp/sample_backend.h"
+#include "common/dsp/sample_backend.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

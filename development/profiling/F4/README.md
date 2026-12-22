@@ -91,7 +91,7 @@ di riferimento in questa modalità.
 ### Ripetere i confronti senza timer interni
 
 Compilare `ngene_int32_fft_lab` e `ngene_pcps_lab` in Release con gli
-stessi sorgenti del banco, prima con `src/dsp/search.c` della revisione
+stessi sorgenti del banco, prima con `src/common/dsp/search.c` della revisione
 `5de362f`, poi con il kernel candidato. Copiare i due eseguibili per
 variante come `ngene_int32_fft_before.exe` / `ngene_int32_fft_after.exe` e
 `ngene_pcps_before.exe` / `ngene_pcps_after.exe` nella cartella di misura,
@@ -193,7 +193,7 @@ di convenienza su ARM.
 - Unicorn ha eseguito 60 FFT dirette e inverse a 1024, 2048, 4096,
   8192 e 16384 punti, confrontando 761.856 componenti I/Q con
   un oracolo scalare indipendente. Tutte coincidono. [Log](neon-emulated.txt)
-- Clang ha compilato `src/dsp/search.c` con NEON attivo per
+- Clang ha compilato `src/common/dsp/search.c` con NEON attivo per
   `aarch64-pc-windows-msvc`, `aarch64-linux-gnu` e
   `arm64-apple-macos14`, usando gli header freestanding del banco.
   Il link e i test nativi ARM restano da verificare. La configurazione
@@ -364,7 +364,7 @@ dei kernel AVX-512 e SVE/SVE2 restano aperti. Nessun tempo prestazionale nuovo.
 ## F4 · Inventario degli ingressi interi · 2026-11-24
 
 I e Q sono interlacciati, con I per primo. Il riferimento di decodifica è
-`NgIqComponent` in `src/stream/format.c`. Le parole a 16 bit sono little endian.
+`NgIqComponent` in `src/common/stream/format.c`. Le parole a 16 bit sono little endian.
 
 | Ingresso | Estremi e zero | Conversione verso CI16 |
 |---|---|---|

@@ -30,6 +30,14 @@
 #define NG_GNSS_L1_FREQUENCY_HZ UINT64_C(1575420000)
 /** Default complex-pair count per shared engine window. */
 #define NG_DEFAULT_WINDOW_SAMPLES 16000
+/** RTL-SDR bulk transfers must use a multiple of the endpoint packet size in bytes. */
+#define NG_RTL_TRANSFER_ALIGNMENT_BYTES 512u
+/** Existing default and maximum configurable transfer request, in bytes. */
+#define NG_RTL_TRANSFER_DEFAULT_BYTES 262144u
+/** Pinned librtlsdr v2.0.2 default depth, used for buffer budgeting. */
+#define NG_RTL_TRANSFER_DEFAULT_COUNT 15u
+/** Bounds configured in-flight buffers to 32 MiB at the maximum request size. */
+#define NG_RTL_TRANSFER_MAX_COUNT 128u
 /** Default copied frontend ingress capacity in windows. */
 #define NG_DEFAULT_INGRESS_BLOCKS 128
 /** Default shared engine-ring capacity in windows. */

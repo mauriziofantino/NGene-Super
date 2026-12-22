@@ -1,5 +1,5 @@
 /** @file fft_no_sse2.c @brief Test-only CPU probe and trap kernels for x86 scalar dispatch. */
-#include "dsp/fft/butterfly.h"
+#include "common/dsp/fft/butterfly.h"
 #include <stdlib.h>
 
 /**

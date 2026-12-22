@@ -23,10 +23,12 @@ const fields = [
   ['HackRF', 'hackrf.rf_amp', 'RF amplifier', 'select', ['false', 'true']],
   ['HackRF', 'hackrf.antenna_power', 'Antenna power', 'select', ['false', 'true']],
   ['RTL-SDR', 'rtlsdr.auto_gain', 'Automatic tuner gain', 'select', ['true','false']],
-  ['RTL-SDR', 'rtlsdr.gain_tenths_db', 'Tuner gain', 'select', [], '0.1 dB', 'Query device limits to load this tuner’s exact supported gains'],
+  ['RTL-SDR', 'rtlsdr.gain_tenths_db', 'Tuner gain', 'select', [], '0.1 dB', 'Query device limits to load supported tuner gains and any available IF gain controls'],
   ['RTL-SDR', 'rtlsdr.if_gain_db', 'E4000 IF gain', 'select', [-1,...Array.from({length:54},(_,k)=>k+3)], 'dB', '-1 = driver default; manual E4000 only. Earlier IF stages receive gain first.'],
   ['RTL-SDR', 'rtlsdr.ppm', 'Frequency correction', 'number', null, 'ppm'],
   ['RTL-SDR', 'rtlsdr.bias_tee', 'Bias tee', 'select', ['false','true']],
+  ['RTL-SDR', 'rtlsdr.transfer_bytes', 'USB transfer size', 'number', null, 'bytes', '0 = default, 262144 bytes. Use multiples of 512.'],
+  ['RTL-SDR', 'rtlsdr.transfer_count', 'Pending USB transfers', 'number', null, '', '0 = driver default'],
   ['bladeRF', 'bladerf.gain_db', 'RX gain', 'number', null, 'dB', 'Query device limits for frequency-dependent min, max and step'],
   ['bladeRF', 'bladerf.bias_tee', 'Bias tee', 'select', ['false','true']],
   ['bladeRF', 'bladerf.format', 'Sample precision', 'select', ['SC16_Q11','CI8'], '', 'SC16_Q11: 12-bit ADC in 16-bit I/Q; CI8: native 8-bit I/Q (requires device/FPGA support)'],
@@ -51,6 +53,9 @@ const fields = [
   ['Recording', 'recording.segment_samples', 'Pairs per segment', 'number', null, '', '0 = single raw file']
 ];
 let values = {}, savedValues = {}, revision = '1', token = '', status = null, capabilities = null;
+let liveLog = null, liveLogActive = false, logService = 0;
+let lastLiveSample = -Infinity, lastLiveState = '';
+const liveLogLimit = 7200;
 let dirty = false, httpBusy = false, pendingCommand = null, socket = null;
 let terminalShutdown = false;
 let serviceRequests = new AbortController();
@@ -229,7 +234,7 @@ function attachFieldFeedback(input, wrapper) {
 }
 function profileSummary() {
   const first = profileErrors.values().next().value;
-  const message = first || profileRequestNotice?.message || (dirty ? 'Unsaved draft. Save an INI copy or apply it on the receiver.' : `Profile r${revision}`);
+  const message = first || profileRequestNotice?.message || (dirty ? 'Unsaved EVO profile. Save an INI copy or apply it to the service.' : `Profile r${revision}`);
   const node = $('configMessage');
   if (node.textContent !== message) node.textContent = message;
   node.classList.toggle('error', Boolean(first || profileRequestNotice?.error));
@@ -259,13 +264,13 @@ function profileFieldError(input) {
   const title = fields.find(field => field[1] === input.name)?.[2] || input.name;
   const descriptor = moduleForm?.definitions.get(input.name);
   const scaledFrequency = frequencyUnits(input.name);
-  const integer = scaledFrequency ? false : descriptor ? (descriptor.integer ? 'decimal' : false) : input.name === 'receiver.run_seconds' ? false : ['rtlsdr.ppm','bladerf.gain_db'].includes(input.name) ? true : 'decimal';
+  const integer = scaledFrequency ? false : descriptor ? (descriptor.integer ? 'decimal' : false) : input.name === 'receiver.run_seconds' ? false : ['rtlsdr.ppm','rtlsdr.transfer_bytes','rtlsdr.transfer_count','bladerf.gain_db'].includes(input.name) ? true : 'decimal';
   const message = numericFieldError(input, title, Object.hasOwn(values, input.name), integer);
   if (message) return message;
   if (scaledFrequency && frequencyToHz(input.name, input.value) === null)
     return `${title}: use decimal notation with a resolution of 1 Hz (${10 ** -scaledFrequency.decimals} ${scaledFrequency.unit}).`;
   const rate = Number(values[input.name]);
-  if (input.name === 'frontend.sample_rate_hz' && values['frontend.type'] === 'rtlsdr' && rate > 300000 && rate <= 900000) return 'RTL-SDR sample rate must be (0.225,0.3] or (0.9,3.2] Msps.';
+  if (input.name === 'frontend.sample_rate_hz' && values['frontend.type'] === 'rtlsdr' && rate > 300000 && rate <= 900000) return 'RTL-SDR sample rate must be (0.225,0.3] or (0.9,3.2] MHz.';
   return moduleForm?.error(input.name, values) || '';
 }
 function refreshProfileErrors(force = false) {
@@ -363,7 +368,7 @@ const settingsTopics = {
   tracking: ['Tracking', 'Configure worker allocation and multi-correlator geometry.', 'Before start'],
   navigation: ['Navigation & PVT', 'Choose the position estimator and navigation corrections.', 'Before start'],
   recording: ['Capture to disk', 'Choose a name, receiver-side folder and pre/post capture point.', 'Before start'],
-  profile: ['Profile tools', 'Import, export, validate or inspect the complete receiver profile.', 'INI profile']
+  profile: ['Profile tools', 'Validate or edit the complete EVO configuration.', 'INI profile']
 };
 const sharedTopics = new Set(['source', 'rxAdvanced', 'recording', 'profile']);
 function openQuickRx(open) {
@@ -423,11 +428,13 @@ function selectSettings(topic) {
   const host = $(shared ? ($('quickRxPanel').hidden ? 'sourceView' : 'quickRxForm') : 'configurationView');
   const shell = $('configurationShell');
   if (shell.parentNode !== host) host.append(shell);
-  $('configurationTitle').textContent = shared ? 'Shared RX settings' : 'Receiver configuration';
+  $('configurationTitle').textContent = !shared ? 'Receiver configuration'
+    : host.id === 'quickRxForm' ? 'Shared RX settings' : 'EVO configuration';
   $('configurationDescription').textContent = shared
-    ? 'Configure the input shared by Signal Monitoring, GNSS Receiver and recording.'
+    ? 'Manage the shared input, session buffers, recording and EVO profile.'
     : 'Configure GNSS signals and processing before starting the receiver.';
   $('applyAndStart').hidden = !shared;
+  $('applyAndStartGnss').hidden = !shared;
   for (const button of document.querySelectorAll('[data-settings]')) {
     const active = button.dataset.settings === topic;
     button.hidden = sharedTopics.has(button.dataset.settings) !== shared;
@@ -570,7 +577,7 @@ const sourceDefaults = {
     'bladerf.format':'SC16_Q11'},
   pluto: {'frontend.sample_rate_hz':'4092000'},
   sige: {'frontend.sample_rate_hz':'8183800', 'frontend.center_frequency_hz':'1575381500',
-    'hackrf.bandwidth_hz':'0'}
+    'hackrf.bandwidth_hz':'0', 'buffer.window_samples':'8184'}
 };
 function restoreSourceDefaults(source) {
   if (!draftEditable() || !Object.hasOwn(sourceDefaults, source)) return;
@@ -583,6 +590,7 @@ function restoreSourceDefaults(source) {
   buildForm();
 }
 function updateSourceFields() {
+  const canEditSource = draftEditable() && !calibrationBusy;
   const source = values['frontend.type'];
   const caps = deviceCaps && deviceCaps.source === source && deviceCaps.serial === (values['frontend.serial'] || '') && deviceCaps.tuning === values['frontend.center_frequency_hz'] && (source !== 'bladerf' || deviceCaps.precision === values['bladerf.format']) ? deviceCaps : null;
   if (!caps) deviceCaps = null;
@@ -593,20 +601,20 @@ function updateSourceFields() {
     gain.min=source==='bladerf' && caps ? caps.gain_min_db : -100;
     gain.max=source==='bladerf' && caps ? caps.gain_max_db : 100;
     gain.step=source==='bladerf' && caps ? caps.gain_step_db : 1;
-    gain.disabled=!draftEditable()||source!=='bladerf';
+    gain.disabled=!canEditSource||source!=='bladerf';
   }
   const rtlGain=document.querySelector('[name="rtlsdr.gain_tenths_db"]');
-  if(rtlGain)rtlGain.disabled=!draftEditable()||source!=='rtlsdr'||values['rtlsdr.auto_gain']!=='false';
+  if(rtlGain)rtlGain.disabled=!canEditSource||source!=='rtlsdr'||values['rtlsdr.auto_gain']!=='false';
   const rtlIfGain=document.querySelector('[name="rtlsdr.if_gain_db"]');
   if(rtlIfGain){
-    const available=source==='rtlsdr'&&(!caps||caps.e4000_if_gain_available);
+    const available = source === 'rtlsdr' && Boolean(caps?.e4000_if_gain_available);
     rtlIfGain.closest('.field').classList.toggle('hidden',!available);
-    rtlIfGain.disabled=!draftEditable()||!available||values['rtlsdr.auto_gain']!=='false';
+    rtlIfGain.disabled=!canEditSource||!available||values['rtlsdr.auto_gain']!=='false';
   }
   const ppm=document.querySelector('[name="rtlsdr.ppm"]');if(ppm){ppm.min=-1000;ppm.max=1000;ppm.step=1;}
   const tuning=document.querySelector('[name="frontend.center_frequency_hz"]');
-  if(tuning){tuning.min=(caps?.frequency_min_hz||0)/1e6;tuning.max=(caps?.frequency_max_hz||(source==='rtlsdr'?4294967295:6000000000))/1e6;}
-  for(const key of ['frontend.sample_rate_hz','frontend.center_frequency_hz','frontend.signal_frequency_hz','hackrf.bandwidth_hz']) {const input=document.querySelector(`[name="${key}"]`);if(input)input.disabled=!draftEditable()||source==='sige';}
+  if(tuning){tuning.min=(caps?.frequency_min_hz||0)/frequencyUnits(tuning.name).scale;tuning.max=(caps?.frequency_max_hz||(source==='rtlsdr'?4294967295:6000000000))/frequencyUnits(tuning.name).scale;}
+  for(const key of ['frontend.sample_rate_hz','frontend.center_frequency_hz','frontend.signal_frequency_hz','hackrf.bandwidth_hz']) {const input=document.querySelector(`[name="${key}"]`);if(input)input.disabled=!canEditSource||source==='sige';}
   const bandwidth=document.querySelector('[name="hackrf.bandwidth_hz"]');if(bandwidth)bandwidth.closest('.field')?.classList.toggle('hidden',source==='sige');
   $('sigeInfo').classList.toggle('hidden',source!=='sige'||selectedSettings!=='source');
   for (const group of document.querySelectorAll('[data-group]')) {
@@ -632,11 +640,14 @@ function controls() {
   }
   for(const id of ['showSpectrum','showWaterfall','showWaterfall3D'])$(id).disabled=commandPending||['starting','stopping'].includes(status?.state);
   for (const field of $('configForm').elements) {
-    if (field.name && !moduleForm?.definitions.has(field.name)) field.disabled = !canEdit;
+    if (field.name && !moduleForm?.definitions.has(field.name)) {
+      const sourceField = /^(frontend|hackrf|rtlsdr|bladerf)\./.test(field.name);
+      field.disabled = !canEdit || (sourceField && calibrationBusy);
+    }
   }
   $('browseReplay').disabled = !ready;
   $('deviceLimits').disabled = !ready || values['frontend.type'] === 'pluto';
-  for (const id of ['filePreset', 'hackrfPreset', 'rtlPreset', 'bladePreset', 'sigePreset', 'plutoPreset', 'loadIni', 'useIni', 'iniEditor']) $(id).disabled = !canEdit;
+  for (const id of ['filePreset', 'hackrfPreset', 'rtlPreset', 'bladePreset', 'sigePreset', 'plutoPreset', 'loadIni', 'useIni', 'iniEditor']) $(id).disabled = !canEdit || calibrationBusy;
   $('exportIni').disabled = Object.keys(savedValues).length === 0;
   $('reconnect').hidden = !quitting;
   $('calibrateGains').disabled = !ready || ['file','sige','pluto'].includes(values['frontend.type']) || !capabilities?.[values['frontend.type']];
@@ -645,14 +656,16 @@ function controls() {
   $('cancelCalibration').textContent = calibrationStopRequested ? 'Stopping…' : 'Stop calibration';
   $('apply').hidden = quitting || !token || !status;
   $('apply').disabled = !canEdit || !canSaveProfile();
-  $('apply').textContent = 'Apply & save on receiver';
   $('applyAndStart').disabled = !ready;
+  $('applyAndStartGnss').disabled = !ready;
+  updateLiveLogControls();
   updateSourceFields();
   moduleForm?.update($('configForm'), values, canEdit);
   const lock = $('configLockReason');
   const lockReason = profileConflict
-    ? 'The receiver profile changed. Save your draft as INI, then reload to review the current profile.'
-    : quitting ? 'Edit and save an INI here. Restart NGene and select Reconnect to save on the receiver.'
+    ? 'The EVO profile changed. Save your draft as INI, then reload to review the current profile.'
+    : quitting ? 'Edit and save an INI here. Restart NGene and select Reconnect to apply it to the service.'
+    : calibrationBusy ? 'Source settings are locked while gain calibration owns the SDR.'
     : status?.state === 'running' ? 'GNSS settings apply on the next GNSS Receiver start. RX settings apply on the next streaming start.'
     : '';
   if (lock.textContent !== lockReason) lock.textContent = lockReason;
@@ -798,7 +811,7 @@ async function applyConfig(validateOnly = false) {
       selectSettings(selectedSettings);
       syncPlotVisibility();
     }
-    const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `Profile r${revision} saved on the receiver.`;
+    const message = validateOnly ? 'Configuration is valid. Apply & save to use it.' : `EVO profile r${revision} saved.`;
     profileRequestNotice = {message,error:false}; profileSummary(); notice(message); log(validateOnly ? 'Configuration validated.' : `Configuration r${revision} saved.`);
     return true;
   } catch (error) { profileRequestNotice = {message:error.message,error:true}; profileSummary(); notice(error.message, true); log(error.message, true); }
@@ -934,6 +947,7 @@ function requestStatus() {
 }
 function renderStatus(next) {
   status = next;
+  recordLiveStatus(next);
   if (pendingCommand && BigInt(next.completed_command_id) >= BigInt(pendingCommand)) pendingCommand = null;
   if (next.monitor_requested && next.monitor_mask !== lastAppliedMonitorMask) {
     lastAppliedMonitorMask = next.monitor_mask;
@@ -953,7 +967,7 @@ function renderStatus(next) {
   const replayName = savedValues['replay.path']?.split(/[\\/]/).at(-1);
   const sourceName = source === 'file' && replayName ? 'Recorded I/Q · ' + replayName :
     ({hackrf:'HackRF', rtlsdr:'RTL-SDR', bladerf:'bladeRF', sige:'SiGe', pluto:'ADALM-Pluto', file:'Recorded I/Q'})[source] || source;
-  $('streamDescription').textContent = `${sourceName} · RF ${(hardware / 1e6).toFixed(6)} MHz · ${(actual / 1e6).toFixed(6)} Msps${live ? '' : ' (configured)'}`;
+  $('streamDescription').textContent = `${sourceName} · RF ${(hardware / 1e9).toFixed(9)} GHz · ${(actual / 1e6).toFixed(6)} MHz${live ? '' : ' (configured)'}`;
   $('processed').textContent = pairs(next.processed_samples); $('windows').textContent = `${pairs(next.windows)} common windows`;
   let rate = null;
   if (lastSample && next.wall_seconds > lastSample.time) rate = Number(BigInt(next.received_samples) - lastSample.samples) / (next.wall_seconds - lastSample.time);
@@ -968,9 +982,15 @@ function renderStatus(next) {
   $('recordProgress').value = 100 * Number(next.recording_queued_samples) / (Number(savedValues['recording.queue_blocks']) * Number(savedValues['buffer.window_samples']) || 1);
   $('bandwidth').textContent = next.actual_bandwidth_hz ? `${(next.actual_bandwidth_hz / 1e6).toFixed(2)} MHz` : 'Not applicable / not started';
   $('ringHigh').textContent = `${next.ring_high_water} blocks`; $('discarded').textContent = pairs(next.input_discarded_on_stop);
-  $('ingressStatus').textContent=next.ingress_available ?
+  const queueStatus = (name, queue) => queue
+    ? `${name} queue ${queue.used_blocks}/${queue.capacity_blocks} blocks · peak ${queue.high_water_blocks} · drops ${pairs(queue.dropped_samples)} pairs · overflows ${pairs(queue.overflow_events)}`
+    : `${name} queue unavailable`;
+  $('ingressStatus').textContent = next.common_ingress
+    ? [queueStatus('Native', next.native_ingress), queueStatus('Common', next.common_ingress),
+      `Transport errors ${pairs(next.transport_errors)}`].join(' · ')
+    : next.ingress_available ?
     `${next.ingress_used_blocks}/${next.ingress_capacity_blocks} blocks · ${Number(next.ingress_occupancy_percent).toFixed(1)}% · high-water ${next.ingress_high_water_blocks} · free buffering ${Number(next.ingress_available_ms).toFixed(2)} ms · overflow events ${pairs(next.ingress_overflow_events)} · transport errors ${pairs(next.transport_errors)}` : 'No ingress queue for file replay / receiver stopped.';
-  $('deviceIntegrity').textContent=`Device continuity: ${next.device_continuity_state}${next.device_continuity_state==='valid'?` · gaps ${pairs(next.device_gap_events)} · timestamp-derived missing pairs ${pairs(next.device_missing_samples)}`:''}. Hardware-only loss: ${next.hardware_loss_state}. Native format: ${next.sample_format}.`;
+  $('deviceIntegrity').textContent=`Device continuity: ${next.device_continuity_state}${next.device_continuity_state==='valid'?` · gaps ${pairs(next.device_gap_events)} · timestamp-derived missing pairs ${pairs(next.device_missing_samples)}`:''}. Hardware-only loss: ${next.hardware_loss_state}. Native format: ${next.native_format}.`;
   $('health').textContent = next.state === 'running' ? (next.known_dropped_samples !== '0' ? 'Losses detected' : 'Streaming') : next.state;
   $('recordBadge').textContent = next.recording_state; $('sessionName').textContent = next.recording_name || 'No recording yet';
   $('sessionSamples').textContent = pairs(next.session_written_samples); $('segments').textContent = next.recording_segments;
@@ -1044,6 +1064,75 @@ async function deleteFile(name, directory, fileRevision) {
   catch (error) { notice(error.message, true); log(`Delete: ${error.message}`, true); }
   finally { deletingFile = false; await refreshFiles(); }
 }
+/** Sample the existing browser status stream without starting radio, disk or analysis work. */
+const liveStatusKeys = [
+  'run_id', 'revision', 'active_revision', 'receiver_generation', 'completed_command_id',
+  'state', 'input_ended', 'receiver_active', 'receiver_error', 'monitor_active_mask',
+  'recording_state', 'recording_name', 'message', 'wall_seconds', 'hardware_frequency_hz',
+  'signal_frequency_hz', 'digital_if_hz', 'actual_sample_rate_hz', 'actual_bandwidth_hz',
+  'sample_format', 'native_format', 'adc_bits', 'first_transfer_samples', 'first_transfer_seconds',
+  'received_samples', 'processed_samples', 'gap_events', 'known_dropped_samples',
+  'input_queued_samples', 'input_discarded_on_stop', 'ring_high_water', 'native_ingress',
+  'common_ingress', 'ingress_overflow_events', 'transport_errors', 'device_continuity_state',
+  'device_gap_events', 'device_missing_samples', 'hardware_loss_state', 'hardware_lost_samples',
+  'session_written_samples', 'recording_queued_samples', 'recording_segments'
+];
+const liveChannelKeys = [
+  'channel_id', 'prn', 'constellation', 'gps_signal', 'state', 'pll', 'tow_valid',
+  'ephemeris_valid', 'epoch', 'end_sample', 'cn0_db_hz', 'doppler_hz', 'code_delay_chips'
+];
+const livePvtKeys = [
+  'state', 'current', 'code_qualified', 'locked', 'timed', 'satellites',
+  'sample', 'submitted_sample', 'motion_inconsistent'
+];
+
+function liveFields(source, keys) {
+  return Object.fromEntries(keys.filter(key => Object.hasOwn(source, key)).map(key => [key, source[key]]));
+}
+
+function updateLiveLogControls() {
+  const count = liveLog?.timeline.length ?? 0;
+  $('toggleLiveLog').disabled = !liveLogActive && (!connected() || !status || count >= liveLogLimit);
+  $('toggleLiveLog').textContent = liveLogActive ? 'Stop live log' : count ? 'Resume live log' : 'Start live log';
+  $('downloadLiveLog').disabled = count === 0;
+  const message = count >= liveLogLimit ? 'Log capacity reached. Download the JSON before reloading.'
+    : liveLogActive ? `Logging in this tab · ${count} entries. Keep the tab visible.`
+    : count ? `${count} entries ready to download.` : 'Start before starting RX. Keep this tab visible during the test.';
+  if ($('liveLogStatus').textContent !== message) $('liveLogStatus').textContent = message;
+}
+
+function appendLiveLog(entry) {
+  if (!liveLogActive) return;
+  liveLog.timeline.push({utc: new Date().toISOString(), service: logService, ...entry});
+  if (liveLog.timeline.length >= liveLogLimit) liveLogActive = false;
+  updateLiveLogControls();
+}
+
+function recordLiveStatus(snapshot) {
+  if (!liveLogActive) return;
+  const now = performance.now();
+  const state = [snapshot.run_id, snapshot.revision, snapshot.state, snapshot.completed_command_id,
+    snapshot.receiver_active, snapshot.receiver_error, snapshot.monitor_active_mask,
+    snapshot.recording_state, snapshot.message].join('|');
+  if (now - lastLiveSample < 1000 && state === lastLiveState) return;
+  lastLiveSample = now;
+  lastLiveState = state;
+  if (!liveLog.services.some(service => service.id === logService)) {
+    liveLog.services.push({id: logService, ...liveFields(capabilities, [
+      'version', 'os', 'architecture', 'fft_backend', 'hackrf_rx_backend', 'hackrf_usb_queue_depth'
+    ])});
+  }
+  if (snapshot.revision === revision && !liveLog.profiles.some(profile =>
+    profile.service === logService && profile.revision === revision)) {
+    liveLog.profiles.push({service: logService, revision, ini: toIni(savedValues)});
+  }
+  const sample = liveFields(snapshot, liveStatusKeys);
+  sample.tracking = (snapshot.tracking ?? []).filter(channel => channel.active || channel.prn)
+    .map(channel => liveFields(channel, liveChannelKeys));
+  sample.pvt = liveFields(snapshot.pvt ?? {}, livePvtKeys);
+  appendLiveLog({sample});
+}
+
 function quiesceConsole() {
   serviceRequests.abort();
   pendingTelemetry = null;
@@ -1080,7 +1169,11 @@ async function connect() {
   connecting = true;
   try {
     capabilities = await api('bootstrap');
-    if (token && token !== capabilities.token) pendingCommand = null;
+    if (token !== capabilities.token) {
+      if (token) pendingCommand = null;
+      ++logService;
+      lastLiveState = '';
+    }
     token = capabilities.token;
     if (quitting || document.hidden) return;
     $('platform').textContent = `${capabilities.os} / ${capabilities.architecture}`;
@@ -1107,6 +1200,7 @@ async function connect() {
       $('files').inert = false;
       notice('Connected to NGene.', false, 'connection');
       log('Connected to NGene.');
+      appendLiveLog({event:'telemetry_connected'});
       controls();
       requestStatus();
       refreshFiles();
@@ -1143,6 +1237,7 @@ async function connect() {
       pendingTelemetry = null;
       $('connection').classList.remove('online');
       $('connection').textContent = terminalShutdown ? 'Suspended' : quitting ? 'Service closed' : 'Disconnected';
+      appendLiveLog({event: terminalShutdown ? 'service_stopped' : 'telemetry_disconnected'});
       controls();
       if (!quitting) {
         notice('Telemetry connection interrupted. Reconnecting?', false, 'connection');
@@ -2332,6 +2427,7 @@ $('quickRxSettings').addEventListener('click', () => openQuickRx($('quickRxPanel
 $('closeQuickRx').addEventListener('click', () => { openQuickRx(false); $('quickRxSettings').focus(); });
 $('rxStart').addEventListener('click', () => startRx('stream'));
 $('applyAndStart').addEventListener('click', () => startRx('stream'));
+$('applyAndStartGnss').addEventListener('click', () => startRx('receiver'));
 $('rxStop').addEventListener('click', () => command('receiver/stop'));
 $('start').addEventListener('click', () => startRx('receiver'));
 $('stop').addEventListener('click', () => command('modules/receiver/off'));
@@ -2446,12 +2542,67 @@ $('recordScheduleForm').addEventListener('submit', event => {
 });
 setInterval(refreshRecordingSchedule, 1000);
 
-$('reloadFiles').addEventListener('click', refreshFiles); $('clearLog').addEventListener('click', () => $('events').replaceChildren());
+$('reloadFiles').addEventListener('click', refreshFiles);
+$('clearLog').addEventListener('click', () => $('events').replaceChildren());
+$('toggleLiveLog').addEventListener('click', () => {
+  if (liveLogActive) {
+    appendLiveLog({event:'log_paused'});
+    liveLogActive = false;
+  } else {
+    liveLog ??= {version: 1, services: [], profiles: [], timeline: []};
+    liveLogActive = true;
+    lastLiveState = '';
+    recordLiveStatus(status);
+  }
+  updateLiveLogControls();
+});
+$('downloadLiveLog').addEventListener('click', () => {
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([JSON.stringify(liveLog, null, 2)], {type:'application/json'}));
+  link.href = url;
+  link.download = 'ngene-live-' + new Date().toISOString().replaceAll(':', '-') + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 $('pausePlot').addEventListener('click', () => { paused = !paused; if(paused)waterfallScroll.pause(performance.now());else waterfallScroll.resume(performance.now());$('pausePlot').textContent = paused ? 'Resume plots' : 'Pause plots'; if (!paused && status)renderAnalysis(status.analysis,status.revision);if(!paused)animateWaterfallScroll();requestStatus(); });
-$('useIni').addEventListener('click', () => { try { values = parseIni($('iniEditor').value); buildForm(); dirtyState(true); } catch (error) { notice(error.message, true); } });
+function useProfileIni(ini) {
+  values = parseIni(ini);
+  buildForm();
+  dirtyState(true);
+}
+$('useIni').addEventListener('click', () => {
+  try { useProfileIni($('iniEditor').value); } catch (error) { notice(error.message, true); }
+});
 $('loadIni').addEventListener('click', () => $('importIni').click());
-$('importIni').addEventListener('change', async event => { try { const file = event.target.files[0]; if (!file) return; if (file.size > 12000) throw new Error('INI file exceeds 12 kB.'); const ini = await file.text(); if (!draftEditable()) return; values = parseIni(ini); buildForm(); dirtyState(true); notice('INI imported into draft. Validate and apply before starting.'); } catch (error) { notice(error.message, true); } finally { event.target.value = ''; } });
-$('exportIni').addEventListener('click', () => { const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'})), link = document.createElement('a'); link.href = url; link.download = 'receiver-' + new Date().toISOString().replaceAll(':', '-') + '.ini'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
+$('importIni').addEventListener('change', async event => {
+  const input = event.target;
+  const file = input.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 12000) throw new Error('INI file exceeds 12 kB.');
+    const ini = await file.text();
+    if (!draftEditable()) return;
+    useProfileIni(ini);
+    openQuickRx(false);
+    openProfileSettings('profile');
+    const message = 'INI loaded into the EVO draft. Apply & save to use this profile.';
+    profileRequestNotice = {message, error:false};
+    profileSummary();
+    notice(message);
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    input.value = '';
+  }
+});
+$('exportIni').addEventListener('click', () => {
+  const url = URL.createObjectURL(new Blob([toIni(values)], {type:'text/plain'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'ngene-evo-' + new Date().toISOString().replaceAll(':', '-') + '.ini';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 for (const [id, source] of Object.entries({
   filePreset:'file', hackrfPreset:'hackrf', rtlPreset:'rtlsdr',
   bladePreset:'bladerf', sigePreset:'sige', plutoPreset:'pluto'
@@ -2581,7 +2732,10 @@ for(const id of waveletIds){
     requestStatus();
   });
 }
-document.addEventListener('visibilitychange', resumeTelemetry);
+document.addEventListener('visibilitychange', () => {
+  appendLiveLog({event: document.hidden ? 'tab_hidden' : 'tab_visible'});
+  resumeTelemetry();
+});
 window.addEventListener('focus', resumeTelemetry);
 window.addEventListener('pageshow', resumeTelemetry);
 $('reconnect').addEventListener('click', () => {
@@ -2685,8 +2839,8 @@ async function inspectReplaySelection(path) {
   const settings = parseIni(result.ini);
   const lines = [['Samples', pairs(result.samples)], ['Format', 'Signed int8 · I,Q interleaved']];
   if (result.metadata_available) {
-    lines.push(['Metadata', result.metadata_path], ['Sample rate', `${frequencyFromHz('frontend.sample_rate_hz', settings['frontend.sample_rate_hz'])} Msps (nominal)`],
-      ['SDR tuning', `${frequencyFromHz('frontend.center_frequency_hz', settings['frontend.center_frequency_hz'])} MHz`], ['Signal centre', `${frequencyFromHz('frontend.signal_frequency_hz', settings['frontend.signal_frequency_hz'])} GHz`],
+    lines.push(['Metadata', result.metadata_path], ['Sample rate', `${frequencyFromHz('frontend.sample_rate_hz', settings['frontend.sample_rate_hz'])} MHz (nominal)`],
+      ['SDR tuning', `${frequencyFromHz('frontend.center_frequency_hz', settings['frontend.center_frequency_hz'])} GHz`], ['Signal centre', `${frequencyFromHz('frontend.signal_frequency_hz', settings['frontend.signal_frequency_hz'])} GHz`],
       ['Digital IF', `${(Number(settings['frontend.signal_frequency_hz']) - Number(settings['frontend.center_frequency_hz'])) / 1e6} MHz`],
       ['Saved samples', result.recording_point], ['Recorded stream processing', result.recorded_conditioning],
       ['Completion', result.complete ? 'Complete' : 'Incomplete / interrupted'], ['Stream gaps', result.has_gaps ? 'Present — see sample index' : 'See session sample index'],

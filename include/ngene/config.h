@@ -57,6 +57,10 @@ typedef struct {
     int rtlPpm;
     /** Explicitly requested RTL-SDR bias-tee state. */
     int rtlBiasTee;
+    /** Bytes per RTL-SDR USB request. Zero uses the established default. */
+    unsigned rtlTransferBytes;
+    /** RTL-SDR requests in flight. Zero keeps the SDK default. */
+    unsigned rtlTransferCount;
     /** bladeRF total RX gain in dB, validated using the device gain range. */
     int bladeGainDb;
     /** Explicitly requested bladeRF RX bias-tee state. */

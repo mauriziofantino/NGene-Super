@@ -1,6 +1,6 @@
 /** @file test_channel_slots.c @brief Bounded allocation and per-slot lifecycle on the common stream. */
-#include "tracking/bank.h"
-#include "platform/platform.h"
+#include "receiver/tracking/bank.h"
+#include "common/platform/platform.h"
 #include "ngene/dsp/gps_ca.h"
 #include <stdio.h>
 #include <stdlib.h>

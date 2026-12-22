@@ -1,7 +1,7 @@
 /** @file test_engine_scheduler.c @brief Shared-window serial and parallel engine contracts. */
 #include "ngene/receiver.h"
-#include "platform/platform.h"
-#include "core/channel_dispatch.h"
+#include "common/platform/platform.h"
+#include "receiver/core/channel_dispatch.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -1,4 +1,4 @@
-﻿# Windows — native MSVC build and dependencies, v0.6.3 (candidate)
+# Windows — native MSVC build and dependencies, v0.6.3 (candidate)
 
 > Historical build notes for versions 0.6.3/0.6.4. Validation statements below describe those iterations, including the Windows environments unavailable at the time. Current operator instructions are in [Getting Started](https://github.com/mauriziofantino/nav-ngene-evo/wiki/Getting-Started).
 
@@ -71,7 +71,13 @@ If vcpkg is unavailable, NGene downloads it into the build directory at the pinn
 
 `AUTO` uses an installed HackRF library if one is discoverable. In a clean environment, it downloads `v2026.01.3` from the upstream repository and verifies SHA-256 `48238f3a21189fa8cbe67838584cc045b9e5433767db8c9c30c1da02a1489f2c`. To enforce the same provenance on PCs with existing SDKs as well, use `NGENE_HACKRF_PROVIDER=SOURCE`. Only `hackrf.c` is compiled; no hackrf-tools, FFTW, or pkgconf. A custom release requires its own explicit SHA-256.
 
-The provider retains separate Release/Debug libusb libraries when available in vcpkg. PThreads4W is linked through its CMake configuration target. vcpkg dependencies use the Microsoft toolset rather than a MinGW toolchain.
+The native SDR providers share the same libusb CMake target. The target uses the
+chosen configuration's import library when vcpkg provides Release and Debug
+variants. Windows staging checks the SDR SDK search directories and the output
+directory for conflicting copies of `libusb-1.0.dll`. Use SDK runtimes built
+against the same libusb and stage into a clean output directory. PThreads4W is
+linked through its CMake configuration target. vcpkg dependencies use the
+Microsoft toolset.
 
 ## Warnings and DLL headers
 

@@ -4,32 +4,32 @@
 [  6%] Building C object CMakeFiles/ngene_http.dir/third_party/civetweb/src/civetweb.c.o
 [  8%] Linking C shared library libhackrf.so
 [  8%] Built target ngene_hackrf_native
-[ 10%] Building C object CMakeFiles/ngene_core.dir/src/core/error.c.o
-[ 12%] Building C object CMakeFiles/ngene_core.dir/src/core/receiver.c.o
-[ 14%] Building C object CMakeFiles/ngene_core.dir/src/core/stream_info.c.o
-[ 17%] Building C object CMakeFiles/ngene_core.dir/src/config/config.c.o
-[ 19%] Building C object CMakeFiles/ngene_core.dir/src/platform/platform.c.o
-[ 21%] Building C object CMakeFiles/ngene_core.dir/src/stream/ring.c.o
-[ 23%] Building C object CMakeFiles/ngene_core.dir/src/frontend/frontend.c.o
-[ 25%] Building C object CMakeFiles/ngene_core.dir/src/frontend/file.c.o
-[ 27%] Building C object CMakeFiles/ngene_core.dir/src/conditioning/bypass.c.o
-[ 29%] Building C object CMakeFiles/ngene_core.dir/src/conditioning/dc.c.o
-[ 31%] Building C object CMakeFiles/ngene_core.dir/src/dsp/sample_ops.c.o
-[ 34%] Building C object CMakeFiles/ngene_core.dir/src/recording/recording.c.o
-[ 36%] Building C object CMakeFiles/ngene_core.dir/src/frontend/hackrf.c.o
-[ 38%] Building C object CMakeFiles/ngene_core.dir/src/dsp/fft/fft.c.o
-[ 40%] Building C object CMakeFiles/ngene_core.dir/src/analysis/analysis.c.o
-[ 42%] Building ASM object CMakeFiles/ngene_core.dir/src/dsp/x86/fft_sse2.S.o
+[ 10%] Building C object CMakeFiles/ngene_core.dir/src/common/error.c.o
+[ 12%] Building C object CMakeFiles/ngene_core.dir/src/receiver/core/receiver.c.o
+[ 14%] Building C object CMakeFiles/ngene_core.dir/src/common/stream/stream_info.c.o
+[ 17%] Building C object CMakeFiles/ngene_core.dir/src/common/config/config.c.o
+[ 19%] Building C object CMakeFiles/ngene_core.dir/src/common/platform/platform.c.o
+[ 21%] Building C object CMakeFiles/ngene_core.dir/src/common/stream/ring.c.o
+[ 23%] Building C object CMakeFiles/ngene_core.dir/src/common/frontend/frontend.c.o
+[ 25%] Building C object CMakeFiles/ngene_core.dir/src/common/frontend/file.c.o
+[ 27%] Building C object CMakeFiles/ngene_core.dir/src/common/conditioning/bypass.c.o
+[ 29%] Building C object CMakeFiles/ngene_core.dir/src/common/conditioning/dc.c.o
+[ 31%] Building C object CMakeFiles/ngene_core.dir/src/common/dsp/sample_ops.c.o
+[ 34%] Building C object CMakeFiles/ngene_core.dir/src/common/recording/recording.c.o
+[ 36%] Building C object CMakeFiles/ngene_core.dir/src/common/frontend/hackrf.c.o
+[ 38%] Building C object CMakeFiles/ngene_core.dir/src/common/dsp/fft/fft.c.o
+[ 40%] Building C object CMakeFiles/ngene_core.dir/src/monitoring/analysis.c.o
+[ 42%] Building ASM object CMakeFiles/ngene_core.dir/src/common/dsp/x86/fft_sse2.S.o
 [ 44%] Linking C static library libngene_core.a
 [ 44%] Built target ngene_core
 [ 46%] Building C object CMakeFiles/ngene_replay_tests.dir/tests/test_replay.c.o
 [ 48%] Building C object CMakeFiles/ngene_sample_tests.dir/tests/test_samples.c.o
-[ 51%] Building C object CMakeFiles/ngene_control.dir/src/control/control.c.o
+[ 51%] Building C object CMakeFiles/ngene_control.dir/src/service/control/control.c.o
 [ 53%] Linking C executable ngene_replay_tests
 [ 55%] Building C object CMakeFiles/ngene_sample_tests.dir/tests/fixtures.c.o
 [ 55%] Built target ngene_replay_tests
 [ 57%] Linking C executable ngene_sample_tests
-[ 59%] Building C object CMakeFiles/ngene_control.dir/src/platform/files.c.o
+[ 59%] Building C object CMakeFiles/ngene_control.dir/src/common/platform/files.c.o
 [ 61%] Building C object CMakeFiles/ngene_analysis_tests.dir/tests/test_analysis.c.o
 [ 63%] Linking C static library libngene_http.a
 [ 63%] Built target ngene_http
@@ -47,10 +47,10 @@
 [ 80%] Linking C executable ngene_tests
 [ 82%] Building C object CMakeFiles/ngene_control_tests.dir/tests/test_control.c.o
 [ 85%] Building C object CMakeFiles/ngene_hackrf_tests.dir/tests/fixtures.c.o
-[ 87%] Building C object CMakeFiles/ngene.dir/src/web/server.c.o
+[ 87%] Building C object CMakeFiles/ngene.dir/src/service/web/server.c.o
 [ 87%] Built target ngene_tests
 [ 89%] Building C object CMakeFiles/ngene_control_tests.dir/tests/fixtures.c.o
-[ 91%] Building C object CMakeFiles/ngene_hackrf_tests.dir/src/frontend/hackrf.c.o
+[ 91%] Building C object CMakeFiles/ngene_hackrf_tests.dir/src/common/frontend/hackrf.c.o
 [ 93%] Building C object CMakeFiles/ngene.dir/generated/web_assets.c.o
 [ 95%] Linking C executable ngene_control_tests
 [ 95%] Built target ngene_control_tests

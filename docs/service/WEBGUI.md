@@ -110,13 +110,13 @@ while the Acquisition view is visible; they are excluded from status/WebSocket f
 An incomplete or cancelled search never replaces a completed map. Acquisition decisions,
 noise estimates, refinement and confirmation are unchanged.
 
-Frequency inputs use GHz for the GNSS signal reference (`1.57542` for GPS L1),
-MHz for SDR tuning and analogue bandwidth, and Msps for the complex sample rate.
+Frequency inputs use GHz for SDR tuning and the GNSS signal reference
+(`1.57542` for GPS L1), and MHz for the sample clock and analogue bandwidth.
 Doppler spans and steps remain in Hz. The GUI converts these values to integer Hz
 for INI profiles and API requests, preserving 1 Hz resolution. Signal reference
 `0` follows the hardware tuning; bandwidth `0` retains automatic filter selection.
 
-Frontend, buffer, duration, recording base filename, and recording directory settings can be changed only in the `stopped` or `error` state, using the current revision. INI import/export supports reusable profiles. Validate checks syntax and bounds; Apply & save normalizes the path and writes the profile. Actual capture-file permissions are checked when the recorder opens; Validate does not certify disk space or USB availability.
+**EVO configuration** exposes the shared frontend, buffers, session duration and recording settings. The header offers **Load INI** and **Save INI** from every workspace. Loading opens the complete EVO draft in the shared configuration. **Apply & save** validates the draft against the current revision and persists the profile. RX changes take effect the next time streaming starts. GNSS changes take effect the next time the receiver module starts. Capture-file permissions are checked when the recorder opens.
 
 The Folder on receiver computer field accepts a filesystem path on the NGene process's computer, rather than the browser's filesystem. The final directory is created if its parent exists. A receiver-side folder browser is available for replay selection; the recording destination retains its directory field. Relative paths resolve against the process working directory. Recording session displays the actual absolute path.
 
@@ -150,7 +150,7 @@ Prefix: `/api/v1`. Responses are JSON; 64-bit counters and revisions are **decim
 
 When a tab is hidden, the browser pauses telemetry polls and its own reply
 watchdog. On return it requests fresh status or reconnects the WebSocket
-without reloading the document or discarding an unsaved profile. A terminal shutdown suspends live controls. The loaded profile remains editable, and **Save INI** downloads a copy from any configuration tab. Restart NGene and select **Reconnect** to apply the draft on the receiver.
+without reloading the document or discarding an unsaved profile. A terminal shutdown suspends live controls. The loaded profile remains editable, and **Save INI** downloads a copy from the EVO header. Restart NGene and select **Reconnect** to apply the draft on the receiver.
 The browser retries a WebSocket handshake after four seconds. JSON API calls
 have a ten-second timeout. A failed save keeps the draft available for retry.
 On Windows, the Edge regression closes the socket while the tab reports
@@ -332,7 +332,7 @@ The removed replay session used a separate FILE frontend, a `replay/receiver.ini
 
 The file-source controls themselves remain available in the current single-source GUI. **Input source → Recorded I/Q** provides the path on the NGene computer, first pair, range length, pacing, and repeat. **Browse I/Q files…** selects a receiver-side file and imports the rate and RF references from a validated sidecar. Without one, the operator supplies them manually. Selecting a file does not automatically start the receiver. See the current [Recording and replay operator guide](https://github.com/mauriziofantino/nav-ngene-evo/wiki/Recording-and-Replay), and [REPLAY.md](REPLAY.md) for engineering notes.
 
-During calibration, the red Stop calibration button remains available, including after reconnecting to a running job. A stop request changes it to Stopping until capture has stopped and the SDR has been released; no gains are saved. RTL observations reuse one continuously running USB stream with two bounded native buffers. Publication is gated while applying gains and analyzing copied samples. Old queued data is drained; both in-flight buffers and the settling interval are discarded before the three non-overlapping windows. Only completion, stop or failure cancels USB RX. Normal receiver sources retain their one-run lifecycle.
+During calibration, source controls are locked and the red Stop calibration button remains available, including after reconnecting to a running job. A stop request changes it to Stopping until capture has stopped and the SDR has been released; no gains are saved. RTL-SDR observations reuse one USB stream with two bounded native buffers. Publication is gated while applying gains and analyzing copied samples. Old queued data, both in-flight buffers and the settling interval are discarded before the three observation windows.
 
 Histogram amplitudes use inclusive ADC levels with bin edges at half-integer coordinates. The zero label is centred at its actual amplitude coordinate; a dashed zero reference and exact sample-mean marker distinguish the average from the centre of a grouped bar. The caption reports mean and counts per bin (for CI8 with 64 bins, four counts per bin). Histogram statistics and fixed DC removal are unchanged.
 ## Galileo OSNMA reception

@@ -1,9 +1,9 @@
 /** @file scalogram_lab.c @brief Offline wavelet display arithmetic and FFT start-stage measurements. */
 #include "ngene/analysis.h"
 #include "ngene/dsp/search.h"
-#include "platform/platform.h"
-#include "dsp/sample_backend.h"
-#include "dsp/search_plan.h"
+#include "common/platform/platform.h"
+#include "common/dsp/sample_backend.h"
+#include "common/dsp/search_plan.h"
 #ifndef NG_SSE2
 #define NG_SSE2 0
 #endif

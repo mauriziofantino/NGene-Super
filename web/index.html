@@ -4,22 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#091321">
-  <title>NGene &#183; Receiver workspace</title>
+  <title>NGene EVO</title>
   <link rel="icon" type="image/svg+xml" href="/ngene-logo.svg">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-<a class="skip-link" href="#receiverWorkspace">Skip to receiver workspace</a>
+<a class="skip-link" href="#receiverWorkspace">Skip to workspace</a>
 <div class="receiver-app">
   <header class="application-header">
     <div class="application-bar">
-      <a class="brand workspace-brand" href="/" data-view="journey" aria-label="NGene receiver home"><img class="brandmark" src="/ngene-logo.svg" alt="" width="42" height="42"><span>NGene<small>SOFTWARE GNSS RECEIVER</small></span></a>
+      <a class="brand workspace-brand" href="/" data-view="journey" aria-label="NGene EVO home"><img class="brandmark" src="/ngene-logo.svg" alt="" width="42" height="42"><span>NGene EVO</span></a>
       <div class="topmeta"><span id="platform">Connecting&#8230;</span><span id="connection" class="connection">Offline</span><button id="reconnect" type="button" hidden>Reconnect</button><button id="exit" class="quiet" type="button">Exit service</button></div>
     </div>
     <div class="application-context">
       <strong id="workspaceCrumb">Home</strong>
-      <nav class="workspace-nav" aria-label="Shared services">
+      <nav class="workspace-nav" aria-label="EVO">
+      <button type="button" class="workspace-nav-item" id="showEvoConfiguration" data-view="source" aria-controls="sourceView" aria-pressed="false">EVO configuration</button>
+      <button type="button" id="loadIni" disabled>Load INI</button>
+      <input id="importIni" type="file" accept=".ini,.conf,text/plain" hidden>
+      <button type="button" id="exportIni" disabled>Save INI</button>
       <button type="button" class="workspace-nav-item" data-view="record" aria-controls="recordingView" aria-pressed="false"><span class="workspace-nav-name">Recording & replay</span></button>
       <button type="button" class="workspace-nav-item" data-view="health" aria-controls="healthView" aria-pressed="false"><span class="workspace-nav-name">System health</span></button>
     </nav>
@@ -119,7 +123,7 @@
 <div class="settings-context"><div><h3 id="settingsTitle">Front end</h3><p id="settingsHint" class="muted">Choose the input source, sample format, RF tuning and gain before starting.</p></div><span id="settingsMode" class="badge">Before start</span></div>
 <div class="settings-content">
 <div class="preset-row" id="sourcePresets"><button id="browseReplay">Browse I/Q files…</button><button id="filePreset">File defaults</button><button id="hackrfPreset">HackRF defaults</button><button id="rtlPreset">RTL-SDR defaults</button><button id="bladePreset">bladeRF defaults</button><button id="sigePreset">SiGe defaults</button><button id="plutoPreset">Pluto defaults</button><button id="deviceLimits">Query device limits</button><button id="calibrateGains" type="button">Calibrate gains</button></div>
-<p class="muted hidden" id="sigeInfo">SiGe native I/Q · 8.1838 Msps · GPS L1 · +38.5 kHz IF. The receiver loads the embedded firmware when it opens a compatible FX2 boot device.</p>
+<p class="muted hidden" id="sigeInfo">SiGe fixed RF profile · 8.1838 Msps · GPS L1 · +38.5 kHz IF. The receiver loads the embedded firmware when it opens a compatible FX2 boot device.</p>
 <button id="cancelCalibration" type="button" class="danger hidden" title="Stop measurements, release the SDR and keep existing gains" disabled>Stop calibration</button>
 <p class="muted" id="calibrationStatus" role="status">Calibrate compares native ADC loading while the receiver is stopped. Progress and cancellation remain available. This does not measure GNSS sensitivity; review the suggestion before Apply &amp; save.</p>
 <div id="gnssSettings" class="hidden"></div>
@@ -141,13 +145,13 @@
   <button id="clearNavigationData" type="button" class="danger" disabled>Clean data</button>
   <p id="navigationDataNotice" class="muted" role="status">Clear saved position, ephemerides, clock and ionosphere data for this receiver profile while RX is stopped.</p>
 </section>
-<section id="profileSettings" class="hidden" aria-label="Profile tools"><p class="muted">Import, export or inspect the complete INI profile. Changes are validated before saving on the receiver.</p><div class="profile-tools"><button id="validate">Validate</button></div>
+<section id="profileSettings" class="hidden" aria-label="Profile tools"><p class="muted">Manage the EVO profile for shared RX, monitoring, the receiver and recording.</p><div class="profile-tools"><button id="validate">Validate</button></div>
 <details class="advanced"><summary>Advanced INI editor</summary><textarea id="iniEditor" spellcheck="false" aria-label="Configuration INI"></textarea><button id="useIni">Use edited INI</button><p class="muted">All changes still require validation and Apply &amp; save.</p></details>
 </section>
 </div>
-<div class="configuration-footer"><div><p id="configMessage" class="muted">Waiting for configuration…</p><p id="configLockReason" class="muted" hidden></p></div><div class="workspace-actions"><button id="loadIni" type="button" disabled>Load INI</button><input id="importIni" type="file" accept=".ini,.conf,text/plain" hidden><button id="exportIni" type="button" disabled>Save INI</button><button id="apply" class="primary" hidden>Apply &amp; save on receiver</button><button id="applyAndStart" type="button" hidden>Apply &amp; start</button></div></div>
+<div class="configuration-footer"><div><p id="configMessage" class="muted">Waiting for configuration…</p><p id="configLockReason" class="muted" hidden></p></div><div class="workspace-actions"><button id="apply" class="primary" hidden>Apply &amp; save</button><button id="applyAndStart" type="button" hidden>Apply &amp; start streaming</button><button id="applyAndStartGnss" type="button" hidden>Apply &amp; start GNSS</button></div></div>
 </section></div>
-<div id="sourceView" class="hidden" data-workspace-view="source" role="region" aria-label="Shared RX settings"></div>
+<div id="sourceView" class="hidden" data-workspace-view="source" role="region" aria-label="EVO configuration"></div>
 <div id="observationView" class="hidden" data-workspace-view="rf" role="region" aria-labelledby="rfWorkspaceTitle">
   <header class="workspace-hero"><div><h1 id="rfWorkspaceTitle">Signal Monitoring</h1><p id="monitorDataState" class="muted">Waiting for the local service</p></div><div class="workspace-actions"><span class="badge" data-module-state="monitoring">Inactive</span><button type="button" data-module-action="monitoring" class="primary">Activate</button><button type="button" data-module-resume="monitoring" hidden>Resume</button></div></header>
   <fieldset class="card monitoring-selection"><legend>Analyses to run</legend>
@@ -273,6 +277,7 @@
 <div id="healthView" class="hidden" data-workspace-view="health" role="region" aria-label="System health">
 <section class="card"><div class="panel-heading"><h2>Stream health</h2><span id="health" class="badge">Idle</span></div><div class="health-body"><div class="bar-heading"><span>Frontend queue</span><span id="inputQueue">0 pairs</span></div><progress id="inputProgress" max="100" value="0"></progress><div class="bar-heading"><span>Recording queue</span><span id="recordQueue">0 pairs</span></div><progress id="recordProgress" max="100" value="0"></progress><dl><div><dt>Applied RF filter</dt><dd id="bandwidth">—</dd></div><div><dt>Ring high-water mark</dt><dd id="ringHigh">0 blocks</dd></div><div><dt>Queued pairs discarded at stop</dt><dd id="discarded">0</dd></div></dl></div></section>
 <section class="card"><div class="panel-heading"><h2>Input integrity</h2><span class="badge">Common SDR diagnostics</span></div><p id="ingressStatus" class="muted">Ingress counters unavailable while stopped.</p><p id="deviceIntegrity" class="muted">Device continuity: unsupported / not yet measured. Hardware-only loss is not inferred from software counters.</p></section>
+<section class="card"><div class="panel-heading"><h2>Live receiver log</h2><div class="workspace-actions"><button id="toggleLiveLog" type="button" disabled>Start live log</button><button id="downloadLiveLog" type="button" disabled>Download JSON</button></div></div><p id="liveLogStatus" class="muted table-note" role="status">Start before starting RX. Keep this tab visible during the test.</p></section>
 <section class="card event-card"><div class="panel-heading"><h2>Browser event log</h2><button id="clearLog" class="quiet">Clear</button></div><ol id="events" aria-live="polite"></ol></section>
 </div>
 </div>

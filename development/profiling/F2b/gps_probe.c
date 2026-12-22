@@ -1,6 +1,6 @@
 #include "prepare_lab.h"
 #define calloc LabCalloc
-#include "acquisition/gps.c"
+#include "receiver/acquisition/gps.c"
 #undef calloc
 #define LAB_NATIVE TNgGpsSearch
 #define LAB_FREE NgAcquisitionGpsFree

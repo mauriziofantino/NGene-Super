@@ -1,7 +1,7 @@
 /** @file test_pvt.c @brief Broadcast analytic derivatives and common-epoch LS regression. */
 #include "ngene/pvt.h"
-#include "navigation/ionosphere.h"
-#include "tracking/assistance.h"
+#include "receiver/navigation/ionosphere.h"
+#include "receiver/tracking/assistance.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
