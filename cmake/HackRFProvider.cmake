@@ -21,6 +21,9 @@ function(ngene_resolve_hackrf consumer)
                     "${consumer_directory}/hackrf.h")
                 target_include_directories("${consumer}" SYSTEM BEFORE PRIVATE "${consumer_directory}")
             endif()
+            # The adapter fixture compiles against the vendor ABI and defines its own
+            # symbols. Export the header path without adding a vendor library link.
+            set(HACKRF_INCLUDE_DIR "${HACKRF_INCLUDE_DIR}" PARENT_SCOPE)
             message(STATUS "NGene HackRF provider: installed library")
             return()
         elseif(NGENE_HACKRF_PROVIDER STREQUAL "SYSTEM")
