@@ -607,11 +607,25 @@ function updateTracking(channels, run, status) {
     while(history.length>1 && Number(history[0].end_sample)<cutoff)history.shift();
     trackingHistory.set(key,history);
   }
-  const table=document.querySelector('[data-tracking-table]');table.replaceChildren();
-  const counts=document.createElement('p');
+  const table=document.querySelector('[data-tracking-table]');
+  if (!table.firstElementChild) {
+    table.innerHTML='<p></p><p class="acquisition-legend" hidden></p>'+
+      '<p class="acquisition-legend" hidden></p><div class="channel-list-wrap"><table class="channel-list"></table></div>';
+    const grid=table.querySelector('table');
+    const head=grid.createTHead().insertRow();
+    for(const label of ['Channel','Signal','PRN','Acquisition','Tracking','Loop','C/N0 (dB-Hz)','Doppler (Hz)','Allocation','Decoding','TOW (s)','PVT']) {
+      const cell=document.createElement('th');cell.scope='col';cell.textContent=label;head.append(cell);
+    }
+    grid.createTBody().onclick=event=>{
+      const row=event.target.closest('tr[data-channel-id]');
+      if(row && !event.target.closest('a'))location.hash=`tracking/${row.dataset.channelId}`;
+    };
+  }
+  const [counts,summary,legend,wrap]=table.children;
+  summary.hidden=true;
+  legend.hidden=true;
   const running=status?.state==='running';
   counts.textContent=running?`${channels.length} channels | ${channels.filter(t=>t.state===2).length} tracking | ${channels.filter(t=>t.state===3).length} holdover | ${channels.filter(t=>t.state===1).length} acquiring | ${channels.filter(t=>t.state===0).length} waiting`:`${channels.length} configured channels | Receiver ${status?.state||'disconnected'}`;
-  table.append(counts);
   const aid = status?.assistance;
   if (running && (aid?.mode === 'assisted' || aid?.mode === 'warm')) {
     const searches = [aid.GPS, aid.Galileo, aid.BeiDou];
@@ -620,8 +634,7 @@ function updateTracking(channels, run, status) {
     const confirmed = searches.reduce((count, system) => count + (system?.confirmed?.length ?? 0), 0);
     const currentPvt = status.pvt?.available && status.pvt.current !== false;
     const cachedOrbits = currentPvt ? (status.pvt.sky ?? []).filter(sat => sat.assisted_orbit).length : 0;
-    const summary = document.createElement('p');
-    summary.className = 'acquisition-legend';
+    summary.hidden=false;
     const mode = aid.mode === 'warm' ? 'Warm' : 'Assisted';
     summary.textContent = mode + ' · Acquisition this run ' + confirmed + ' confirmed / ' +
       restricted + ' restricted PRNs · ' + (currentPvt ?
@@ -640,66 +653,76 @@ function updateTracking(channels, run, status) {
         dopplerBlockers.push('no valid GPS or Galileo orbits');
     }
     if (dopplerBlockers.length) summary.append(' · Doppler aid unavailable (' + dopplerBlockers.join(', ') + ')');
-    table.append(summary);
   }
   const geo = channels.find(t => t.constellation === 4);
   if (running && geo) {
-    const legend = document.createElement('p');
-    legend.className = 'acquisition-legend';
-    legend.append('EGNOS ' + (geo.active ? 'PRN ' + geo.prn + ' \u00b7 ' + geo.valid_subframes + ' frames' :
+    legend.hidden=false;
+    legend.textContent='EGNOS ' + (geo.active ? 'PRN ' + geo.prn + ' \u00b7 ' + geo.valid_subframes + ' frames' :
       geo.geo_deferred ? 'deferred under load' : geo.geo_search_prn ? 'acquisition PRN ' + geo.geo_search_prn :
-      'waiting for capture') + ' \u00b7 ' + (geo.geo_searches ?? 0) + ' attempts');
-    table.append(legend);
+      'waiting for capture') + ' \u00b7 ' + (geo.geo_searches ?? 0) + ' attempts';
   }
-  const wrap=document.createElement('div');wrap.className='channel-list-wrap';
-  const grid=document.createElement('table');grid.className='channel-list';
-  const head=grid.createTHead().insertRow();
-  for(const label of ['Channel','Signal','PRN','Acquisition','Tracking','Loop','C/N0 (dB-Hz)','Doppler (Hz)','Allocation','Decoding','TOW (s)','PVT']) {
-    const cell=document.createElement('th');cell.scope='col';cell.textContent=label;head.append(cell);
+  const body=wrap.querySelector('tbody');
+  const currentIds=new Set(channels.map(channel=>String(channel.channel_id)));
+  const rows=new Map();
+  for(const row of Array.from(body.rows)) {
+    if(currentIds.has(row.dataset.channelId)) rows.set(row.dataset.channelId,row);
+    else row.remove();
   }
-  const body=grid.createTBody();
-  const open=id=>{location.hash=`tracking/${id}`;};
+  let nextRow=body.firstElementChild;
   for(const t of channels) {
-    const row=body.insertRow();
-    row.dataset.channelId=String(t.channel_id);
+    const id=String(t.channel_id);
+    let row=rows.get(id);
+    if(!row) {
+      row=document.createElement('tr');
+      row.dataset.channelId=id;
+      const link=document.createElement('a');
+      link.href=`#tracking/${id}`;link.textContent=`CH ${id}`;row.insertCell().append(link);
+      for(let index=1;index<12;++index)row.insertCell();
+      const cell=row.cells[6];
+      const bar=document.createElement('span'),number=document.createElement('span');
+      bar.className='channel-cn0-bar';bar.setAttribute('aria-hidden','true');
+      bar.append(document.createElement('span'));
+      number.className='channel-cn0-value';
+      cell.className='channel-cn0';cell.append(bar,number);
+    }
+    if(row!==nextRow)body.insertBefore(row,nextRow);
+    nextRow=row.nextElementSibling;
     const signal=signalPresentation(t);
     const system=signal?.name || 'Unassigned';
     const reserved=t.constellation===4 ? 'Auxiliary' : CONSTELLATIONS[t.reservation] ? `${CONSTELLATIONS[t.reservation].name} reserved` : 'Automatic';
-    const first=row.insertCell(),link=document.createElement('a');
-    link.href=`#tracking/${t.channel_id}`;link.textContent=`CH ${t.channel_id}`;first.append(link);
     const stages=channelStages(t,status);
     const cn0=cn0Value(t);
-    for(const value of [system,t.prn||'—',stages.acquisition,stages.tracking,
+    const values=[system,t.prn||'—',stages.acquisition,stages.tracking,
       t.active?(t.state===3?'Open loop':t.pll?'PLL / DLL':'FLL / DLL'):'—',cn0?.toFixed(1)??'—',
       t.active?Number(t.doppler_hz).toFixed(1):'—',reserved,stages.decoding,
-      t.tow_valid?String(t.tow_seconds):'—',stages.pvt])row.insertCell().textContent=value;
+      t.tow_valid?String(t.tow_seconds):'—',stages.pvt];
+    for(const [index,value] of values.entries()) {
+      const cell=row.cells[index+1];
+      const target=index===5?cell.lastElementChild:cell;
+      if(target.textContent!==String(value))target.textContent=value;
+    }
     row.cells[1].style.color=signal?.colour || '';
     row.cells[8].style.color=CONSTELLATIONS[t.reservation]?.colour || '';
-    row.cells[3].classList.toggle('acquisition-active', running && stages.acquisition === 'Acquisition');
+    const acquisition=row.cells[3];
+    let acquisitionClass=running && stages.acquisition==='Acquisition'?'acquisition-active':'';
+    let acquisitionTitle='';
     const seed = t.acquisition_seed;
     if (running && stages.acquisition === 'Confirmed') {
-      const cell = row.cells[3];
       const warm = status?.assistance?.mode === 'warm';
-      cell.classList.add(seed?.assisted ? (warm ? 'confirmed-warm' : 'confirmed-assisted') : 'confirmed');
+      acquisitionClass=seed?.assisted ? (warm ? 'confirmed-warm' : 'confirmed-assisted') : 'confirmed';
       if (seed?.assisted) {
-        cell.title = (warm ? 'Warm start' : 'Assisted start') + ' \u00b7 Doppler rows skipped ' + seed.doppler_rows_saved +
+        acquisitionTitle = (warm ? 'Warm start' : 'Assisted start') + ' \u00b7 Doppler rows skipped ' + seed.doppler_rows_saved +
           ' \u00b7 Code phase ' + (seed.code_limited ? 'restricted' : 'unrestricted');
       }
     }
+    acquisition.className=acquisitionClass;
+    acquisition.title=acquisitionTitle;
     row.cells[4].classList.toggle('tracking-active', running && stages.tracking === 'Tracking');
-    row.onclick=event=>{if(!event.target.closest('a'))open(t.channel_id);};
-    const cell=row.cells[6],value=cell.textContent;
-    const bar=document.createElement('span'),fill=document.createElement('span');
-    const number=document.createElement('span');
-    bar.className='channel-cn0-bar';bar.setAttribute('aria-hidden','true');
-    fill.style.width=`${100*Math.max(0,Math.min(60,cn0??0))/60}%`;
-    bar.append(fill);
-    number.className='channel-cn0-value';number.textContent=value;
-    number.title=cn0===null?'C/N0 unavailable':`${value} dB-Hz`;
-    cell.className='channel-cn0';cell.replaceChildren(bar,number);
+    const [bar,number]=row.cells[6].children;
+    bar.firstElementChild.style.width=`${100*Math.max(0,Math.min(60,cn0??0))/60}%`;
+    number.title=cn0===null?'C/N0 unavailable':`${number.textContent} dB-Hz`;
   }
-  wrap.append(grid);table.append(wrap);
-  picker.onchange=()=>open(picker.value);
+  picker.onchange=()=>{location.hash=`tracking/${picker.value}`;};
   document.querySelector('[data-channel-back]').onclick=()=>{location.hash='tracking';};
   const render=()=>{
     if(page.hidden){satelliteSearchSpace?.setVisible(false);return;}
@@ -834,37 +857,47 @@ function renderTracking(t,history,status) {
   for(let n=0;n<points.length;++n)
     plot(time,h=>225-200*Math.hypot(h.taps[n].i,h.taps[n].q)/range,colors[n%colors.length]);
   plot(prompt,h=>125-100*h.taps[mid][promptComponent]/range,colour);
-  const plotMetric=(svg,read,unit,color,minimumSpan)=>{
+  const plotMetric=(svg,read,unit,color,minimumSpan,fixedRange)=>{
     const samples=history.filter(h=>signalX(h,trackingMetricWindowSeconds)>=45);
     const value=h=>h.state===3?null:read(h);
     const values=samples.map(value).filter(Number.isFinite);
     element(svg,'path',{d:'M45 25V225H625',stroke:'#64748b',fill:'none'});
     element(svg,'text',{x:48,y:14,fill:'currentColor','font-size':11},unit);
     element(svg,'text',{x:190,y:252,fill:'currentColor','font-size':11},'Signal time (s)');
-    if(!values.length){
+    if(!values.length && !fixedRange){
       element(svg,'text',{x:320,y:125,'text-anchor':'middle',fill:'currentColor'},'No measurements in this window');
       return;
     }
-    const min=Math.min(...values),max=Math.max(...values);
-    const span=Math.max(minimumSpan,(max-min)*1.1),center=(min+max)/2;
+    const min=fixedRange?.[0]??Math.min(...values),max=fixedRange?.[1]??Math.max(...values);
+    const span=fixedRange?max-min:Math.max(minimumSpan,(max-min)*1.1),center=(min+max)/2;
     for(const tick of [center-span/2,center,center+span/2]){
       const y=125-200*(tick-center)/span;
       element(svg,'path',{d:`M45 ${y}H625`,stroke:'#263c52','stroke-dasharray':'3 4'});
       element(svg,'text',{x:42,y:y+4,'text-anchor':'end',fill:'currentColor','font-size':10},tick.toFixed(1));
+    }
+    if(!values.length){
+      element(svg,'text',{x:320,y:125,'text-anchor':'middle',fill:'currentColor'},'No measurements in this window');
+      return;
+    }
+    let trace=svg;
+    if(fixedRange){
+      const clip=element(svg,'clipPath',{id:'tracking-cn0-bounds'});
+      element(clip,'rect',{x:45,y:25,width:580,height:200});
+      trace=element(svg,'g',{'clip-path':'url(#tracking-cn0-bounds)'});
     }
     let path='',connected=false;
     for(const sample of samples){
       const metric=value(sample);
       if(!Number.isFinite(metric)){connected=false;continue;}
       const x=signalX(sample,trackingMetricWindowSeconds),y=125-200*(metric-center)/span;
-      const dot=element(svg,'circle',{cx:x,cy:y,r:2.5,fill:color,'data-value':metric});
+      const dot=element(trace,'circle',{cx:x,cy:y,r:2.5,fill:color,'data-value':metric});
       element(dot,'title',{},`${metric.toFixed(2)} ${unit}`);
       path+=`${connected?'L':'M'}${x} ${y} `;
       connected=true;
     }
-    element(svg,'path',{d:path,fill:'none',stroke:color,'stroke-width':1.5});
+    element(trace,'path',{d:path,fill:'none',stroke:color,'stroke-width':1.5});
   };
-  plotMetric(cn0Chart,cn0Value,'dB-Hz','#34d399',2);
+  plotMetric(cn0Chart,cn0Value,'dB-Hz','#34d399',0,[20,60]);
   plotMetric(dopplerChart,h=>h.doppler_hz,'Hz','#60a5fa',2);
   for(const svg of [time,cn0Chart,dopplerChart,prompt])for(let n=0;n<=4;n++){
     const windowSeconds=svg===cn0Chart||svg===dopplerChart?trackingMetricWindowSeconds:trackingWindowSeconds;
