@@ -447,9 +447,10 @@ static void ComputePoolPvt(TNgPvtJob *job)
         NgAssistanceApplyIono(assistance, job->aided, job->now);
         channels = job->aided;
     }
-    NgPvtComputeEstimated(&job->estimator, job->config.pvtMethod, channels, job->epoch,
-                          job->expected, job->sampleRate, job->config.broadcastIonosphere,
-                          job->config.preferGpsL1c, corrections, solution);
+    NgPvtComputeConfigured(&job->estimator, job->config.pvtMethod, &job->config.pvtProcessNoise,
+                           channels, job->epoch, job->expected, job->sampleRate,
+                           job->config.broadcastIonosphere, job->config.preferGpsL1c, corrections,
+                           solution);
     NgAssistanceValidateCodes(&job->codeHistory, job->slots, job->sampleRate, solution);
     if (assisted && !solution->available) {
         NgAssistanceResolveCodes(assistance, &job->codeHistory, job->aided, &job->config,
@@ -535,7 +536,7 @@ static int StartPvt(TNgPvtJob *job)
 }
 
 /** Schedule visible satellites and publish their uncertainty-aware first-pass bounds. */
-static void ApplyAcquisitionAssistance(TNgChannelPool *pool, double hostUnix)
+static void ApplyAcquisitionAssistance(TNgChannelPool *pool, double hostUnix, int recentered)
 {
     for (unsigned system = 1; system <= NG_CONSTELLATION_COUNT; ++system) {
         uint64_t visible = 0;
@@ -554,9 +555,14 @@ static void ApplyAcquisitionAssistance(TNgChannelPool *pool, double hostUnix)
                 visible |= UINT64_C(1) << index;
             }
         }
-        NgAcquisitionAssistWindows(pool->acquisition[system - 1], visible, dopplerHz,
-                                   pool->config.assistanceNaturalOrder ? NULL : rangeMetres,
-                                   halfWidthHz);
+        const double *ranking = pool->config.assistanceNaturalOrder ? NULL : rangeMetres;
+        if (recentered && system != NG_CONSTELLATION_BEIDOU) {
+            NgAcquisitionRecenterWindows(pool->acquisition[system - 1], visible, dopplerHz, ranking,
+                                         halfWidthHz);
+        } else {
+            NgAcquisitionAssistWindows(pool->acquisition[system - 1], visible, dopplerHz, ranking,
+                                       halfWidthHz);
+        }
     }
 }
 
@@ -588,7 +594,8 @@ static void CollectPvt(TNgChannelPool *pool, int drain)
     TNgPvtSnapshot *result = &job->solution;
     result->publishedSeconds = NgMonotonicSeconds();
     int refresh = 0;
-    if (!pool->haveSearchOffset && result->haveSearchOffset) {
+    const int recentered = !pool->haveSearchOffset && result->haveSearchOffset;
+    if (recentered) {
         pool->searchOffsetHz = result->searchOffsetHz;
         pool->haveSearchOffset = 1;
         refresh = 1;
@@ -617,7 +624,7 @@ static void CollectPvt(TNgChannelPool *pool, int drain)
         refresh |= !hadLivePosition && pool->config.startMode != NG_START_COLD;
     }
     if (!drain && refresh) {
-        ApplyAcquisitionAssistance(pool, NgAssistanceHostTime());
+        ApplyAcquisitionAssistance(pool, NgAssistanceHostTime(), recentered);
     }
 }
 
@@ -646,7 +653,7 @@ static void SchedulePvt(TNgChannelPool *pool)
     job->hostUnix = hostUnix;
     if (pool->assistance.path[0] && pool->config.startMode != NG_START_COLD &&
         NgAssistancePollFeed(&pool->assistance)) {
-        ApplyAcquisitionAssistance(pool, hostUnix);
+        ApplyAcquisitionAssistance(pool, hostUnix, 0);
     }
     job->now = NgAssistanceNow(&pool->assistance, hostUnix);
     NgAssistanceUpdate(&pool->assistance, pool->slots, NULL, job->now);
@@ -708,7 +715,7 @@ void NgTrackingBankAssistance(TNgTrackingBank *bank, const char *profileDirector
     if (usePrevious) {
         NgAssistanceSetPosition(&pool->assistance, &pool->config);
         NgAssistanceStartFeed(&pool->assistance, profileDirectory, pool->config.startMode);
-        ApplyAcquisitionAssistance(pool, NgAssistanceHostTime());
+        ApplyAcquisitionAssistance(pool, NgAssistanceHostTime(), 0);
     }
 }
 

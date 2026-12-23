@@ -840,7 +840,10 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
     }
     if (fix) {
         double zero[64] = {0}, unused[NG_PVT_COLUMNS];
+        double weightedResidualPower = 0;
         for (k = 0; k < n; ++k) {
+            const double whitenedResidual = weights[k] * residuals[k];
+            weightedResidualPower += whitenedResidual * whitenedResidual;
             for (j = 0; j < cols; ++j) {
                 design[k][j] *= weights[k];
             }
@@ -848,9 +851,13 @@ static void ComputePreferredGps(const TNgTrackingSnapshot channels[64], uint64_t
         if (!Solve(design, zero, n, cols, unused, covariance)) {
             return;
         }
+        /* Estimate excess code noise only with redundancy. Keep the nominal 3 m
+         * standard deviation as a floor because residuals cannot reveal common bias. */
+        const double codeVariance =
+            n > cols ? fmax(9.0, weightedResidualPower / (double)(n - cols)) : 9.0;
         for (unsigned axis = 0; axis < 3; ++axis) {
             fix->position[axis] = pos[axis];
-            fix->positionVariance[axis] = fmax(1.0, 9.0 * covariance[axis][axis]);
+            fix->positionVariance[axis] = fmax(1.0, codeVariance * covariance[axis][axis]);
         }
     }
     Geodetic(pos, &solution->latitude, &solution->longitude, &solution->height);
@@ -1023,9 +1030,8 @@ static void WhitenPair(double matrix[64][NG_PVT_COLUMNS], double rhs[64], unsign
 }
 
 /** Continuous white acceleration model. Spectral density is in m^2/s^3. */
-static void MotionNoise(double interval, double noise[3])
+static void MotionNoise(double interval, double accelerationDensity, double noise[3])
 {
-    const double accelerationDensity = 4.0;
     noise[2] = accelerationDensity * interval;
     noise[1] = noise[2] * interval / 2.0;
     noise[0] = noise[2] * interval * interval / 3.0;
@@ -1037,11 +1043,12 @@ static void MotionNoise(double interval, double noise[3])
  * \f$F_{00}=F_{11}=1, F_{01}=\Delta t, F_{10}=0\f$.
  * @param covariance Packed elements (position variance, cross term, velocity variance).
  * @param interval Elapsed receiver time [s].
+ * @param accelerationDensity Acceleration process spectral density [m^2/s^3].
  */
-static void PredictCovariance(double covariance[3], double interval)
+static void PredictCovariance(double covariance[3], double interval, double accelerationDensity)
 {
     double noise[3];
-    MotionNoise(interval, noise);
+    MotionNoise(interval, accelerationDensity, noise);
     covariance[0] += interval * (2 * covariance[1] + interval * covariance[2]) + noise[0];
     covariance[1] += interval * covariance[2] + noise[1];
     covariance[2] += noise[2];
@@ -1077,7 +1084,9 @@ static int MarginalizeOldest(TNgPvtEstimator *estimator)
         matrix[rows++][0] = sqrt(estimator->graphOldestWeight / oldest->positionVariance[axis]);
         if (oldest->velocityAvailable || !estimator->graphPriorAvailable) {
             matrix[rows][1] =
-                oldest->velocityAvailable ? 1.0 / sqrt(oldest->velocityVariance[axis]) : 0.1;
+                oldest->velocityAvailable
+                    ? sqrt(estimator->graphOldestVelocityWeight / oldest->velocityVariance[axis])
+                    : 0.1;
             rhs[rows] = oldest->velocityAvailable ? oldest->velocity[axis] * matrix[rows][1] : 0;
             ++rows;
         }
@@ -1089,7 +1098,7 @@ static int MarginalizeOldest(TNgPvtEstimator *estimator)
         packed[0] = covariance[0][0];
         packed[1] = covariance[0][1];
         packed[2] = covariance[1][1];
-        PredictCovariance(packed, interval);
+        PredictCovariance(packed, interval, estimator->processDensity);
     }
     estimator->graphPriorAvailable = 1;
     return 1;
@@ -1119,9 +1128,9 @@ static void RobustKalmanObservation(const TNgPvtEstimator *estimator, TNgPvtEpoc
         double predicted[3] = {covariance[0][0], covariance[0][1], covariance[1][1]};
         double position = state[0];
         if (stationary) {
-            predicted[0] += 0.0004 * interval;
+            predicted[0] += estimator->processDensity * interval;
         } else {
-            PredictCovariance(predicted, interval);
+            PredictCovariance(predicted, interval, estimator->processDensity);
             position += interval * state[1];
             if (fix->velocityAvailable) {
                 const double residual = fix->velocity[axis] - state[1];
@@ -1159,13 +1168,13 @@ static int KalmanAxis(TNgPvtEstimator *estimator, const TNgPvtEpochFix *fix, uns
     }
     unsigned rows = 2;
     if (stationary) {
-        const double sigma = sqrt(prior[0][0] + 0.0004 * interval);
+        const double sigma = sqrt(prior[0][0] + estimator->processDensity * interval);
         matrix[0][0] = 1.0 / sigma;
         rhs[0] = (state[0] - origin) / sigma;
         matrix[1][0] = 1.0 / sqrt(fix->positionVariance[axis]);
     } else {
         double predicted[3] = {prior[0][0], prior[0][1], prior[1][1]};
-        PredictCovariance(predicted, interval);
+        PredictCovariance(predicted, interval, estimator->processDensity);
         matrix[0][0] = matrix[1][1] = 1.0;
         rhs[0] = state[0] - origin + interval * state[1];
         rhs[1] = state[1];
@@ -1195,6 +1204,7 @@ static int KalmanAxis(TNgPvtEstimator *estimator, const TNgPvtEpochFix *fix, uns
  * process covariance. A broad velocity prior anchors a missing first Doppler. */
 static int GraphAxis(const TNgPvtEstimator *estimator, unsigned axis,
                      const double positionWeights[NG_PVT_GRAPH_EPOCHS],
+                     const double velocityWeights[NG_PVT_GRAPH_EPOCHS],
                      double state[NG_PVT_GRAPH_EPOCHS][3][2])
 {
     double matrix[64][NG_PVT_COLUMNS] = {{0}}, rhs[64] = {0};
@@ -1218,14 +1228,15 @@ static int GraphAxis(const TNgPvtEstimator *estimator, unsigned axis,
         rhs[rows] = (fix->position[axis] - origin) * matrix[rows][position];
         ++rows;
         if (fix->velocityAvailable || (node == 0 && !estimator->graphPriorAvailable)) {
-            matrix[rows][velocity] =
-                fix->velocityAvailable ? 1.0 / sqrt(fix->velocityVariance[axis]) : 0.1;
+            matrix[rows][velocity] = fix->velocityAvailable
+                                         ? sqrt(velocityWeights[node] / fix->velocityVariance[axis])
+                                         : 0.1;
             rhs[rows] = fix->velocityAvailable ? fix->velocity[axis] * matrix[rows][velocity] : 0;
             ++rows;
         }
         if (node) {
             double noise[3];
-            MotionNoise(fix->interval, noise);
+            MotionNoise(fix->interval, estimator->processDensity, noise);
             matrix[rows][position - 2] = -1;
             matrix[rows][velocity - 2] = -fix->interval;
             matrix[rows][position] = 1;
@@ -1245,20 +1256,22 @@ static int GraphAxis(const TNgPvtEstimator *estimator, unsigned axis,
     return 1;
 }
 
-/** Bounded Huber IRLS on the 3-D code-position factor, leaving Doppler
- * and the motion factors at their nominal variances. */
+/** Apply separate Huber weights to 3-D code and Doppler factors. */
 static int OptimizeGraph(TNgPvtEstimator *estimator)
 {
     const double huberThreshold = 3.0;
     double positionWeights[NG_PVT_GRAPH_EPOCHS];
+    double velocityWeights[NG_PVT_GRAPH_EPOCHS];
     double state[NG_PVT_GRAPH_EPOCHS][3][2];
     for (unsigned node = 0; node < estimator->count; ++node) {
         positionWeights[node] = 1;
+        velocityWeights[node] = 1;
     }
     for (unsigned iteration = 0; iteration < 4; ++iteration) {
         estimator->graphOldestWeight = positionWeights[0];
+        estimator->graphOldestVelocityWeight = velocityWeights[0];
         for (unsigned axis = 0; axis < 3; ++axis) {
-            if (!GraphAxis(estimator, axis, positionWeights, state)) {
+            if (!GraphAxis(estimator, axis, positionWeights, velocityWeights, state)) {
                 return 0;
             }
         }
@@ -1266,13 +1279,23 @@ static int OptimizeGraph(TNgPvtEstimator *estimator)
         for (unsigned node = 0; node < estimator->count; ++node) {
             const TNgPvtEpochFix *fix = &estimator->fixes[node];
             double normSquared = 0;
+            double velocityNormSquared = 0;
             for (unsigned axis = 0; axis < 3; ++axis) {
                 const double residual = state[node][axis][0] - fix->position[axis];
                 normSquared += residual * residual / fix->positionVariance[axis];
+                if (fix->velocityAvailable) {
+                    const double velocityResidual = state[node][axis][1] - fix->velocity[axis];
+                    velocityNormSquared +=
+                        velocityResidual * velocityResidual / fix->velocityVariance[axis];
+                }
             }
             const double weight = huberThreshold / fmax(huberThreshold, sqrt(normSquared));
             maximumChange = fmax(maximumChange, fabs(weight - positionWeights[node]));
             positionWeights[node] = weight;
+            const double velocityWeight =
+                huberThreshold / fmax(huberThreshold, sqrt(velocityNormSquared));
+            maximumChange = fmax(maximumChange, fabs(velocityWeight - velocityWeights[node]));
+            velocityWeights[node] = velocityWeight;
         }
         if (maximumChange < 0.001) {
             break;
@@ -1282,10 +1305,24 @@ static int OptimizeGraph(TNgPvtEstimator *estimator)
     return 1;
 }
 
-void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
-                           const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
-                           double sampleRate, int broadcastIonosphere, int preferGpsL1c,
-                           const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution)
+/** Select the process density in the units of the active motion model. */
+static double ProcessDensity(TNgPvtMethod method, const TNgPvtProcessNoise *noise)
+{
+    if (method == NG_PVT_KALMAN_STATIC) {
+        return noise && noise->staticPositionDensity > 0 ? noise->staticPositionDensity : 0.0004;
+    }
+    const double density = !noise                          ? 0
+                           : method == NG_PVT_FACTOR_GRAPH ? noise->graphAccelerationDensity
+                                                           : noise->dynamicAccelerationDensity;
+    return density > 0 ? density : 4.0;
+}
+
+/** Solve one epoch with the profile's motion model and private temporal state. */
+void NgPvtComputeConfigured(TNgPvtEstimator *estimator, TNgPvtMethod method,
+                            const TNgPvtProcessNoise *noise, const TNgTrackingSnapshot channels[64],
+                            uint64_t epoch, uint64_t sample, double sampleRate,
+                            int broadcastIonosphere, int preferGpsL1c,
+                            const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution)
 {
     TNgPvtEpochFix fix = {0};
     const int temporal = method > NG_PVT_WEIGHTED_LMS && method < NG_PVT_METHOD_COUNT;
@@ -1305,7 +1342,9 @@ void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
     if (!(sampleRate > 0) || !isfinite(sampleRate)) {
         return;
     }
-    if (estimator->epoch != epoch || estimator->method != method || sample < estimator->sample ||
+    const double processDensity = ProcessDensity(method, noise);
+    if (estimator->epoch != epoch || estimator->method != method ||
+        estimator->processDensity != processDensity || sample < estimator->sample ||
         (double)(sample - estimator->sample) / sampleRate > 5.0) {
         memset(estimator, 0, sizeof(*estimator));
     }
@@ -1323,6 +1362,7 @@ void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
         estimator->count ? fmax(0.001, (double)(sample - estimator->sample) / sampleRate) : 0;
     TNgPvtEstimator next = *estimator;
     next.method = method;
+    next.processDensity = processDensity;
     next.epoch = epoch;
     next.sample = sample;
     if (method == NG_PVT_FACTOR_GRAPH) {
@@ -1368,4 +1408,14 @@ void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
         solution->graphEpochs = next.count;
     }
     *estimator = next;
+}
+
+/** Keep the default motion model for callers without a receiver profile. */
+void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
+                           const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
+                           double sampleRate, int broadcastIonosphere, int preferGpsL1c,
+                           const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution)
+{
+    NgPvtComputeConfigured(estimator, method, NULL, channels, epoch, sample, sampleRate,
+                           broadcastIonosphere, preferGpsL1c, sbas, solution);
 }

@@ -22,6 +22,15 @@ typedef enum {
 const char *NgPvtMethodName(TNgPvtMethod method);
 int NgPvtParseMethod(const char *text, TNgPvtMethod *method);
 
+/** Process spectral densities for the three temporal PVT estimators. */
+typedef struct {
+    double staticPositionDensity; /**< ECEF random walk [m^2/s]. Zero selects the default. */
+    double
+        dynamicAccelerationDensity; /**< Dynamic Kalman acceleration [m^2/s^3]. Zero selects the default. */
+    double
+        graphAccelerationDensity; /**< Factor graph acceleration [m^2/s^3]. Zero selects the default. */
+} TNgPvtProcessNoise;
+
 /** User settings for one DLL, FLL or PLL coefficient calculation. */
 typedef struct {
     double bandwidthHz; /**< Requested one-sided loop noise bandwidth in hertz. */
@@ -59,12 +68,13 @@ typedef struct {
     int xorCorrelation;         /**< Exact sign XOR, independent of carrier mode. */
     unsigned tapCount;          /**< Odd count 3..33, equally spaced around prompt. */
     double spacingChips;        /**< Adjacent tap spacing; E/L are adjacent to prompt. */
-    int fastCarrier;         /**< Opt-in for CI8 input: four-lane double carrier recurrence. Still
+    int fastCarrier;        /**< Opt-in for CI8 input: four-lane double carrier recurrence. Still
                           precise (no tables, no phase quantization); differs from the default
                           one-lane recurrence only by double rounding. */
-    unsigned mixerBits;      /**< 0: precise recurrence; 8: signed-byte mixer, 16-level carrier. */
-    int egnosEnabled;        /**< Search, track and apply EGNOS L1 corrections. */
-    TNgPvtMethod pvtMethod;  /**< Position estimator, frozen with the receiver profile. */
+    unsigned mixerBits;     /**< 0: precise recurrence; 8: signed-byte mixer, 16-level carrier. */
+    int egnosEnabled;       /**< Search, track and apply EGNOS L1 corrections. */
+    TNgPvtMethod pvtMethod; /**< Position estimator, frozen with the receiver profile. */
+    TNgPvtProcessNoise pvtProcessNoise; /**< Selected motion model settings for this run. */
     int broadcastIonosphere; /**< Apply satellite broadcast ionosphere corrections in PVT. */
     int preferGpsL1c;        /**< Prefer eligible L1C observations over C/A for the same PRN. */
     TNgStartMode startMode;  /**< Cold, offline Warm or provider-assisted live start. */

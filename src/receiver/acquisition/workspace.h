@@ -13,6 +13,12 @@ typedef struct {
 /** Copy a fresh code prediction under the runner mutex. NULL runner is allowed. */
 void NgAcquisitionCodeWindows(TNgAcquisition *acquisition, const TNgCodeWindows *windows);
 
+/** Re-arm unresolved PRNs once when a new common carrier offset is accepted. */
+void NgAcquisitionRecenterWindows(TNgAcquisition *acquisition, uint64_t visible,
+                                  const double dopplerHz[NG_SATELLITE_MAX_PRN],
+                                  const double rangeMetres[NG_SATELLITE_MAX_PRN],
+                                  const double uncertaintyHz[NG_SATELLITE_MAX_PRN]);
+
 /** Publish the first actual restriction of a running coarse search. */
 void NgAcquisitionReportRestriction(const TNgAcquisitionCapture *capture, unsigned prn);
 

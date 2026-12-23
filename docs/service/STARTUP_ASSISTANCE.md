@@ -48,7 +48,9 @@ rimane vincolante per il riuso in PVT e nelle finestre di fase.
 
 In Assisted il primo gruppo di almeno tre PRN distinti con PLL, picco
 verificato e almeno 100 ms integrati può ricentrare le finestre ancora
-da esaminare. La maggioranza deve concordare entro 100 Hz dalla mediana
+da esaminare. Il ricentraggio riabilita anche un tentativo Doppler ristretto
+per i PRN senza conferma assistita. Gli aggiornamenti ordinari del provider
+non riabilitano tentativi consumati. La maggioranza deve concordare entro 100 Hz dalla mediana
 del Doppler misurato meno quello previsto. La correzione di ricerca
 `search_offset_hz` dura fino al gap. La larghezza configurata rimane
 invariata. I Doppler originali alimentano tracking e PVT.

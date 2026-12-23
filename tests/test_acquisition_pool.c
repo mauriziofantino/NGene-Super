@@ -1,5 +1,6 @@
 /** @file test_acquisition_pool.c @brief Parallel native search parity, ownership and admission. */
 #include "ngene/acquisition.h"
+#include "receiver/acquisition/workspace.h"
 #include "common/platform/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -181,7 +182,8 @@ typedef struct {
     TNgConstellation system;
     unsigned *order;
     unsigned *count;
-    double *widths; /**< Optional per-claim output used by the assistance fallback fixture. */
+    double *widths;  /**< Optional per-claim output used by the assistance fallback fixture. */
+    double *centres; /**< Optional Doppler centres for the recentering fixture. */
     TNgAtomicInt block, entered, cancelled;
 } MockSubscription;
 
@@ -210,6 +212,9 @@ static int MockSearch(void *context, const TNgAcquisitionCapture *capture, unsig
     if (mock->widths) {
         mock->widths[*mock->count] = capture->assistedHalfWidthHz;
     }
+    if (mock->centres) {
+        mock->centres[*mock->count] = capture->assistedDopplerHz;
+    }
     if (mock->order) {
         mock->order[(*mock->count)++] = 100u * (unsigned)mock->system + prn;
     }
@@ -221,6 +226,10 @@ static int MockSearch(void *context, const TNgAcquisitionCapture *capture, unsig
     result->firstSample = capture->origin.firstSample;
     result->dopplerHz = (double)mock->system;
     result->confirmed = 1;
+    if (mock->centres && capture->assistedHalfWidthHz > 0) {
+        result->skippedRows = 1;
+        result->confirmed = prn == 1;
+    }
     return NG_OK;
 }
 
@@ -297,11 +306,14 @@ static void AssistanceFallback(void)
     TNgError error = {{0}};
     TNgChannel channel;
     TNgAcquisition *acquisition = NULL;
-    unsigned order[4];
+    unsigned order[8];
     unsigned count = 0;
-    double widths[4];
-    MockSubscription mock = {
-        .system = NG_CONSTELLATION_GPS, .order = order, .count = &count, .widths = widths};
+    double widths[8], centres[8];
+    MockSubscription mock = {.system = NG_CONSTELLATION_GPS,
+                             .order = order,
+                             .count = &count,
+                             .widths = widths,
+                             .centres = centres};
     const double doppler[NG_SATELLITE_MAX_PRN] = {35, 560};
     const double range[NG_SATELLITE_MAX_PRN] = {22000000, 21000000};
     const double halfWidth[NG_SATELLITE_MAX_PRN] = {300, 450};
@@ -322,6 +334,16 @@ static void AssistanceFallback(void)
     WaitMock(acquisition, 4);
     CHECK(order[2] == 101 && order[3] == 102);
     CHECK(widths[2] == 0 && widths[3] == 0);
+    const double correctedDoppler[NG_SATELLITE_MAX_PRN] = {435, 960};
+    NgAcquisitionRecenterWindows(acquisition, 3, correctedDoppler, NULL, halfWidth);
+    FeedMock(&channel, 4096);
+    WaitMock(acquisition, 6);
+    CHECK(widths[4] == 0 && widths[5] == 450);
+    CHECK(centres[5] == 960);
+    NgAcquisitionAssistWindows(acquisition, 3, correctedDoppler, NULL, halfWidth);
+    FeedMock(&channel, 6144);
+    WaitMock(acquisition, 8);
+    CHECK(widths[6] == 0 && widths[7] == 0);
     NgAcquisitionDestroy(acquisition);
 }
 

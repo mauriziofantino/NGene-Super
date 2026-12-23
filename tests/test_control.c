@@ -106,6 +106,7 @@ int main(void)
     cfg.replayLoop = 1;
     cfg.replayRealtime = 1;
     cfg.tracking.pvtMethod = NG_PVT_FACTOR_GRAPH;
+    cfg.tracking.pvtProcessNoise = (TNgPvtProcessNoise){0.0007, 1.5, 0.25};
     cfg.recordingEnabled = 0;
     strcpy(cfg.recordingPrefix, "test");
     CHECK(NgControlCreate(&cfg, directory, &c, &error) == NG_OK);
@@ -149,6 +150,9 @@ int main(void)
     rewind(file);
     CHECK(NgConfigRead(file, &saved, &error) == NG_OK);
     CHECK(saved.tracking.pvtMethod == NG_PVT_FACTOR_GRAPH);
+    CHECK(saved.tracking.pvtProcessNoise.staticPositionDensity == 0.0007);
+    CHECK(saved.tracking.pvtProcessNoise.dynamicAccelerationDensity == 1.5);
+    CHECK(saved.tracking.pvtProcessNoise.graphAccelerationDensity == 0.25);
     fclose(file);
     CHECK(NgControlRequest(c, NG_CMD_START, revision - 1, &id, &error) == NG_ERROR);
     CHECK(NgControlRequest(c, NG_CMD_START, revision, &id, &error) == NG_OK);

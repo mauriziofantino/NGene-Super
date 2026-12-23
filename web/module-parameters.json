@@ -809,6 +809,36 @@
               ]
             },
             {
+              "key": "navigation.kalman_static_position_density",
+              "label": "Static Kalman position process density (m²/s)",
+              "type": "number",
+              "default": 0,
+              "min": 0,
+              "max": 100,
+              "visibleWhen": {"navigation.pvt_method": "kalman_static"},
+              "hint": "Zero selects 0.0004 m²/s."
+            },
+            {
+              "key": "navigation.kalman_dynamic_acceleration_density",
+              "label": "Dynamic Kalman acceleration density (m²/s³)",
+              "type": "number",
+              "default": 0,
+              "min": 0,
+              "max": 1000,
+              "visibleWhen": {"navigation.pvt_method": "kalman_dynamic"},
+              "hint": "Zero selects 4 m²/s³."
+            },
+            {
+              "key": "navigation.fgo_acceleration_density",
+              "label": "Factor graph acceleration density (m²/s³)",
+              "type": "number",
+              "default": 0,
+              "min": 0,
+              "max": 1000,
+              "visibleWhen": {"navigation.pvt_method": "factor_graph"},
+              "hint": "Zero selects 4 m²/s³."
+            },
+            {
               "key": "navigation.gps_pvt_signal",
               "label": "Preferred GPS signal in PVT",
               "type": "select",

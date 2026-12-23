@@ -13,12 +13,27 @@ satellite, clock, ionosphere, troposphere, SBAS and constellation admission path
 | `kalman_dynamic` | ECEF position and velocity with constant-velocity transition and continuous white acceleration of 4 m²/s³ per axis. The prediction and new epoch measurements are combined by whitened least squares. |
 | `factor_graph` | Jointly optimize position and velocity over up to five accepted GNSS epochs, using unary code position and Doppler velocity factors and binary constant-velocity motion factors. |
 
+The profile and web configuration expose these process spectral densities.
+A value of zero selects the built-in default.
+
+| Profile key in `[navigation]` | Default | Applies to |
+| --- | ---: | --- |
+| `kalman_static_position_density` | 0.0004 m²/s | Static Kalman ECEF position random walk |
+| `kalman_dynamic_acceleration_density` | 4 m²/s³ | Dynamic Kalman white acceleration |
+| `fgo_acceleration_density` | 4 m²/s³ | Graph white acceleration, including the boundary prior |
+
+LMS and weighted LMS solve each epoch independently, so they have no motion
+process parameter. Their solver stopping and rank tolerances are internal.
+
 The relative WLS weight is `10^((clamp(C/N0,30,46)-40)/10) *
 max(0.25,sin(elevation))^2`. Missing C/N0 uses 40 dB-Hz. This is a
 working noise model for comparing estimators. It has not been calibrated
 against measurements from each front end. Temporal methods use the weighted
 QR covariance diagonals and nominal code/range-rate standard deviations of
-3 m and 0.3 m/s, with variance floors of 1 m² and 0.01 (m/s)². Measurement
+3 m and 0.3 m/s, with variance floors of 1 m² and 0.01 (m/s)².
+With redundant code observations, the weighted post-fit residual power per
+degree of freedom can raise the nominal code variance. This accounts for
+excess residual noise beyond what the geometry and C/N0 weights predict. Measurement
 covariances between ECEF axes are approximated as zero. Per-system code
 clocks and common Doppler drift are estimated and reported at each epoch.
 DOP, code residual RMS and sky geometry describe the accepted epoch fit.
@@ -27,8 +42,9 @@ Temporal state is private to the receiver and is reset on a continuity
 change, sample regression, or a gap greater than five seconds since the last
 accepted epoch. There is no position output without an accepted current fix.
 The dynamic modes use sample-derived elapsed time. The graph uses the same
-double-precision QR as LMS, with a bounded Huber reweighting on the normalized
-3-D code-position factor (cutoff 3, at most four QR passes). When the
+double-precision QR as LMS, with separate Huber weights for the normalized
+3-D code-position and Doppler-velocity factors (cutoff 3, at most four QR
+passes). The two weights also carry through elimination of the outgoing node. When the
 window fills, a Gaussian boundary prior transfers the outgoing node's
 information to its successor. QR incorporates the outgoing observations at
 their final weights. The transition propagates their mean and covariance,

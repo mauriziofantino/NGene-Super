@@ -323,6 +323,15 @@ static int Apply(TNgConfig *c, const char *key, const char *value)
         }
         return NG_OK;
     }
+    if (strcmp(key, "navigation.kalman_static_position_density") == 0) {
+        return ParseReal(value, &c->tracking.pvtProcessNoise.staticPositionDensity);
+    }
+    if (strcmp(key, "navigation.kalman_dynamic_acceleration_density") == 0) {
+        return ParseReal(value, &c->tracking.pvtProcessNoise.dynamicAccelerationDensity);
+    }
+    if (strcmp(key, "navigation.fgo_acceleration_density") == 0) {
+        return ParseReal(value, &c->tracking.pvtProcessNoise.graphAccelerationDensity);
+    }
     if (strcmp(key, "navigation.pvt_method") == 0) {
         return NgPvtParseMethod(value, &c->tracking.pvtMethod);
     }
@@ -794,6 +803,12 @@ int NgConfigValidate(const TNgConfig *config, TNgError *error)
     if ((unsigned)config->tracking.pvtMethod >= NG_PVT_METHOD_COUNT) {
         return NgFail(error, "Invalid position estimator");
     }
+    const TNgPvtProcessNoise *noise = &config->tracking.pvtProcessNoise;
+    if (!(noise->staticPositionDensity >= 0 && noise->staticPositionDensity <= 100) ||
+        !(noise->dynamicAccelerationDensity >= 0 && noise->dynamicAccelerationDensity <= 1000) ||
+        !(noise->graphAccelerationDensity >= 0 && noise->graphAccelerationDensity <= 1000)) {
+        return NgFail(error, "Invalid PVT process spectral density");
+    }
     if (config->tracking.startMode < NG_START_COLD ||
         config->tracking.startMode > NG_START_ASSISTED ||
         !(config->tracking.assistanceDopplerHz >= 0 &&
@@ -1075,6 +1090,12 @@ int NgConfigWrite(FILE *output, const TNgConfig *config, TNgError *error)
     fprintf(output, "\n[navigation]\nbroadcast_ionosphere=%s\n",
             config->tracking.broadcastIonosphere ? "true" : "false");
     fprintf(output, "pvt_method=%s\n", NgPvtMethodName(config->tracking.pvtMethod));
+    fprintf(output, "kalman_static_position_density=%.17g\n",
+            config->tracking.pvtProcessNoise.staticPositionDensity);
+    fprintf(output, "kalman_dynamic_acceleration_density=%.17g\n",
+            config->tracking.pvtProcessNoise.dynamicAccelerationDensity);
+    fprintf(output, "fgo_acceleration_density=%.17g\n",
+            config->tracking.pvtProcessNoise.graphAccelerationDensity);
     fprintf(output, "gps_pvt_signal=%s\n", config->tracking.preferGpsL1c ? "l1c" : "l1ca");
     const char *startMode = config->tracking.startMode == NG_START_ASSISTED ? "assisted"
                             : config->tracking.startMode == NG_START_WARM   ? "warm"

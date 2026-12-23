@@ -139,7 +139,17 @@ static void Estimators(TNgTrackingSnapshot channels[64], const double receiver[3
                               &weighted);
         NgPvtComputeEstimated(&staticFilter, NG_PVT_KALMAN_STATIC, channels, 7, sample, 2400000, 0,
                               0, NULL, &stationary);
+        if (step == 7) {
+            TNgPvtEstimator responsiveFilter = staticFilter;
+            const TNgPvtProcessNoise noise = {.staticPositionDensity = 10.0};
+            TNgPvtSnapshot responsiveFix;
+            NgPvtComputeConfigured(&responsiveFilter, NG_PVT_KALMAN_STATIC, &noise, channels, 7,
+                                   sample, 2400000, 0, 0, NULL, &responsiveFix);
+            CHECK(responsiveFix.available && responsiveFilter.processDensity == 10.0);
+            CHECK(fabs(responsiveFix.ecef[0] - weighted.ecef[0]) < 1e-8);
+        }
         TNgPvtEstimator dopplerFilter = dynamicFilter;
+        TNgPvtEstimator dopplerGraph = graph;
         NgPvtComputeEstimated(&dynamicFilter, NG_PVT_KALMAN_DYNAMIC, channels, 7, sample, 2400000,
                               0, 0, NULL, &moving);
         NgPvtComputeEstimated(&graph, NG_PVT_FACTOR_GRAPH, channels, 7, sample, 2400000, 0, 0, NULL,
@@ -161,7 +171,7 @@ static void Estimators(TNgTrackingSnapshot channels[64], const double receiver[3
             CHECK(fabs(smoothed.ecef[0] - trueX) < 0.1 * codeBiasX);
         }
         if (step == 7) {
-            TNgPvtSnapshot corrupted, protectedFix;
+            TNgPvtSnapshot corrupted, protectedFix, graphFix;
             for (unsigned index = 0; index < 10; ++index) {
                 channels[index].dopplerHz += dopplerOffset[index];
             }
@@ -169,7 +179,11 @@ static void Estimators(TNgTrackingSnapshot channels[64], const double receiver[3
                                   NULL, &corrupted);
             NgPvtComputeEstimated(&dopplerFilter, NG_PVT_KALMAN_DYNAMIC, channels, 7, sample,
                                   2400000, 0, 0, NULL, &protectedFix);
-            CHECK(corrupted.velocityAvailable && protectedFix.velocityAvailable);
+            NgPvtComputeEstimated(&dopplerGraph, NG_PVT_FACTOR_GRAPH, channels, 7, sample, 2400000,
+                                  0, 0, NULL, &graphFix);
+            CHECK(corrupted.velocityAvailable && protectedFix.velocityAvailable &&
+                  graphFix.velocityAvailable);
+            CHECK(fabs(graphFix.velocity[0] - 12.0) < 0.9 * 70.0);
             CHECK(fabs(corrupted.velocity[0] - 82.0) < 0.1);
             CHECK(fabs(protectedFix.velocity[0] - 12.0) < 0.6 * 70.0);
             for (unsigned index = 0; index < 10; ++index) {

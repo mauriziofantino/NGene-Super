@@ -209,9 +209,11 @@ typedef struct {
     int graphPriorAvailable;      /**< Oldest active node has a marginal prior. */
     double graphPrior[3][2];      /**< Predicted boundary position [m] and velocity [m/s]. */
     double graphCovariance[3][3]; /**< Boundary position variance, cross term, velocity variance. */
-    double graphOldestWeight;     /**< Code factor weight used in the latest solved graph. */
-    double state[3][2];           /**< Per axis: ECEF position [m] and velocity [m/s]. */
-    double covariance[3][2][2];   /**< Per-axis covariance of position and velocity. */
+    double graphOldestVelocityWeight; /**< Doppler factor weight used in the latest solved graph. */
+    double processDensity;            /**< Effective process spectral density for this estimator. */
+    double graphOldestWeight;         /**< Code factor weight used in the latest solved graph. */
+    double state[3][2];               /**< Per axis: ECEF position [m] and velocity [m/s]. */
+    double covariance[3][2][2];       /**< Per-axis covariance of position and velocity. */
 } TNgPvtEstimator;
 
 /** Solve an epoch and, for temporal methods, update the caller-owned estimator. */
@@ -219,4 +221,10 @@ void NgPvtComputeEstimated(TNgPvtEstimator *estimator, TNgPvtMethod method,
                            const TNgTrackingSnapshot channels[64], uint64_t epoch, uint64_t sample,
                            double sampleRate, int broadcastIonosphere, int preferGpsL1c,
                            const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution);
+/** Solve with optional process noise settings. A NULL pointer uses built-in defaults. */
+void NgPvtComputeConfigured(TNgPvtEstimator *estimator, TNgPvtMethod method,
+                            const TNgPvtProcessNoise *noise, const TNgTrackingSnapshot channels[64],
+                            uint64_t epoch, uint64_t sample, double sampleRate,
+                            int broadcastIonosphere, int preferGpsL1c,
+                            const TNgSbasCorrections *sbas, TNgPvtSnapshot *solution);
 #endif

@@ -1284,9 +1284,10 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
      * still requires current Doppler, and provisional ambiguities cannot
      * affect the conventional estimator's history. */
     TNgPvtEstimator provisionalEstimator = {0};
-    NgPvtComputeEstimated(&provisionalEstimator, config->pvtMethod, channels, solution->epoch,
-                          solution->sample, sampleRate, config->broadcastIonosphere,
-                          config->preferGpsL1c, corrections, &candidate);
+    NgPvtComputeConfigured(&provisionalEstimator, config->pvtMethod, &config->pvtProcessNoise,
+                           channels, solution->epoch, solution->sample, sampleRate,
+                           config->broadcastIonosphere, config->preferGpsL1c, corrections,
+                           &candidate);
     if (commonPeriod) {
         if (candidate.satellites != fittedRows || candidate.codeDegreesOfFreedom <= 1) {
             return;

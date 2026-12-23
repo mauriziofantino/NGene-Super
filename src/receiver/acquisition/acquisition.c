@@ -320,7 +320,7 @@ static int Claim(TNgAcquisitionPool *pool, TNgAcquisitionJob *job)
 /** Compute sorting outside the dispatch lock, then publish the bounded work and ordering. */
 static void ApplyAssistance(TNgAcquisition *acquisition, uint64_t visible, const double *dopplerHz,
                             const double *rangeMetres, const double *uncertaintyHz,
-                            double commonWidth, int prioritize)
+                            double commonWidth, int prioritize, int recentered)
 {
     if (!acquisition) {
         return;
@@ -365,6 +365,11 @@ static void ApplyAssistance(TNgAcquisition *acquisition, uint64_t visible, const
         }
     }
     acquisition->snapshot.predicted = visible;
+    if (recentered) {
+        /* Reopen failed hypotheses once after the receiver learns its common
+         * carrier offset. Keep confirmed attempts and the existing full-grid fallback. */
+        acquisition->assistedAttempted &= acquisition->snapshot.assistedLocks;
+    }
     acquisition->assistedPending = 0;
     for (unsigned prn = first; dopplerHz && prn <= last; ++prn) {
         const uint64_t bit = UINT64_C(1) << (prn - 1);
@@ -384,7 +389,7 @@ void NgAcquisitionAssistRanked(TNgAcquisition *acquisition, uint64_t visible,
                                const double dopplerHz[NG_SATELLITE_MAX_PRN],
                                const double rangeMetres[NG_SATELLITE_MAX_PRN], double uncertaintyHz)
 {
-    ApplyAssistance(acquisition, visible, dopplerHz, rangeMetres, NULL, uncertaintyHz, 1);
+    ApplyAssistance(acquisition, visible, dopplerHz, rangeMetres, NULL, uncertaintyHz, 1, 0);
 }
 
 /** Apply per-satellite Assisted windows with one restricted attempt per session. */
@@ -394,9 +399,20 @@ void NgAcquisitionAssistWindows(TNgAcquisition *acquisition, uint64_t visible,
                                 const double uncertaintyHz[NG_SATELLITE_MAX_PRN])
 {
     ApplyAssistance(acquisition, visible, dopplerHz, rangeMetres, uncertaintyHz, 0,
-                    rangeMetres != NULL);
+                    rangeMetres != NULL, 0);
 }
 
+/** Publish a new bounded hypothesis after carrier-offset consensus. */
+void NgAcquisitionRecenterWindows(TNgAcquisition *acquisition, uint64_t visible,
+                                  const double dopplerHz[NG_SATELLITE_MAX_PRN],
+                                  const double rangeMetres[NG_SATELLITE_MAX_PRN],
+                                  const double uncertaintyHz[NG_SATELLITE_MAX_PRN])
+{
+    ApplyAssistance(acquisition, visible, dopplerHz, rangeMetres, uncertaintyHz, 0,
+                    rangeMetres != NULL, 1);
+}
+
+/** Publish a uniform assistance bound in natural PRN order. */
 void NgAcquisitionAssist(TNgAcquisition *acquisition, uint64_t visible,
                          const double dopplerHz[NG_SATELLITE_MAX_PRN], double uncertaintyHz)
 {
