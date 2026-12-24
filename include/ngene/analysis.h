@@ -359,8 +359,15 @@ void NgAnalysisInterest(TNgAnalysis *analysis, unsigned mask, double expiresSeco
 /** @brief Apply explicit lanes and wait for removed lanes to finish cancelling.
  * @param analysis Live diagnostic worker, or NULL. Called only by the control plane.
  * @param mask Selected lanes: bit 0 PSD, bit 1 histogram, bit 2 wavelet.
+ * @param deadlines Optional absolute monotonic deadlines. NULL enables selected lanes indefinitely.
  */
+void NgAnalysisSetLeasedLanes(TNgAnalysis *analysis, unsigned mask, const double deadlines[3]);
+
+/** Apply explicitly selected lanes with no lease expiry. */
 void NgAnalysisSetLanes(TNgAnalysis *analysis, unsigned mask);
+
+/** Return whether a diagnostic lane has interest, without taking the analysis mutex. */
+int NgAnalysisHasInterest(TNgAnalysis *analysis);
 /**
  * @brief Copy a coherent diagnostic snapshot by value.
  *

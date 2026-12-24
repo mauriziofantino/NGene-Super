@@ -226,6 +226,8 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.reload();
     await page.waitForFunction(() => document.getElementById('connection').textContent === 'Connected');
     await state('running'); await recording('recording');
+    for (const plot of ['showSpectrum', 'showWaterfall', 'showWaterfall3D', 'showHistogram'])
+      await page.locator('#'+plot).check();
     await page.locator('#pausePlot').click();
     assert.equal(await page.locator('#pausePlot').textContent(),'Resume plots');
     await page.locator('#pausePlot').click();
@@ -263,6 +265,8 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.waitForFunction(() => document.getElementById('analysisNotice').textContent.startsWith('Applied'));
     if(process.env.NGENE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.NGENE_SCREENSHOTS,'webgui-configuration.png'),fullPage:true});
     await page.locator('#showObservation').click();
+    for (const plot of ['showSpectrum', 'showWaterfall', 'showWaterfall3D', 'showHistogram'])
+      await page.locator('#'+plot).check();
     await page.waitForFunction(() => document.getElementById('spectrumInfo').textContent.includes('4096-point'));
     let runtime;
     for (let attempt = 0; attempt < 100; ++attempt) {
@@ -327,7 +331,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     const dormant=await (await fetch(`${base}/api/v1/status`)).json();
     await delay(350);
     const dormant2=await (await fetch(`${base}/api/v1/status`)).json();
-    assert(BigInt(dormant2.analysis.sequence)>BigInt(dormant.analysis.sequence),'Active analysis continues with plots hidden');
+    assert.equal(dormant2.analysis.sequence,dormant.analysis.sequence,'Analysis stays idle with all plots closed');
     assert(BigInt(dormant2.processed_samples)>BigInt(dormant.processed_samples),'Receiver stopped with hidden diagnostics');
     await page.locator('#showSpectrum').check();await page.locator('#showWaterfall').check();await page.locator('#showWaterfall3D').check();await page.locator('#showHistogram').check();
     await page.locator('#refresh').selectOption('250');

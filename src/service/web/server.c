@@ -3163,6 +3163,7 @@ int NgWebRun(const TNgConfig *config, unsigned port, const char *outputDirectory
         NgMutexDestroy(&server.jsonMutex);
         return NG_ERROR;
     }
+    NgControlUseDiagnosticLeases(server.control);
     snprintf(server.host, sizeof(server.host), "127.0.0.1:%u", port);
     snprintf(server.localhost, sizeof(server.localhost), "localhost:%u", port);
     snprintf(listening, sizeof(listening), "127.0.0.1:%u", port);

@@ -248,8 +248,25 @@ histogram_update_hz=30
     spectrumOff.forEach(status => arrays(status, 3, false));
     stopped(spectrumOff, 'sequence_id', 'spectrum_enabled=false must suppress PSD even with an interested client');
     assert(counter(spectrumOff.at(-1), 'histogram_sequence') > counter(spectrumOff[0], 'histogram_sequence'), 'Configured spectrum disable must preserve independent histogram production');
-    assert.deepEqual(errors, []);
     await close('configured');
+    await post('modules/monitoring/3', {revision:(await get('status')).revision});
+    await connect('workspace');
+    await connect('workspaceHistogram');
+    await until('workspace', 0, status => status.monitor_active_mask === 3, 'workspace Monitoring armed');
+    const workspaceIdle = await observe('workspace', 0);
+    stopped(workspaceIdle, 'sequence', 'workspace lanes require WebSocket demand');
+    const workspacePsd = await until('workspace', 1,
+      status => counter(status, 'sequence_id') > counter(workspaceIdle.at(-1), 'sequence_id'),
+      'workspace PSD has an interested client');
+    await until('workspaceHistogram', 2,
+      status => counter(status, 'histogram_sequence') > counter(workspacePsd, 'histogram_sequence'),
+      'workspace histogram has a separate interested client');
+    await close('workspaceHistogram');
+    const workspacePsdOnly = await observe('workspace', 1);
+    stopped(workspacePsdOnly, 'histogram_sequence', 'closing the histogram client stops only its lane');
+    assert(counter(workspacePsdOnly.at(-1), 'sequence_id') > counter(workspacePsdOnly[0], 'sequence_id'));
+    await close('workspace');
+    assert.deepEqual(errors, []);
     await post('shutdown', {});
     assert.equal(await exit, 0);
     console.log('PASS: real CI8 replay keeps receiving with dormant diagnostics; immediate last-client unsubscribe/close; independent clients and histogram; masked WebSocket arrays retain configuration and sequence metadata; configured spectrum disable suppresses PSD.');

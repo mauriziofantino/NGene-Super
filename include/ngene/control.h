@@ -182,6 +182,10 @@ void NgControlDestroy(TNgControl *control);
  */
 int NgControlRequest(TNgControl *control, TNgCommand command, uint64_t revision,
                      uint64_t *commandId, TNgError *error);
+/** @brief Require consumer leases for workspace diagnostics served by the web UI.
+ * @param control Live controller, before accepting operational commands.
+ */
+void NgControlUseDiagnosticLeases(TNgControl *control);
 /**
  * @brief Renew a two-second consumer lease on optional diagnostics.
  *
@@ -198,7 +202,7 @@ void NgControlDiagnosticInterest(TNgControl *control, unsigned mask);
  * @details Thread-safe; callers aggregate independent subscriptions before replacing a lane.
  * Zero revokes selected lanes immediately without changing receiver dispatch or recording.
  * @param control Live controller.
- * @param mask Selected lanes: 1 PSD, 2 histogram.
+ * @param mask Selected lanes: 1 PSD, 2 histogram, 4 wavelet.
  * @param expiresSeconds Absolute monotonic lease deadline; zero revokes selected lanes.
  */
 void NgControlDiagnosticInterestUntil(TNgControl *control, unsigned mask, double expiresSeconds);

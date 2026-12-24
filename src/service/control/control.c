@@ -72,6 +72,8 @@ struct TNgControl {
     int channelsRetired;
     /** Monitoring sample tap enable flag. */
     TNgAtomicInt monitorTap;
+    int useDiagnosticLeases;       /**< Workspace diagnostic work requires web client demand. */
+    double diagnosticDeadlines[3]; /**< Latest web leases, protected by the controller mutex. */
     /** A frozen waterfall is computing outside the controller lock. */
     int waterfallComputing;
     TNgTrackingBank
@@ -383,11 +385,13 @@ static int Block(void *context, const TNgIqView *view, TNgError *error)
     /* Lifetime: analysis is published before thread start, destroyed only after join. */
     if (NgAtomicGet(&c->monitorTap) != NG_MONITOR_DORMANT) {
         NgAnalysisWaterfallOffer(c->analysis, view);
-        NgAnalysisPause(c->analysis,
-                        c->channelsAttached &&
-                            !NgTrackingBankBackgroundAllowed(
-                                c->trackingBanks[0] ? c->trackingBanks[0] : c->trackingBanks[1]));
-        NgAnalysisSubmitAt(c->analysis, view, 0);
+        if (NgAnalysisHasInterest(c->analysis)) {
+            NgAnalysisPause(c->analysis,
+                            c->channelsAttached && !NgTrackingBankBackgroundAllowed(
+                                                       c->trackingBanks[0] ? c->trackingBanks[0]
+                                                                           : c->trackingBanks[1]));
+            NgAnalysisSubmitAt(c->analysis, view, 0);
+        }
     }
     NgMutexLock(&c->recorderMutex);
     if (c->recorder != NULL && c->runConfig.recordingPreConditioning == 0 &&
@@ -840,7 +844,8 @@ static void ApplyMonitorLanes(TNgControl *c)
         NgAtomicSet(&c->monitorTap, NG_MONITOR_DORMANT);
         NgAnalysisWaterfallArm(c->analysis, 0, NULL);
     }
-    NgAnalysisSetLanes(c->analysis, lanes);
+    NgAnalysisSetLeasedLanes(c->analysis, lanes,
+                             c->useDiagnosticLeases ? c->diagnosticDeadlines : NULL);
     if (lanes != 0) {
         NgAtomicSet(&c->monitorTap, NG_MONITOR_COMMON);
     } else {
@@ -1707,12 +1712,32 @@ void NgControlDiagnosticInterest(TNgControl *control, unsigned mask)
     NgControlDiagnosticInterestUntil(control, mask, NgMonotonicSeconds() + 2.0);
 }
 
+/** Enable browser-owned demand before the service accepts its first command. */
+void NgControlUseDiagnosticLeases(TNgControl *control)
+{
+    NgMutexLock(&control->mutex);
+    control->useDiagnosticLeases = 1;
+    NgMutexUnlock(&control->mutex);
+}
+
 /** @brief Replace aggregated diagnostic deadlines while protecting worker lifetime. */
 void NgControlDiagnosticInterestUntil(TNgControl *control, unsigned mask, double expiresSeconds)
 {
     NgMutexLock(&control->mutex);
-    if (control->analysis != NULL && !control->status.modular) {
-        NgAnalysisInterest(control->analysis, mask & 7u, expiresSeconds);
+    if (control->useDiagnosticLeases) {
+        for (unsigned lane = 0; lane < 3; ++lane) {
+            if (mask & (1u << lane)) {
+                control->diagnosticDeadlines[lane] = expiresSeconds;
+            }
+        }
+    }
+    if (control->analysis && (!control->status.modular || control->useDiagnosticLeases)) {
+        const unsigned enabled = control->status.modular ? control->status.monitorMask &
+                                                               control->status.monitorActiveMask
+                                                         : 7u;
+        if (mask & enabled) {
+            NgAnalysisInterest(control->analysis, mask & enabled, expiresSeconds);
+        }
     }
     NgMutexUnlock(&control->mutex);
 }

@@ -6,7 +6,12 @@ The three workspace cards and four live stream counters are shared across all vi
 
 RX settings expand in the current workspace, with a full-page option for longer edits. Start streaming opens shared RX and holds it open until Stop streaming or end of input. The route and the state of the processing modules are independent. Spectrum, histogram and Morlet wavelets are selected by default. Apply & start streaming saves an edited profile in the same action. **Apply & start GNSS** saves the same profile and starts shared RX with GNSS processing active. Stop streaming stops RX and its consumers. The workspaces also provide independent Start and Stop controls. The single INI form and draft are shared with GNSS configuration. Source, replay, session limits, buffers, recording and profile tools are available from the shared RX workspace. GNSS tabs cover signals, acquisition, tracking and navigation. The TX configuration area is reserved for Signal Generator and displays its availability.
 
-Signal Monitoring reuses the spectrum/PSD, two waterfalls, two wavelet scalograms, I/Q histograms and amplitude statistics. Choose producers with **Analyses to run**. **Analysis settings** changes the numerical settings. **Display settings**, the plot switches and **Pause plots** control browser presentation. The spectrum and two waterfalls share one PSD calculation. The two scalograms share one wavelet result. Waterfall history and rendering are browser-side and advance while the RF views request snapshots. Histogram statistics and wavelet transforms are independent of PSD. The panel above the scalograms applies FFT length and arithmetic, time and frequency grid, cadence and wavelet shape settings to both views. Live plots open by default when their lanes are running. The snapshot capture controls open on demand. Apply uses the same live analysis configuration and profile persistence as Zoom FFT and can switch families while Monitoring is running. Stopping Monitoring hides the RF plots and the last frozen snapshot, discards browser plot history, and retains the controls and display selections for the next activation.
+Signal Monitoring reuses the spectrum/PSD, two waterfalls, two wavelet scalograms, I/Q histograms and amplitude statistics. Choose producers with **Analyses to run**. **Analysis settings** changes the numerical settings. **Display settings**, the plot switches and **Pause plots** control browser presentation. The spectrum and two waterfalls share one PSD calculation. The two scalograms share one wavelet result. Waterfall history and rendering are browser-side and advance while the RF views request snapshots. Histogram statistics and wavelet transforms are independent of PSD. The panel above the scalograms applies FFT length and arithmetic, time and frequency grid, cadence and wavelet shape settings to both views. Live plots start closed each time Signal Monitoring is opened. Use each
+plot's switch to open it. Web diagnostics require both the lane selected
+under **Analyses to run** and a current plot subscription. Closing the
+last plot in a lane or leaving the workspace withdraws that subscription.
+A hidden or disconnected browser stops renewing its leases. Other open
+clients continue to receive the lanes they requested. The snapshot capture controls open on demand. Apply uses the same live analysis configuration and profile persistence as Zoom FFT and can switch families while Monitoring is running. Stopping Monitoring hides the RF plots and the last frozen snapshot, discards browser plot history, and retains the controls and display selections for the next activation while the workspace stays open.
 
 GNSS Receiver retains configuration, channel allocation, acquisition and tracking observations, correlators, navigation and Galileo OSNMA access, and PVT/map/sky view. In Channels, select a slot to inspect its acquisition seed, search maps when the corresponding grid is available, and tracking diagnostics. Receiver settings remain editable in the next-run draft during GNSS processing and temporary telemetry interruptions. Use **Save INI** to download a copy of the complete draft and **Load INI** to reopen one. Both commands are in the EVO header on every workspace. Loading an INI opens the profile within EVO configuration. Use **Apply & save** during streaming. GNSS settings take effect the next time GNSS Receiver starts, including on an already open stream. RX input settings take effect the next time streaming starts. Analysis settings use the established live analysis configuration endpoint. Full-profile save is required for persistence. The module requests and monitor lane mask are runtime state, and plot settings are browser presentation state. A newly started service waits for an explicit operational command.
 
@@ -53,8 +58,8 @@ The manager and receiver owner acknowledge operations separately from UI navigat
 | --- | --- |
 | Activate GNSS | Start or join the shared stream. For hot activation the manager prepares acquisition, tracking and scheduling resources, then the input thread attaches them between reads. |
 | Deactivate GNSS | Detach the dispatcher between input reads. The manager joins its workers and clears GNSS snapshots. Keep input open and preserve sample time, including when GNSS was the sole consumer. A new activation creates fresh channels for acquisition and tracking. |
-| Activate Monitoring | Apply the selected PSD, histogram and wavelet lanes independently of status/plot subscriptions. The legacy INI enable flags apply to legacy session startup. Start the source if needed. |
-| Remove a Monitoring lane | Stop submitting bursts, invalidate partial and pending work, cancel and retire in-flight work before acknowledging. Plot/network subscriptions control presentation and array delivery. |
+| Activate Monitoring | Allow the selected PSD, histogram and wavelet lanes. The web service starts producing each lane when a live plot subscribes. The legacy INI enable flags apply to legacy session startup. Start the source if needed. |
+| Remove a Monitoring lane | Stop submitting bursts, invalidate partial and pending work, cancel and retire in-flight work before acknowledging. Web plot subscriptions also gate burst submission and analysis. |
 | Start or stop recording | Open the source on demand, attach/detach the existing recorder, and drain its queue on stop. GNSS and Monitoring are optional. |
 | Release the last consumer of an input that is not held open | Stop the source and join the workers. The idle controller sleeps on a condition variable. |
 | End of file or source failure | Report input end or error, close source and recording and cease processing. Previously enabled modules can be resumed explicitly. A saved source can be changed while idle. |
@@ -101,6 +106,23 @@ Use these identifiers as keys for a future Wiki index. Add authored links when t
 ## Validation procedure
 
 Build the web-enabled executable. Set NGENE_EXECUTABLE to its path and run node tests/web_modules.cjs with Playwright available. On Windows, NGENE_TEST_CPU=1 adds process CPU time and working-set samples during the paced replay. The test uses a GPS C/A fixture at 2.4 Msps and 2,400-pair common windows, observes published acquisition, tracking, analysis and recorder counters and checks that enabling/disabling consumers preserves the run ID where required. PVT solution accuracy and deadline qualification require suitable navigation/RF data. Synthetic generation scenarios are inapplicable to this executable.
+
+### Demand-driven diagnostics verification · 2026-12-24
+
+Windows x64 Release replay verified that Monitoring starts with closed
+plots, that either view in a shared group keeps its producer running, and
+that closing the last view stops the producer sequence while input
+samples continue to advance. The WebSocket regression verified that one
+client's unsubscribe or disconnect leaves other clients' lanes active.
+Stopping Monitoring also stops snapshot work and leaves the other
+stream consumers available.
+
+Linux x86-64 Release in a local Debian container passed all 37 CTest
+checks with HackRF, RTL-SDR, bladeRF and SiGe enabled. Both Windows and
+Linux reported Q14 AVX2 and INT32 AVX2 enabled with native SIMD selection.
+Clang produced Mach-O objects for the x86-64 SSE2 and AVX2 kernels and
+the ARM64 NEON kernel. The complete macOS build and runtime checks remain
+pending.
 
 ### Windows replay and regressions · 2026-12-08
 

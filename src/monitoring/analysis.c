@@ -81,7 +81,8 @@ struct TNgAnalysis {
     TNgThread thread;
     /** Atomic request for the worker/engine to stop. */
     TNgAtomicInt stop;
-    TNgAtomicInt paused; /**< Portable foreground priority, independent of OS scheduling. */
+    TNgAtomicInt interested; /**< At least one nonzero lane deadline, updated under mutex. */
+    TNgAtomicInt paused;     /**< Portable foreground priority, independent of OS scheduling. */
     /** Atomic count of optional submissions skipped instead of waiting. */
     TNgAtomicInt contention;
     /** Copied validated configuration; owned by this instance. */
@@ -620,6 +621,14 @@ static int CalculateWavelet(TNgAnalysis *analysis, const TNgBurst *burst, const 
     return 1;
 }
 
+/** Publish the sample-side fast path while holding the analysis mutex. */
+static void UpdateInterestHint(TNgAnalysis *analysis)
+{
+    NgAtomicSet(&analysis->interested, analysis->interestUntil[0] != 0 ||
+                                           analysis->interestUntil[1] != 0 ||
+                                           analysis->interestUntil[2] != 0);
+}
+
 /** @brief Cancel queued/partial work for one lane while holding its publication mutex. */
 static void CancelLane(TNgAnalysis *a, unsigned kind)
 {
@@ -1053,6 +1062,7 @@ static void Worker(void *context)
             if (a->interestUntil[k] != 0 && now > a->interestUntil[k]) {
                 a->interestUntil[k] = 0;
                 CancelLane(a, (unsigned)k);
+                UpdateInterestHint(a);
             }
         }
         for (k = 0; k < 6; ++k) {
@@ -1209,6 +1219,7 @@ int NgAnalysisCreate(uint32_t sampleRate, const TNgAnalysisConfig *config, TNgAn
         return NG_ERROR;
     }
     a->interestUntil[0] = a->interestUntil[1] = 1e100; /* Library consumers default active. */
+    UpdateInterestHint(a);
     a->sampleRate = sampleRate;
     a->config = *config;
     a->revision = 1;
@@ -1318,31 +1329,36 @@ void NgAnalysisInterest(TNgAnalysis *analysis, unsigned mask, double expiresSeco
     }
     NgMutexLock(&analysis->mutex);
     now = NgMonotonicSeconds();
+    const double deadline = expiresSeconds > now ? expiresSeconds : 0;
     for (kind = 0; kind < 3; ++kind) {
-        if (((mask) & ((1u) << (kind))) != 0) {
-            if (expiresSeconds <= now || analysis->interestUntil[kind] < now) {
+        const double previous = analysis->interestUntil[kind];
+        if ((mask & (1u << kind)) && deadline != previous) {
+            if (deadline == 0 || previous <= now) {
                 CancelLane(analysis, kind);
             }
-            analysis->interestUntil[kind] = expiresSeconds;
+            analysis->interestUntil[kind] = deadline;
         }
     }
+    UpdateInterestHint(analysis);
     NgMutexUnlock(&analysis->mutex);
 }
 
-/** @brief Change the operational selection independently of transient client leases. */
-void NgAnalysisSetLanes(TNgAnalysis *analysis, unsigned mask)
+/** Apply the lane selection and the consumer deadlines in one locked operation. */
+void NgAnalysisSetLeasedLanes(TNgAnalysis *analysis, unsigned mask, const double deadlines[3])
 {
     if (analysis == NULL) {
         return;
     }
     NgMutexLock(&analysis->mutex);
+    const double now = NgMonotonicSeconds();
     for (unsigned kind = 0; kind < 3; ++kind) {
-        int enabled = (mask & (1u << kind)) != 0;
-        if (!enabled || analysis->interestUntil[kind] != 1e100) {
+        const double deadline = (mask & (1u << kind)) ? (deadlines ? deadlines[kind] : 1e100) : 0;
+        if (deadline <= now || analysis->interestUntil[kind] <= now) {
             CancelLane(analysis, kind);
         }
-        analysis->interestUntil[kind] = enabled ? 1e100 : 0;
+        analysis->interestUntil[kind] = deadline > now ? deadline : 0;
     }
+    UpdateInterestHint(analysis);
     for (unsigned index = 0; index < 6; ++index) {
         while ((mask & (1u << (index / 2))) == 0 && analysis->buffers[index].state == 3) {
             NgConditionWait(&analysis->ready, &analysis->mutex, UINT_MAX);
@@ -1390,6 +1406,18 @@ void NgAnalysisPause(TNgAnalysis *analysis, int paused)
     }
 }
 
+/** Apply explicit lanes for callers without consumer leases. */
+void NgAnalysisSetLanes(TNgAnalysis *analysis, unsigned mask)
+{
+    NgAnalysisSetLeasedLanes(analysis, mask, NULL);
+}
+
+/** Read the interest hint through the atomic sample-side fast path. */
+int NgAnalysisHasInterest(TNgAnalysis *analysis)
+{
+    return analysis && NgAtomicGet(&analysis->interested);
+}
+
 int NgAnalysisSubmitAt(TNgAnalysis *analysis, const TNgIqView *view, int preConditioning)
 {
     int kind;
@@ -1426,6 +1454,7 @@ int NgAnalysisSubmitAt(TNgAnalysis *analysis, const TNgIqView *view, int preCond
         if (analysis->interestUntil[kind] != 0 && now > analysis->interestUntil[kind]) {
             analysis->interestUntil[kind] = 0;
             CancelLane(analysis, (unsigned)kind);
+            UpdateInterestHint(analysis);
         }
         if (enabled == 0 || source != preConditioning || analysis->interestUntil[kind] == 0) {
             continue;

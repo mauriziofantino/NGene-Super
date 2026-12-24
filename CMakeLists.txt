@@ -197,7 +197,7 @@ if(NGENE_AUTO_SIMD AND NOT CMAKE_CROSSCOMPILING)
         block()
             list(APPEND CMAKE_REQUIRED_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/src")
             check_c_source_runs(
-                "#include \"dsp/x86/avx2_available.h\"\nint main(void){return NgDspAvx2Available() ? 0 : 1;}"
+                "#include \"common/dsp/x86/avx2_available.h\"\nint main(void){return NgDspAvx2Available() ? 0 : 1;}"
                 NGENE_HOST_AVX2)
         endblock()
         set(NGENE_EXPERIMENTAL_INT32_AVX2 "${NGENE_HOST_AVX2}")
@@ -684,7 +684,14 @@ install(FILES README.md DESTINATION share/ngene)
 install(DIRECTORY docs/ DESTINATION share/ngene/docs)
 install(DIRECTORY web/ DESTINATION share/ngene/web FILES_MATCHING PATTERN "ngene-logo.svg")
 if(WIN32)
-    install(DIRECTORY "$<TARGET_FILE_DIR:ngene>/" DESTINATION bin FILES_MATCHING PATTERN "*.dll")
+    # Runtime staging writes a flat DLL set beside the executable. Do not recurse
+    # into the output tree, which can also contain the chosen installation prefix.
+    install(CODE [=[
+        file(GLOB runtime_dlls LIST_DIRECTORIES false "$<TARGET_FILE_DIR:ngene>/*.dll")
+        if(runtime_dlls)
+            file(INSTALL DESTINATION "${CMAKE_INSTALL_PREFIX}/bin" TYPE FILE FILES ${runtime_dlls})
+        endif()
+    ]=])
 endif()
 set(CPACK_PACKAGE_NAME "NGene")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")

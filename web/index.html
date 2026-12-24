@@ -172,21 +172,21 @@
 <button id="autoScale" type="button">Fit current spectrum &amp; colours</button></div><p id="displayNotice" class="muted">Plots show the full frequency band. Time increases to the right. Both waterfalls share history and colour limits. Time ticks use the configured snapshot rate.</p></fieldset></section>
 </details>
 <div class="diagnostic-toolbar">
-  <label><input type="checkbox" id="showHistogram" checked> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div>
+  <label><input type="checkbox" id="showHistogram"> I/Q histograms</label><span id="frameIntegrity">Frame integrity: waiting</span></div>
 <section id="spectrumPanel" class="card spectrum-card" aria-labelledby="plotsTitle">
 <div class="panel-heading"><div><span class="eyebrow">FREQUENCY DOMAIN</span><h2 id="plotsTitle">Spectrum &amp; waterfall</h2></div><div class="plot-controls"><span id="fftBackend" class="badge">Integer FFT</span><label>Refresh <select id="refresh"><option value="33">30 Hz</option><option value="50">20 Hz</option><option value="100">10 Hz</option><option value="250" selected>4 Hz</option><option value="500">2 Hz</option><option value="1000">1 Hz</option></select></label><button type="button" data-open-settings="analysis" class="quiet">Spectrum settings</button><button id="pausePlot" class="quiet">Pause plots</button></div></div>
 <form id="zoomFftForm" class="zoom-fft-tools"><strong>Zoom FFT</strong><label class="field"><span>Center offset (kHz)</span><input id="zoomCenter" type="number" step="any" value="0"></label><label class="field"><span>Decimation</span><select id="zoomFactor"><option value="1">Off</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option></select></label><label class="field"><span>Power scale</span><select id="zoomPowerUnits"><option value="dbfs_bin">dBFS/bin</option><option value="dbfs_hz">dBFS/Hz</option></select></label><button type="submit">Apply zoom</button><button type="button" id="zoomFftArithmetic">FFT arithmetic</button><button type="button" id="resetZoom">Full band</button><small id="zoomFftStatus" role="status">Drag across the spectrum to select a band. Use dBFS/Hz to compare noise levels across resolutions.</small></form><p id="plotNotice" class="plot-disabled error hidden" role="alert"></p>
-<section class="plot-section" aria-labelledby="spectrumTitle"><div class="panel-heading plot-heading"><h2 id="spectrumTitle">Signal spectrum</h2><label class="plot-toggle"><input type="checkbox" id="showSpectrum" checked aria-controls="spectrumBody" aria-label="Show spectrum"><span>Show</span></label></div>
+<section class="plot-section" aria-labelledby="spectrumTitle"><div class="panel-heading plot-heading"><h2 id="spectrumTitle">Signal spectrum</h2><label class="plot-toggle"><input type="checkbox" id="showSpectrum" aria-controls="spectrumBody" aria-label="Show spectrum"><span>Show</span></label></div>
 <p id="spectrumDisabled" class="plot-disabled muted hidden">Spectrum disabled.</p><div id="spectrumBody">
 <div id="spectrumWrap" class="plot-wrap spectrum-wrap"><canvas id="spectrum" aria-label="Signal power spectrum"></canvas></div>
 <div class="plot-footer"><span id="spectrumInfo">Waiting for an analysis burst</span><span id="spectrumPeak">After fixed DC removal · baseband frequency</span></div>
 </div></section>
-<section class="plot-section" aria-labelledby="waterfallTitle"><div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfallTitle">Waterfall 2D</h2><label class="plot-toggle"><input type="checkbox" id="showWaterfall" checked aria-controls="waterfallBody" aria-label="Show waterfall"><span>Show</span></label></div>
+<section class="plot-section" aria-labelledby="waterfallTitle"><div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfallTitle">Waterfall 2D</h2><label class="plot-toggle"><input type="checkbox" id="showWaterfall" aria-controls="waterfallBody" aria-label="Show waterfall"><span>Show</span></label></div>
 <p id="waterfallDisabled" class="plot-disabled muted hidden">Waterfall disabled.</p><div id="waterfallBody"><div class="plot-size-controls waterfall-tools"><span>2D waterfall</span><button id="clearWaterfall" class="quiet" title="Clear the shared 2D and relief history">Clear shared history</button></div>
 <div id="waterfallWrap" class="plot-wrap waterfall-wrap"><canvas id="waterfall" aria-label="Spectrum waterfall, newest observation at right"></canvas></div>
 <div class="plot-footer"><span id="waterfallInfo">Newest observation at right · waiting for data</span><span id="colourLegend">Global colour scale</span></div></div></section>
 <section class="plot-section" aria-labelledby="waterfall3DTitle">
-<div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfall3DTitle">Waterfall 3D <span class="subtle">/ power surface</span></h2><label class="plot-toggle"><input type="checkbox" id="showWaterfall3D" checked aria-controls="waterfall3DBody" aria-label="Show 3D waterfall"><span>Show</span></label></div>
+<div class="panel-heading plot-heading waterfall-heading"><h2 id="waterfall3DTitle">Waterfall 3D <span class="subtle">/ power surface</span></h2><label class="plot-toggle"><input type="checkbox" id="showWaterfall3D" aria-controls="waterfall3DBody" aria-label="Show 3D waterfall"><span>Show</span></label></div>
 <p id="waterfall3DDisabled" class="plot-disabled muted hidden">3D waterfall disabled.</p><div id="waterfall3DBody">
 <div class="plot-size-controls waterfall-tools"><span>3D power surface</span><button id="clearWaterfall3D" class="quiet" title="Clear the shared 2D and relief history">Clear shared history</button></div>
 <div id="waterfall3DWrap" class="plot-wrap waterfall-wrap"><canvas id="waterfall3D" aria-label="3D spectrum history surface: time across, frequency on the vertical axis with power relief"></canvas></div>
@@ -226,11 +226,11 @@
   <small id="waveletSettingsStatus" role="status"></small>
 </form>
 <section class="plot-section">
-<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 2D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram" checked aria-controls="scalogramBody" aria-label="Show 2D scalogram"><span>Show</span></label></div>
+<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 2D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram" aria-controls="scalogramBody" aria-label="Show 2D scalogram"><span>Show</span></label></div>
 <div id="scalogramBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram" aria-label="Wavelet map of time and signed baseband frequency"></canvas></div>
 <div class="plot-footer"><span><b data-wavelet-family>Morlet</b> · signed baseband frequency (kHz) · colour in dBFS</span></div></div></section>
 <section class="plot-section">
-<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 3D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram3D" checked aria-controls="scalogram3DBody" aria-label="Show 3D scalogram"><span>Show</span></label></div>
+<div class="panel-heading plot-heading waterfall-heading"><h2>Scalogram 3D</h2><label class="plot-toggle"><input type="checkbox" id="showScalogram3D" aria-controls="scalogram3DBody" aria-label="Show 3D scalogram"><span>Show</span></label></div>
 <div id="scalogram3DBody" class="hidden"><div class="plot-wrap waterfall-wrap"><canvas id="scalogram3D" aria-label="Wavelet power surface over time and signed baseband frequency"></canvas></div>
 <div class="plot-footer"><span><b data-wavelet-family>Morlet</b> · time × signed baseband frequency (kHz) · colour in dBFS</span></div></div></section>
 </section>

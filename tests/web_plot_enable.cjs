@@ -213,6 +213,7 @@ histogram_update_hz=30
     // The idle console presents the switches with no RF plots before input starts.
     await visibility(false, false);
     await post('receiver/start', {revision:config.revision});
+    await page.locator('#showHistogram').check();
     await nextFrame(2, 0, status => status.state === 'running' && histogramSequence(status) > 0n);
     await visibility(false, false);
     await dormantPsd('Initially disabled runtime spectrum');
@@ -310,8 +311,9 @@ histogram_update_hz=30
     // Refresh the form revision after the external API changes above.
     await page.reload();
     await until(() => page.locator('#connection').textContent().then(text => text === 'Connected'), 'GUI reconnect after external settings');
-    await toggle('showWaterfall', false);
-    await page.locator('#showConfiguration').click();
+    await visibility(false, false);
+    await page.locator('#showHistogram').check();
+    await toggle('showSpectrum', true);
     await showAnalysisSettings();
     await page.locator('#analysis_fft_mode').selectOption('float');
     await page.locator('#analysis_spectrum_enabled').selectOption('false');
@@ -404,6 +406,7 @@ histogram_update_hz=30
     const appliedBeforeDraftToggles = await get('analysis/config');
     const profileBeforeDraftToggles = await get('config');
     await page.locator('#showObservation').click();
+    await toggle('showSpectrum', true);
     await toggle('showSpectrum', false);
     await toggle('showWaterfall', true);
     const appliedAfterDraftToggles = await get('analysis/config');

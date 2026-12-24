@@ -96,6 +96,39 @@ optional kernels. The FFT arithmetic selected in the receiver profile is
 independent of this build option. Build and CTest results cover the selected
 host and toolchain. RF hardware validation is separate.
 
+### Incremental build, cleanup and uninstall
+
+After the first MultiSDR build, use CMake's existing build tree to rebuild
+only the executable. For example, on Windows x64, from Developer PowerShell:
+
+```powershell
+cmake --build .\build\native-windows-x86_64-multisdr --config Release --target ngene --parallel 4
+```
+
+On Linux and macOS, pass the matching `build/native-<os>-<arch>-multisdr`
+directory to the same command. The first Windows configure uses the pinned
+vcpkg manifest for libusb, PThreads4W, librtlsdr, libcurl, libarchive and
+their dependencies. Installed packages for that build are under
+`vcpkg_installed/` in its build tree. CMake unpacks any bundled HackRF,
+bladeRF and RTL-SDR sources it needs under `_deps/` in the same tree. The
+toolchain path and configured package directory are in `CMakeCache.txt`.
+The manifest install log records whether vcpkg found packages already
+installed, restored them from its binary cache, or built them.
+
+- Clean generated targets and retain the configure cache and packages with
+  `cmake -DMULTISDR=ON -DACTION=clean -P build.cmake`.
+- To discard the entire build and its local SDK copies, stop the executable
+  and confirm the exact build directory under EVO's `build/`. Delete that
+  directory only. A later configure may fetch packages again. The vcpkg
+  toolchain's shared downloads and binary cache may be used by other builds.
+- A build does not install a system-wide application. For an explicit
+  installation, use a dedicated prefix, for example
+  `cmake --install build/native-windows-x86_64-multisdr --config Release --prefix "$PWD/build/install-evo"`.
+  To uninstall, stop the installed executable and remove that dedicated
+  `build/install-evo` directory. For an existing shared prefix, use the
+  build tree's `install_manifest.txt` to identify the installed files.
+  Keep receiver profiles, recordings and USB drivers in their own locations.
+
 ## Operate the receiver
 
 Open **http://127.0.0.1:8080** in a browser.

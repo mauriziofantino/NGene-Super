@@ -226,14 +226,27 @@ histogram_update_hz=12
     if (process.env.NGENE_TEST_CPU) {
       await measure('same RX, monitoring off before', 2000);
       await lifecycle('modules/monitoring/7');
+      await measure('same RX, monitoring armed with no open plots', 2000);
+      await page.locator('#showSpectrum').check();
+      await page.locator('#showHistogram').check();
+      await page.locator('#showScalogram').check();
       await wait(sample => count(sample, 'histogram_sequence') > 0n, 'all monitoring lanes warm');
       await post('analysis/waterfall-snapshot', {run_id:sourceOnly.run_id, enabled:true});
       await measure('same RX, all monitoring lanes and snapshot history on', 2000);
       await lifecycle('modules/monitoring/off');
       await measure('same RX, monitoring off after', 2000);
       assert.equal((await status()).run_id, sourceOnly.run_id);
+      await page.locator('#showSpectrum').uncheck();
+      await page.locator('#showHistogram').uncheck();
+      await page.locator('#showScalogram').uncheck();
     }
     await page.locator('#observationView [data-module-action="monitoring"]').click();
+    const activeWithoutPlots = await wait(s => s.monitor_active_mask === 7, 'monitoring armed');
+    await delay(400);
+    const idlePlots = await status();
+    assert(BigInt(idlePlots.processed_samples) > BigInt(activeWithoutPlots.processed_samples));
+    assert.equal(count(idlePlots,'sequence'), count(activeWithoutPlots,'sequence'),
+      'armed Monitoring with every plot closed must do no work');
     await navigate('setup');
     await page.locator('#start').click();
     await navigate('rf');
@@ -242,7 +255,8 @@ histogram_update_hz=12
     assert.equal(combined.run_id, sourceOnly.run_id);
     assert.equal(combined.assistance.mode, 'replay');
     assert.equal(combined.assistance.configured_mode, 'cold');
-    assert(await page.locator('#scalogramBody').isVisible(), 'Integrated start opens the 2D scalogram');
+    assert(await page.locator('#scalogramBody').isHidden(), 'Opening Monitoring keeps the scalogram closed');
+    await page.locator('#showScalogram').check();
     await until(() => new Set(waves).size >= 2, 'live scalogram frames with tracking active');
     await navigate('setup');
     assert(await page.locator('#gnssNavigation').isVisible());
@@ -270,6 +284,8 @@ histogram_update_hz=12
     await page.locator('#computeWavelet').uncheck();
     waves.length = 0;
     await page.locator('#observationView [data-module-action="monitoring"]').click();
+    await wait(s => s.monitor_active_mask === 1, 'PSD enabled');
+    for (const id of ['showSpectrum','showWaterfall','showWaterfall3D']) await page.locator('#'+id).check();
     const monitoring = await wait(s => s.monitor_active_mask === 1 && count(s,'sequence_id') > 0n, 'PSD only');
     noGnss(monitoring);
     await until(() => page.locator('#spectrumBody').isVisible(), 'Monitoring telemetry opens the spectrum despite the stored legacy PSD flag');
@@ -419,20 +435,44 @@ histogram_update_hz=12
     assert.equal(count(monitoring,'histogram_sequence'), 0n);
     await navigate('journey');
     await until(async () => await monitorSwitch.getAttribute('aria-checked') === 'true', 'Home switch armed');
-    const hiddenMonitoring = await wait(s => count(s,'sequence_id') > count(monitoring,'sequence_id'), 'PSD while Home is open');
+    await delay(400);
+    const hiddenMonitoring = await status();
+    await delay(500);
+    assert.equal(count(await status(),'sequence'), count(hiddenMonitoring,'sequence'),
+      'leaving the workspace stops the selected kernels');
     assert.equal(hiddenMonitoring.run_id, monitoring.run_id);
-    await measure('PSD only');
     await navigate('rf');
+    for (const id of ['showSpectrum','showWaterfall','showWaterfall3D','showHistogram',
+      'showScalogram','showScalogram3D','showWaterfallSnapshot','showScalogramSnapshot'])
+      assert(!await page.locator('#'+id).isChecked(), id + ' is closed on reentry');
+    await page.locator('#showSpectrum').check();
+    await page.locator('#showWaterfall').check();
+    const sharedPsd = await wait(s => count(s,'sequence_id') > count(hiddenMonitoring,'sequence_id'), 'shared PSD restarted');
+    await page.locator('#showSpectrum').uncheck();
+    await wait(s => count(s,'sequence_id') > count(sharedPsd,'sequence_id'), 'waterfall still needs PSD');
+    await page.locator('#showWaterfall').uncheck();
+    await delay(400);
+    const withoutPsd = await status();
     await page.locator('#computeHistogram').check();
+    await page.locator('#showHistogram').check();
     await wait(s => count(s,'histogram_sequence') > 0n, 'histograms enabled').catch(async error => { const s = await status(); throw new Error(error.message + ' | ' + JSON.stringify({state:s.state, mask:s.monitor_mask, active:s.monitor_active_mask, message:s.message, writes, notice:await page.locator('#notice').textContent(), errors})); });
-    assert(await page.locator('#showScalogram').isChecked());
+    assert.equal(count(await status(),'sequence_id'), count(withoutPsd,'sequence_id'),
+      'histogram keeps running without PSD');
+    await page.locator('#showHistogram').uncheck();
+    await delay(400);
+    const withoutPlots = await status();
+    await delay(500);
+    assert.equal(count(await status(),'sequence'), count(withoutPlots,'sequence'),
+      'closing the histogram stops its calculation');
     await page.locator('#computeWavelet').check();
     await wait(s => s.monitor_active_mask === 7 && s.command_id === s.completed_command_id, 'wavelet lane enabled')
       .catch(async error => { const s = await status(); throw new Error(error.message + ' | ' + JSON.stringify({
         state:s.state, requested:s.monitor_mask, active:s.monitor_active_mask, writes, notice:await page.locator('#notice').textContent(), errors
       })); });
+    waves.length = 0;
+    await page.locator('#showScalogram').check();
+    await page.locator('#showScalogram3D').check();
     await until(() => new Set(waves).size >= 2, 'wavelet frames');
-    assert(await page.locator('#showScalogram3D').isChecked());
     await page.locator('#waveletPairs').selectOption('4096');
     await page.locator('#waveletScales').fill('16');
     await page.locator('#waveletTimes').fill('48');
@@ -456,7 +496,14 @@ histogram_update_hz=12
       if (hasOrder) assert.equal(analysis.wavelet_order, 8);
     }
     await page.locator('#showScalogram').uncheck();
+    const sharedWavelet = waves.at(-1);
+    await until(() => waves.at(-1) !== sharedWavelet, '3D alone keeps wavelet running');
     await page.locator('#showScalogram3D').uncheck();
+    await delay(400);
+    const withoutWavelet = await status();
+    await delay(500);
+    assert.equal(count(await status(),'sequence'),count(withoutWavelet,'sequence'),
+      'closing both scalograms stops wavelet with the lane still selected');
     await page.locator('#pausePlot').click();
     const beforeCapture = BigInt(waves.at(-1));
     await page.locator('#showScalogramSnapshot').check();
@@ -586,7 +633,10 @@ histogram_update_hz=12
     assert.equal(afterNavigation.run_id, both.run_id);
     const off = await lifecycle('modules/receiver/off');
     noGnss(off);
-    const later = await wait(s => count(s,'sequence_id') > count(off,'sequence_id'), 'PSD survives receiver shutdown');
+    await navigate('rf');
+    await page.locator('#showSpectrum').check();
+    await page.locator('#showHistogram').check();
+    const later = await wait(s => count(s,'sequence_id') > count(off,'sequence_id'), 'PSD available after receiver shutdown');
     noGnss(later);
     assert.equal(later.run_id, both.run_id);
     await measure('monitoring after GNSS off');

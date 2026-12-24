@@ -2033,7 +2033,7 @@ function syncSnapshotFft() {
 const shortSnapshot = 'Window too short for two FFT frames. Increase duration or overlap.';
 function syncWaterfallSnapshot() {
   const run = snapshotMonitorRun();
-  const enabled = snapshotToggle.checked && activeWorkspaceView === 'rf';
+  const enabled = snapshotToggle.checked && activeWorkspaceView === 'rf' && !document.hidden;
   if (snapshotRepeat && (!enabled || snapshotRepeat.run !== run)) stopSnapshotRepeat();
   const durationValid = snapshotDuration.validity.valid;
   const fftFits = durationValid && syncSnapshotFft();
@@ -2223,7 +2223,7 @@ const scalogramSnapshotRepeat = $('scalogramSnapshotRepeat');
 const scalogramSnapshotPlots = $('scalogramSnapshotPlots');
 
 function scalogramSnapshotEnabled() {
-  return scalogramSnapshotToggle.checked && activeWorkspaceView === 'rf';
+  return scalogramSnapshotToggle.checked && activeWorkspaceView === 'rf' && !document.hidden;
 }
 
 function cancelScalogramCapture() {
@@ -2734,6 +2734,8 @@ for(const id of waveletIds){
 }
 document.addEventListener('visibilitychange', () => {
   appendLiveLog({event: document.hidden ? 'tab_hidden' : 'tab_visible'});
+  syncWaterfallSnapshot();
+  syncScalogramSnapshot();
   resumeTelemetry();
 });
 window.addEventListener('focus', resumeTelemetry);
@@ -2790,7 +2792,19 @@ receiverWorkspace = createReceiverWorkspace({
     api('channels/observe',{channel_id:id}).catch(()=>{}).finally(()=>{observedPending=false;});
   },
   onViewChange(view) {
+    const leavingMonitor = activeWorkspaceView === 'rf' && view !== 'rf';
     activeWorkspaceView = view;
+    if (leavingMonitor) {
+      for (const id of plotIds) plotToggle(id).checked = false;
+      for (const id of waveletIds) waveletToggle(id).checked = false;
+      $('showHistogram').checked = false;
+      snapshotToggle.checked = scalogramSnapshotToggle.checked = false;
+      $('waterfallSnapshotBody').hidden = $('scalogramSnapshotBody').hidden = true;
+      previousPlotSelection = plotSelection();
+      syncPlotVisibility();
+      syncHistogramVisibility();
+      syncWaveletVisibility();
+    }
     if (view === 'record') refreshRecordingSchedule();
     openQuickRx(false);
     if (view === 'source' && !sharedTopics.has(selectedSettings)) selectSettings('source');
