@@ -452,7 +452,7 @@ static void ComputePoolPvt(TNgPvtJob *job)
                            job->config.broadcastIonosphere, job->config.preferGpsL1c, corrections,
                            solution);
     NgAssistanceValidateCodes(&job->codeHistory, job->slots, job->sampleRate, solution);
-    if (assisted && !solution->available) {
+    if (assisted) {
         NgAssistanceResolveCodes(assistance, &job->codeHistory, job->aided, &job->config,
                                  job->sampleRate, job->now, corrections, solution);
     }

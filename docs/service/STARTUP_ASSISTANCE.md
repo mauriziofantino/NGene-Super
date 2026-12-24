@@ -58,7 +58,9 @@ Un nuovo import riordina subito i PRN ancora da assegnare nella scansione.
 
 ### Tempo di ricezione e primo fix
 
-La soluzione convenzionale ha precedenza. Se manca, il ricevitore tenta
+La soluzione convenzionale ha precedenza. Se manca, oppure in Assisted
+un fix convenzionale usa esattamente il numero di osservazioni necessario
+a risolvere le incognite, il ricevitore tenta
 un fix provvisorio con codice GPS L1 C/A e Galileo E1 e con effemeridi valide.
 Anche il fix provvisorio usa lo stimatore configurato. Kalman e Factor
 graph valutano la singola epoca provvisoria con uno stato temporaneo.
@@ -103,7 +105,11 @@ Il controllo successivo confronta i periodi integrati con il TOW ricevuto
 sulla stessa assegnazione. Un disaccordo blocca il percorso rapido fino a una
 soluzione convenzionale ridondante con Doppler e DOP disponibili. La perdita
 del tracking annulla le verifiche pendenti del canale senza contare una
-conferma. Un gap cancella l'intera storia degli interi.
+conferma. Un gap cancella l'intera storia degli interi. In presenza di un fix
+convenzionale senza ridondanza, la soluzione provvisoria lo sostituisce
+solo se aggiunge misure di codice e supera tutte le verifiche di geometria,
+residui, Doppler e posizione. Il tentativo conserva il fix convenzionale
+quando le misure aggiuntive sono insufficienti.
 L'API espone `provisional_codes`, `confirmed_codes` e `rejected_codes` per epoca.
 Il residuo di codice per satellite `code_residual_m` precede i filtri temporali.
 `ionosphere_m` e `troposphere_m` indicano i metri sottratti a ogni riga
@@ -136,6 +142,35 @@ il riempimento del buffer, il trasporto e lo scheduling. La sola latenza USB
 e l'UTC del primo campione rimangono sconosciuti.
 
 [Prove di avvio, integrità e replay](validation/TTFF_HACKRF_2026-12-12.md).
+
+## Acquisizione assistita via SUPL/LPP
+
+La modalità Assisted attuale costruisce le finestre da orbite e posizione
+locale. Il profilo provider gestisce RINEX, NTRIP/RTCM e SNTP. Un download
+riuscito può alimentare il PVT via effemeridi anche in assenza di una
+restrizione di acquisizione confermata.
+
+Per interoperare con un server di posizionamento, il provider deve aprire
+una sessione SUPL autenticata con TLS e gestire ULP e LPP. In modalità
+UE-based il PVT è calcolato in EVO. La richiesta LPP deve specificare i
+segnali attivi e chiedere tempo e posizione di riferimento, modello di
+navigazione e `GNSS-AcquisitionAssistance`. Quest'ultimo porta Doppler,
+fase di codice e incertezze per satellite all'epoca di `GNSS-ReferenceTime`.
+La finestra Doppler applicata al campione deve includere anche l'errore
+dell'oscillatore locale. La finestra di codice è utilizzabile solo se
+l'incertezza dopo la conversione da tempo GNSS a indice del campione è
+abbastanza piccola. Il tempo del PC e il tempo di arrivo di un buffer USB
+della HackRF non forniscono quella conversione a precisione di codice.
+[3GPP TS 37.355 §6.5.2.2](https://www.etsi.org/deliver/etsi_ts/137300_137399/137355/17.08.00_60/ts_137355v170800p.pdf#page=174) ·
+[OMA SUPL ULP 2.0.5](https://www.openmobilealliance.org/release/SUPL/V2_0_5-20191028-A/OMA-TS-ULP-V2_0_5-20191028-A.pdf)
+
+La verifica di interoperabilità richiede un SLP autorizzato per il
+ricevitore e una risposta che contenga i campi di acquisizione richiesti.
+La verifica sul ricevitore deve misurare primo lock, primo fix provvisorio
+e primo fix convenzionale qualificato, su più coppie Cold/Assisted a parità
+di profilo, con le finestre effettivamente applicate registrate per PRN.
+La conferma blu riguarda solo una ricerca ristretta che ha superato la
+conferma RF.
 
 ## Provider
 
@@ -402,6 +437,31 @@ Il PVT stima già separatamente velocità e deriva comune da Doppler. Per
 usare quella deriva come correzione della frequenza del front-end servono
 una stima di affidabilità e una verifica di segno, latenza e dinamica sulle
 misure RF. È una dipendenza del futuro adattamento dell'offset.
+
+### Verifica sull'antenna in montagna, 24 dicembre 2026
+
+HackRF locale su Windows, 4,092 MS/s, 16 canali, Kalman statico e monitor
+spettro disabilitato. Le partenze sono sessioni RF consecutive con directory
+isolate. Assisted riusa la posizione approssimata del profilo locale.
+I tempi decorrono dalla richiesta di avvio e la telemetria è letta a 4 Hz.
+
+| Avvio | 8 canali attivi | Primo fix | Primo fix qualificato | PRN confermati con ricerca assistita |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 28,0 s | 50,7 s | — | 0 |
+| Assisted, provider irraggiungibili nel primo ambiente di esecuzione | 28,5 s | 55,7 s | — | 0 |
+| Assisted, RINEX BKG corrente letto da file | 8,8 s | 22,2 s | 22,2 s | 10 |
+| Assisted, HTTPS BKG e SNTP nativi | 8,3 s | 30,9 s | 58,9 s | 10 |
+
+Il RINEX locale ha reso riutilizzabili 32 orbite GPS e 24 Galileo. Sono
+state osservate restrizioni Doppler. La prova non ha esercitato una
+finestra di codice né un fix provvisorio. Il nuovo tentativo di aggiungere
+ridondanza a un fix esattamente determinato è coperto da `broadcast_pvt`.
+La ripetizione HTTPS/SNTP ha importato anch'essa 32 orbite GPS e 24 Galileo,
+ha ottenuto un riferimento SNTP con incertezza di 31 ms e ha usato
+almeno un'orbita importata al primo fix. Le sessioni sono durate 80 s,
+tranne la ripetizione online di 65 s. Non sono stati osservati gap o
+perdite di campioni note. Le prove non misurano il bias di posizione
+perché manca una verità indipendente per questa antenna.
 
 | Milestone | Stato |
 | --- | --- |

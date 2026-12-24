@@ -1122,8 +1122,15 @@ void NgAssistanceResolveCodes(const TNgAssistance *assistance, TNgCodeHistory *h
                               double sampleRate, double now, const TNgSbasCorrections *corrections,
                               TNgPvtSnapshot *solution)
 {
-    if (history->blocked || solution->available || !(sampleRate > 0) || !isfinite(sampleRate) ||
-        config->startMode == NG_START_COLD || config->assistanceRadioOrbitOnly) {
+    /* An exactly determined conventional fix confirms no redundant code.
+     * Assisted can add still-untimed rows to that epoch. Preserve the radio
+     * solution unless the augmented candidate passes every existing check. */
+    const int canAddRedundancy = config->startMode == NG_START_ASSISTED &&
+                                 !solution->codeDegreesOfFreedom && !solution->provisionalCodes &&
+                                 !solution->motionInconsistent && !solution->rejectedCodes;
+    if (history->blocked || (solution->available && !canAddRedundancy) || !(sampleRate > 0) ||
+        !isfinite(sampleRate) || config->startMode == NG_START_COLD ||
+        config->assistanceRadioOrbitOnly) {
         return;
     }
     const TNgPvtSnapshot *trusted = &history->trusted;

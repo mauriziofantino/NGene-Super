@@ -588,6 +588,27 @@ static void Fixture(unsigned mask, int rollover)
                     memcpy(aided, phases, sizeof(phases));
                 }
             }
+            /* An RF fix with four GPS rows should not block an assisted fix
+             * with redundant code. A qualified RF fix still takes precedence. */
+            for (unsigned slot = 0; slot < 4; ++slot) {
+                aided[slot].navigation = channels[slot].navigation;
+            }
+            TNgCodeHistory augmentedHistory = {0};
+            TNgPvtSnapshot augmented;
+            NgPvtCompute(aided, 7, 2400000, 2400000, &augmented);
+            CHECK(augmented.available && augmented.satellites == 4 &&
+                  augmented.codeDegreesOfFreedom == 0);
+            NgAssistanceResolveCodes(&assistance, &augmentedHistory, aided, &profile, 2400000, now,
+                                     NULL, &augmented);
+            CHECK(augmented.available && augmented.startupAssistance &&
+                  augmented.satellites == 10 && augmented.provisionalCodes == 6 &&
+                  augmented.codeDegreesOfFreedom == 6);
+            memcpy(aided, phases, sizeof(phases));
+            TNgPvtSnapshot qualified = corrected;
+            TNgCodeHistory unusedHistory = {0};
+            NgAssistanceResolveCodes(&assistance, &unusedHistory, aided, &profile, 2400000, now,
+                                     NULL, &qualified);
+            CHECK(qualified.available && !qualified.provisionalCodes);
             /* A valid orbit cannot extend the lifetime of an expired ionosphere model. */
             for (unsigned slot = 0; slot < 10; ++slot) {
                 aided[slot].navigation.broadcast.ionoReceived = 0;
